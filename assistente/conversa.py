@@ -36,7 +36,7 @@ import tempos
 import web
 from tempos import marcar
 from terminal import Terminal
-from fluxo import Fluxo, tocar_fluxo
+from fluxo import AMBIGUAS, Fluxo, gravar_em_contexto, sem_cortar, tocar_fluxo
 from nyx import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
 
 PASTA = Path(__file__).resolve().parent
@@ -125,7 +125,7 @@ DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-
 # Frases curtas ficam gravadas em disco e tocam sem esperar o serviço de voz.
 DESPEDIDA = config.com_tratamento("Até mais")
 EM_ESPERA = config.com_tratamento("Vou voltar a ficar em espera")
-FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta.", "Liberado.", "Pronto.","Um momento.", "Autorizado.", "Não vou fazer.",
+FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta.", "Liberado.", "Pronto.","Um momento.", "Está autorizado.", "Não vou fazer.",
                   DESPEDIDA, EM_ESPERA,
                   "De nada.", "Esforço baixo.", "Esforço médio.", "Esforço alto.",
                   "Esforço extra alto.", "Esforço máximo.", "Esforço automático.",
@@ -350,7 +350,12 @@ class Voz:
         parcial = destino.with_suffix(".parcial")
         for tentativa in (1, 2):
             try:
-                await asyncio.wait_for(edge_tts.Communicate(texto, VOZ, rate=VELOCIDADE).save(str(parcial)), 30)
+                if normalizar(texto) in AMBIGUAS:
+                    gravacao = gravar_em_contexto(texto, VOZ, VELOCIDADE, parcial)
+                else:
+                    gravacao = edge_tts.Communicate(
+                        sem_cortar(texto), VOZ, rate=VELOCIDADE).save(str(parcial))
+                await asyncio.wait_for(gravacao, 30)
                 parcial.replace(destino)
                 return destino
             except Exception as erro:
@@ -959,7 +964,7 @@ class Conversa:
                     self.anotar(atividade_de(ferramenta, dados))
                     permitido = normalizar(resposta or "") in CONFIRMACOES
                     self.interruptor.ligar()
-                    self.voz.falar("Autorizado." if permitido else "Não vou fazer.")
+                    self.voz.falar("Está autorizado." if permitido else "Não vou fazer.")
                     # "Não vou fazer" já encerra o assunto: cala o resto da resposta.
                     self.negado = not permitido
                 logging.info("%s: %s", ferramenta, "autorizado" if permitido else "negado")
