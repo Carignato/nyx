@@ -1,7 +1,7 @@
 """Modo conversa: sua fala vira texto no PC, vai para o Claude, e a resposta é falada.
 
 Rede usada: o texto vai para o Claude (Anthropic) e as respostas vão para a
-Microsoft (voz Brian). O áudio do microfone não sai do PC.
+Microsoft (voz Thalita). O áudio do microfone não sai do PC.
 É aberto pelo nyx.py e se encerra sozinho, liberando a memória.
 """
 import array
@@ -41,7 +41,7 @@ from nyx import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
 
 PASTA = Path(__file__).resolve().parent
 PASTA_WHISPER = PASTA / "whisper"
-VOZ = "en-US-BrianMultilingualNeural"
+VOZ = "pt-BR-ThalitaMultilingualNeural"
 VELOCIDADE = "+8%"                # fala menos arrastada
 # Nível do pedido -> (modelo, esforço). Opus gasta mais: só quando o usuário pede.
 # A conversa abre em NORMAL: Haiku com esforço médio.

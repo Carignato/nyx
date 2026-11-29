@@ -175,6 +175,12 @@ assistente\venv\Scripts\python.exe assistente\nyx.py --instalar
 assistente\venv\Scripts\pythonw.exe assistente\nyx.py
 ```
 
+## Voz
+
+A voz padrão é feminina e brasileira, a Thalita da Microsoft (`pt-BR-ThalitaMultilingualNeural`).
+Para trocar, altere `VOZ` em `assistente\conversa.py` e em
+`assistente\configurar.py`, rode `assistente\configurar.cmd` e reinicie.
+
 ## Nome e tratamento
 
 O nome padrão é **Nyx** e o tratamento padrão é "senhor". O instalador pergunta os dois.

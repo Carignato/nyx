@@ -12,7 +12,7 @@ from pathlib import Path
 import config
 
 PASTA = Path(__file__).resolve().parent
-VOZ = "en-US-BrianMultilingualNeural"
+VOZ = "pt-BR-ThalitaMultilingualNeural"
 # Palavras que o assistente já usa como comando.
 RESERVADAS = set("""pare para parar chega stop silencio cancela cancele calado cala ola tchau
     confirmo encerrar modo haiku sonnet opus""".split())
