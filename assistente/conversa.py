@@ -1,0 +1,1321 @@
+"""Modo conversa: sua fala vira texto no PC, vai para o Claude, e a resposta é falada.
+
+Rede usada: o texto vai para o Claude (Anthropic) e as respostas vão para a
+Microsoft (voz Brian). O áudio do microfone não sai do PC.
+É aberto pelo ola_claude.py e se encerra sozinho, liberando a memória.
+"""
+import array
+import asyncio
+import ctypes
+import functools
+import json
+import logging
+import os
+import queue
+import re
+import sys
+import sysconfig
+import threading
+import time
+import unicodedata
+import winsound
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+from navegador import Navegador
+from celular import Celular
+import config
+import modo_jogo
+import senha
+import steam
+import tempos
+import web
+from tempos import marcar
+from terminal import Terminal
+from fluxo import Fluxo, tocar_fluxo
+from ola_claude import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
+
+PASTA = Path(__file__).resolve().parent
+PASTA_WHISPER = PASTA / "whisper"
+VOZ = "en-US-BrianMultilingualNeural"
+VELOCIDADE = "+8%"                # fala menos arrastada
+# Nível do pedido -> (modelo, esforço). Opus gasta mais: só quando o usuário pede.
+# A conversa abre em NORMAL: Haiku com esforço médio.
+NIVEIS = {"RAPIDO": ("haiku", "medium"), "NORMAL": ("haiku", "medium"),
+          "DIFICIL": ("sonnet", "high"), "MAXIMO": ("opus", "high")}
+# Escolha por palavras-chave: instantânea e sem gastar tokens.
+PEDE_MAXIMO = re.compile(r"\b(opus|pense bem|pensa bem|com calma)\b")
+PEDE_DIFICIL = re.compile(r"\b(program(e|ar|acao)|codigo|script|bug|depur\w*|debug\w*|"
+                          r"corrij\w*|conserta\w*|analis\w*|investig\w*|planej\w*|refator\w*|"
+                          r"desenvolv\w*|implement\w*)\b")
+PEDE_RAPIDO = re.compile(r"^(oi|ola|bom dia|boa tarde|boa noite|quanto e|quanto sao|abr[aei]\w*|"
+                         r"paus[ae]\w*|cli(ca|que)\w*|fech[ae]\w*|volt[ae]\w*|entr[ae]\w*|"
+                         r"pesquis[ae]\w*|toqu?[ae]\w*)\b|\bhaiku\b")
+ESFORCOS = {"low": "baixo", "medium": "médio", "high": "alto", "xhigh": "extra alto",
+            "max": "máximo"}
+# A ordem importa: "extra alto" precisa ser testado antes de "alto".
+PALAVRAS_ESFORCO = (("xhigh", r"extra alto|muito alto|x ?high"), ("max", r"maximo|max"),
+                    ("high", r"alto|high"), ("medium", r"medio|medium|normal"),
+                    ("low", r"baixo|minimo|low|leve"), ("auto", r"automatico|auto|padrao"))
+# Se a fala só tiver estas palavras, é um comando de ajuste e não vai para o Claude.
+SO_AJUSTE = set("""mude muda mudar troque troca trocar coloque coloca colocar bote bota use usa
+    usar defina define deixe deixa ajuste ajusta altere altera aumente aumenta aumentar diminua
+    diminui diminuir reduza reduz reduzir volte volta voltar o a de do da seu para pra no na em
+    com um pouco mais menos nivel esforco modo agora ai por favor quero queria que voce
+    pode poderia qual e esta atual extra muito alto high x xhigh maximo max medio medium normal
+    baixo minimo low leve automatico auto padrao""".split()) | set(config.NOMES)
+# Como o Whisper costuma escrever os nomes dos modelos ditos em português.
+APELIDOS = (
+    ("haiku", re.compile(r"\b([hr]{0,2}a[iy] ?[ouiy]? ?[ck]u|[hr]?ai ?k[oa]i?|haico|"
+                         r"high ?[ck]u|hi ?ku|reiku|heiku)\b")),
+    ("sonnet", re.compile(r"\b(sonn?ett?[eio]?|so ?net[ei]?|sonit[ei]?|sonato)\b")),
+    ("opus", re.compile(r"\b(h?opu[sz]|opos|opis|o pus|oppus)\b")),
+)
+MODELOS = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
+SO_MODELO = set("""haiku sonnet opus modelo modelos usando usa esta voce qual automatico pro
+    ao pelo esse este entao""".split())
+LIMITE_CONTEXTO = 40000           # tokens; acima disso a sessão recomeça do zero
+BLOCO = 1600                      # 0,1 s
+FIM_DE_FALA = 5                   # blocos de silêncio (0,5 s); aumente se cortar sua fala
+ADIANTAR = 3                      # com este silêncio (0,3 s) a transcrição já começa
+ESPERA_CONVERSA = 120             # segundos sem fala até encerrar
+ESPERA_CONFIRMACAO = 15
+ESPERA_SENHA = 10
+TENTATIVAS_SENHA = 3
+DESPEDIDAS = {"tchau", "ate mais", "encerrar", "encerrar conversa", "pode encerrar",
+              *(f"{d} {n}" for d in ("tchau", "ate mais") for n in config.NOMES)}
+CONFIRMACOES = {"confirmo", "sim confirmo", "eu confirmo", "confirmado"}
+_NOME = config.CHAMADOS[0]
+FRASES_PARAR = [f"pare {_NOME}", f"para {_NOME}", f"{_NOME} pare", f"{_NOME} para",
+                f"chega {_NOME}", f"{_NOME} chega", "pare", "para", "chega", _NOME, "[unk]"]
+# Só "pare <nome>" e "chega <nome>": "para" e a ordem invertida causavam cortes falsos.
+PARAR = re.compile(rf"\b(pare|chega) ({config.alternativas(config.CHAMADOS)})\b")
+# Só estas ações pedem confirmação: excluir (ou destruir) algo e mexer neste programa.
+EXCLUI = re.compile(r"""(?ix)
+    (?<![\w-])(rm|rmdir|rd|del|erase|ri|clc|shred|unlink|truncate|diskpart|sdelete|
+        mkfs(\.\w+)?|clear-content|clear-recyclebin|format-volume|clear-disk|
+        remove-[a-z]+|rp)(?![\w-])
+  | (?<![\w-])-delete\b | \bformat(\.com)?\s+[a-z]: | \bdd\s[^|;&]*of=
+  | \bgit\b[^|;&]*\s(clean|restore|reset\s+--hard|checkout\s+(--|\.)|stash\s+(drop|clear)|
+        branch\s[^|;&]*-d|push\s[^|;&]*(--force|--delete|-f\b))
+  | \b(reg|schtasks|sc|vssadmin|wmic|net|winget|choco|pip|npm)(\.exe)?\b[^|;&]*
+        [\s/](delete|uninstall)\b
+  | \bdocker\b[^|;&]*\s(rm|rmi|prune|down)\b
+  | \b(uninstall|purge)\b | --unregister | \brobocopy\b.*/(mir|purge) | \brsync\b.*--delete
+  | \bcipher\s+/w | rmtree | os\.remove | \.unlink\( | removedirs | rmsync | unlinksync
+  | \.delete\( | \]::delete | deletefile | deletedirectory
+  | \bdrop\s+(table|database|schema) | \bdelete\s+from\b
+  | \s-e(nc|ncodedcommand)?\s+[a-z0-9+/=]{16,}      # comando codificado: não dá para ler
+""")
+DIZ_QUE_EXCLUI = re.compile(r"(?i)\b(exclu|apag|delet|remov|desinstal)\w*")
+# Descrição que declara exclusão ("sem apagar arquivos" ou "apagar o texto" não contam).
+DECLARA_EXCLUSAO = re.compile(r"(?i)^\s*(exclu|delet|desinstal)\w*")
+# Script do navegador que mira um botão ou item de excluir (a tecla Delete não conta).
+CLIQUE_QUE_EXCLUI = re.compile(
+    r"(?i)(get_by_\w+|locator|click)\([^\n]*?(exclu|apag|delet|remov|desinstal)")
+PROTEGIDOS = re.compile(
+    r"(?i)ola_claude\.py|conversa\.py|voz_regras|senha\.py|definir-senha|\bOlaClaude\b")
+DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
+        "sábado", "domingo")
+# Frases curtas ficam gravadas em disco e tocam sem esperar o serviço de voz.
+DESPEDIDA = config.com_tratamento("Até mais")
+EM_ESPERA = config.com_tratamento("Vou voltar a ficar em espera")
+FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta.", "Liberado.", "Pronto.","Um momento.", "Autorizado.", "Não vou fazer.",
+                  DESPEDIDA, EM_ESPERA,
+                  "De nada.", "Esforço baixo.", "Esforço médio.", "Esforço alto.",
+                  "Esforço extra alto.", "Esforço máximo.", "Esforço automático.",
+                  "Modelo Haiku.", "Modelo Sonnet.", "Modelo Opus.", "Modelo automático.")
+PASTA_FRASES = PASTA / "frases"
+# Perguntas sobre o andamento: respondidas pelo programa, na hora e sem tokens.
+PEDE_SITUACAO = re.compile(
+    r"\b(o que( que)?( e que)?( voce)? (esta|ta) (fazendo|acontecendo)|que que (voce )?(esta|ta) fazendo|"
+    r"travou|travado|ja (terminou|acabou|fez|foi|conseguiu)|terminou|falta muito|vai demorar|"
+    r"(esta|ta) ai|(esta|ta) me ouvindo|como (esta|ta) indo|status|em que pe)\b")
+PEDE_MODO_JOGO = re.compile(
+    rf"((ok|ei|{config.alternativas(config.NOMES)}|por favor|agora) )*"
+    r"((ativ\w*|lig\w*|entr\w*|inici\w*|coloc\w*|coloqu\w*|bot[ae]\w*) )?"
+    r"((o|no|em) )?modo (de )?(jogo|jogos|game|gamer)"
+    rf"( (ai|agora|por favor|{config.alternativas(config.NOMES)}))*")
+REGRAS_ATENDENTE = """Você atende o usuário por voz enquanto outro agente executa o pedido dele.
+Cada mensagem traz entre colchetes o pedido em andamento e o que o agente faz agora.
+Pergunta: responda em uma frase curta, em português do Brasil, sem markdown. Não invente
+progresso além do que está nos colchetes.
+Pedido novo de ação, ou correção do pedido em andamento: responda só PEDIDO.
+Ruído, frase sem sentido ou conversa que não é com você: responda só IGNORAR."""
+# Ordens de parar.
+FORTES = {"pare", "chega", "stop", "silencio", "cancela", "cancele", "calado"}
+PALAVRAS_PARAR = FORTES | {"para", "parar", "cala"}
+APOIO_PARAR = (set("ai agora por favor ja de falar pode isso a boca".split())
+               | {palavra for n in config.NOMES for palavra in n.split()})
+JANELA_PARAR = 2.0                # segundos de áudio analisados por vez
+FANTASMAS = ("amara org", "legendas pela comunidade", "inscreva se no canal")
+
+
+def normalizar(texto):
+    sem_acento = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
+    return " ".join(re.findall(r"[a-z0-9]+", sem_acento))
+
+
+def limpar_para_voz(texto):
+    texto = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", texto)
+    texto = re.sub(r"https?://\S+", "um link", texto)
+    # Se a própria voz dissesse o nome, poderia acionar o "pare <nome>".
+    texto = re.sub(rf"(?i)(?<![\w-])({config.alternativas(config.CHAMADOS)})(?![\w-])",
+                   "assistente", texto)
+    # A voz faz uma pausa longa na vírgula do vocativo ("até mais... senhor").
+    if config.TRATAMENTO:
+        texto = re.sub(rf"(?i),\s*({re.escape(config.TRATAMENTO)})\b", r" \1", texto)
+    return re.sub(r"[*`#_|>]+", " ", texto).strip()
+
+
+class Microfone:
+    parcial = None                    # função que começa a transcrever antes do fim
+    adiantado = None                  # Future dessa transcrição, se ainda vale
+
+    def __init__(self):
+        import sounddevice as sd
+        self.copia = None             # fila do Interruptor
+        self.fila = queue.Queue(maxsize=100)
+        self.volumes = deque(maxlen=100)
+        self.fluxo = sd.RawInputStream(samplerate=TAXA, blocksize=BLOCO, dtype="int16",
+                                       channels=1, callback=self._capturar)
+        self.fluxo.start()
+
+    def _capturar(self, dados, quadros, tempo, status):
+        for fila in (self.fila, self.copia):
+            try:
+                if fila is not None:
+                    fila.put_nowait(bytes(dados))
+            except queue.Full:
+                pass
+
+    def gravar(self, espera, mudo=None, fim=None):
+        """Retorna o PCM de uma fala, ou None se ninguém falar em `espera` segundos.
+
+        `mudo()` descarta o som (a própria voz tocando); `fim()` encerra a escuta
+        quando não há fala em andamento. `espera` None escuta sem prazo.
+        """
+        with self.fila.mutex:          # descarta o que tocou antes
+            self.fila.queue.clear()
+        anteriores, fala = deque(maxlen=5), []
+        self.adiantado = None
+        seguidos = silencio = blocos = 0
+        while True:
+            if not fala and fim and fim():
+                return None
+            bloco = self.fila.get(timeout=5)
+            if mudo and mudo():
+                fala = []
+                anteriores.clear()
+                seguidos = silencio = 0
+                continue
+            amostras = array.array("h", bloco)[::4]
+            rms = (sum(a * a for a in amostras) / len(amostras)) ** 0.5
+            self.volumes.append(rms)
+            ruido = sorted(self.volumes)[len(self.volumes) // 5]
+            com_som = rms > max(VOLUME_MINIMO, ruido * 2.5)
+            if not fala:
+                blocos += 1
+                anteriores.append(bloco)
+                seguidos = seguidos + 1 if com_som else 0
+                if seguidos >= 2:
+                    fala = list(anteriores)
+                elif espera is not None and blocos * BLOCO / TAXA >= espera:
+                    return None
+            else:
+                fala.append(bloco)
+                silencio = 0 if com_som else silencio + 1
+                if com_som:
+                    self.adiantado = None       # você continuou: o adiantado não vale
+                elif silencio == ADIANTAR and self.parcial:
+                    self.adiantado = self.parcial(b"".join(fala))
+                if silencio >= FIM_DE_FALA or len(fala) * BLOCO / TAXA >= 60:
+                    if silencio < FIM_DE_FALA:
+                        self.adiantado = None
+                    return b"".join(fala)
+
+
+def preparar_dlls():
+    """DLLs da NVIDIA instaladas pelo pip."""
+    base = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
+    for pasta in base.glob("*/bin"):
+        os.add_dll_directory(str(pasta))
+        os.environ["PATH"] = f"{pasta}{os.pathsep}{os.environ['PATH']}"
+
+
+@functools.cache
+def modelo_vosk():
+    from vosk import Model, SetLogLevel
+    SetLogLevel(-1)
+    return Model(str(PASTA / "model"))
+
+
+class Transcritor:
+    """Whisper local. Usa a placa de vídeo e cai para a CPU se não conseguir."""
+
+    def __init__(self):
+        self.pronto = threading.Event()
+        self.trava = threading.Lock()
+        self.modelo = None
+        self.fila_adiantada = ThreadPoolExecutor(max_workers=1)
+        threading.Thread(target=self._carregar, daemon=True).start()
+
+    def adiantar(self, pcm):
+        return self.fila_adiantada.submit(self.texto, pcm)
+
+    def _carregar(self):
+        try:
+            preparar_dlls()
+            import numpy as np
+            from faster_whisper import WhisperModel
+            try:
+                modelo = WhisperModel("large-v3-turbo", device="cuda",
+                                      compute_type="int8_float16",
+                                      download_root=str(PASTA_WHISPER), local_files_only=True)
+                list(modelo.transcribe(np.zeros(TAXA, dtype=np.float32), language="pt")[0])
+                logging.info("Whisper na placa de vídeo")
+            except Exception as erro:
+                logging.warning("Sem GPU (%r); usando CPU", erro)
+                modelo = WhisperModel("small", device="cpu", compute_type="int8",
+                                      download_root=str(PASTA_WHISPER), local_files_only=True)
+            self.modelo = modelo
+        except Exception:
+            logging.exception("Falha ao carregar o Whisper")
+        finally:
+            self.pronto.set()
+
+    def texto(self, pcm, rapido=False):
+        import numpy as np
+        self.pronto.wait()
+        if self.modelo is None:
+            raise RuntimeError("Whisper indisponível")
+        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+        extras = ({"beam_size": 1, "temperature": 0.0} if rapido else
+                  {"beam_size": 5,
+                   "hotwords": f"{config.NOME}, Haiku, Sonnet, Opus, tokens"})
+        with self.trava:
+            trechos, _ = self.modelo.transcribe(audio, language="pt", vad_filter=True,
+                                                condition_on_previous_text=False, **extras)
+            texto = " ".join(t.text.strip() for t in trechos
+                             if not (t.no_speech_prob > 0.6 and t.avg_logprob < -1)).strip()
+        if any(f in normalizar(texto) for f in FANTASMAS):
+            return ""
+        return texto
+
+
+class Voz:
+    """Fala o texto em blocos: a primeira frase logo, o que acumular depois vai junto.
+
+    Juntar frases mantém a entonação natural e evita pausas entre elas.
+    """
+
+    def __init__(self):
+        self.textos = asyncio.Queue()
+        self.audios = asyncio.Queue(maxsize=1)
+        self.geracao = 0              # muda quando mandam calar
+        self.fim_da_fala = None
+        self.dizendo = ""
+        self.ditos = deque(maxlen=4)  # (fim, texto) das falas recém-tocadas
+        self.tarefas = [asyncio.create_task(self._sintetizador()),
+                        asyncio.create_task(self._tocador())]
+
+    def falar(self, texto):
+        texto = limpar_para_voz(texto)
+        if not re.search(r"\w", texto):
+            return
+        logging.info("Claude: %s", texto)
+        marcar("texto", texto=texto[:120])
+        self.textos.put_nowait((self.geracao, texto))
+
+    def dito_recente(self):
+        """O que a voz está dizendo ou acabou de dizer (para ignorar o próprio eco)."""
+        limite = time.time() - JANELA_PARAR - 0.5
+        return " ".join([t for fim, t in self.ditos if fim > limite] + [self.dizendo])
+
+    def tocando(self):
+        """Há som da própria voz saindo agora (ou acabou de sair)?"""
+        return bool(self.dizendo) or bool(self.ditos and time.time() - self.ditos[-1][0] < 0.4)
+
+    def calar(self):
+        """Para o som atual e descarta tudo o que estava na fila."""
+        self.geracao += 1
+
+    async def _gravar(self, texto, destino):
+        import edge_tts
+        parcial = destino.with_suffix(".parcial")
+        for tentativa in (1, 2):
+            try:
+                await asyncio.wait_for(edge_tts.Communicate(texto, VOZ, rate=VELOCIDADE).save(str(parcial)), 30)
+                parcial.replace(destino)
+                return destino
+            except Exception as erro:
+                logging.warning("Falha na voz (tentativa %s): %r", tentativa, erro)
+        return None
+
+    def _pronta(self, texto):
+        """Caminho em disco se for uma frase pronta, senão None."""
+        for frase in FRASES_PRONTAS:
+            if normalizar(frase) == normalizar(texto):
+                return PASTA_FRASES / f"{VOZ}{VELOCIDADE}-{normalizar(frase).replace(' ', '-')}.mp3"
+        return None
+
+    async def preparar(self):
+        PASTA_FRASES.mkdir(exist_ok=True)
+        await asyncio.gather(*(self._gravar(f, self._pronta(f)) for f in FRASES_PRONTAS
+                               if not self._pronta(f).exists()))
+
+    async def _sintetizador(self):
+        while True:
+            itens = [await self.textos.get()]
+            # Blocos curtos: geram rápido e não travam a voz em respostas longas.
+            while not self.textos.empty() and sum(len(t) for _, t in itens) < 250:
+                itens.append(self.textos.get_nowait())
+            texto = " ".join(t for g, t in itens if g == self.geracao)
+            audio = None              # arquivo de frase pronta, ou Fluxo
+            inicio = time.time()
+            if texto:
+                pronta = self._pronta(texto)
+                if pronta and pronta.exists():
+                    audio = pronta
+                else:
+                    fluxo = Fluxo(texto, VOZ, VELOCIDADE)
+                    # Se mandarem calar, abandona a geração em vez de esperar o serviço.
+                    while not fluxo.chegou.is_set() and itens[-1][0] == self.geracao:
+                        await asyncio.sleep(0.02)
+                    if fluxo.ok:
+                        audio = fluxo
+                    else:
+                        fluxo.tarefa.cancel()
+                marcar("voz_pronta", levou=round(time.time() - inicio, 2),
+                       gravada=isinstance(audio, Path), letras=len(texto))
+            await self.audios.put((itens[-1][0], texto, audio, len(itens)))
+
+    async def _tocador(self):
+        while True:
+            geracao, texto, audio, quantos = await self.audios.get()
+            try:
+                if texto and geracao == self.geracao:
+                    if audio:
+                        if self.fim_da_fala:
+                            logging.info("Atraso até a voz: %.1f s (mais %.1f s de silêncio)",
+                                         time.time() - self.fim_da_fala,
+                                         FIM_DE_FALA * BLOCO / TAXA)
+                            self.fim_da_fala = None
+                        marcar("som_inicio")
+                        self.dizendo = texto
+                        tocador = tocar if isinstance(audio, Path) else tocar_fluxo
+                        try:
+                            await asyncio.to_thread(tocador, audio,
+                                                    lambda: geracao != self.geracao)
+                        except Exception as erro:
+                            logging.error("Falha ao tocar a voz: %r", erro)
+                            winsound.Beep(300, 400)
+                        self.ditos.append((time.time(), texto))
+                        self.dizendo = ""
+                        marcar("som_fim")
+                    else:
+                        winsound.Beep(300, 400)
+            finally:
+                if isinstance(audio, Fluxo):
+                    audio.tarefa.cancel()
+                for _ in range(quantos):
+                    self.textos.task_done()
+
+    async def terminar(self):
+        await self.textos.join()
+        await asyncio.sleep(0.3)      # deixa o eco sumir
+
+
+def e_ordem_de_parar(texto):
+    """A fala inteira é uma ordem para parar? ("pare", "chega, Claude", "para aí")."""
+    palavras = normalizar(texto).split()
+    return (0 < len(palavras) <= 5 and set(palavras) <= PALAVRAS_PARAR | APOIO_PARAR
+            and bool(set(palavras) & PALAVRAS_PARAR))
+
+
+def mandou_parar(ouvido, dito):
+    """Procura a ordem no que o microfone captou enquanto a voz dizia `dito`."""
+    palavras = normalizar(ouvido).split()
+    ditas = set(normalizar(dito).split())
+    if FORTES & set(palavras) - ditas:
+        return True
+    for posicao, palavra in enumerate(palavras):
+        # "para" é comum demais: só vale sozinha ou seguida de "claude", "aí", "agora".
+        if palavra in ("para", "parar") and (
+                len(palavras) == 1
+                or palavras[posicao + 1:posicao + 2] in [["ai"], ["agora"], *([n] for n in config.NOMES)]):
+            if not (len(palavras) == 1 and palavra in ditas):
+                return True
+    return False
+
+
+class Interruptor:
+    """Enquanto o Claude fala ou trabalha, espera uma ordem de parar ou Ctrl+Alt+X.
+
+    Dois ouvidos: o Vosk ("pare Claude", imediato) e o Whisper, que transcreve os
+    últimos segundos e ignora as palavras que a própria voz está dizendo.
+    """
+
+    def __init__(self, mic=None, transcritor=None, voz=None):
+        from vosk import KaldiRecognizer
+        self.rec = KaldiRecognizer(modelo_vosk(), TAXA,
+                                   json.dumps(FRASES_PARAR, ensure_ascii=False))
+        self.transcritor, self.voz = transcritor, voz
+        self.fila = queue.Queue(maxsize=100)
+        self.recentes = deque(maxlen=int(JANELA_PARAR * TAXA / BLOCO))
+        self.ativo = threading.Event()
+        self.disparou = threading.Event()
+        self.reiniciar = False
+        if mic:
+            mic.copia = self.fila
+        threading.Thread(target=self._vigiar, daemon=True).start()
+        if transcritor:
+            threading.Thread(target=self._transcrever, daemon=True).start()
+
+    def ligar(self):
+        with self.fila.mutex:
+            self.fila.queue.clear()
+        self.reiniciar = True
+        self.ativo.set()
+
+    def desligar(self):
+        self.ativo.clear()
+
+    def _disparar(self, origem):
+        if self.ativo.is_set() and not self.disparou.is_set():
+            logging.info("Interrompido por %s", origem)
+            marcar("interrompido", origem=origem)
+            self.disparou.set()
+
+    def ouviu_parar(self, bloco):
+        if self.rec.AcceptWaveform(bloco):
+            texto = json.loads(self.rec.Result())["text"]
+        else:
+            texto = json.loads(self.rec.PartialResult())["partial"]
+        return bool(PARAR.search(texto))
+
+    def _vigiar(self):
+        tecla = ctypes.windll.user32.GetAsyncKeyState
+        while True:
+            try:
+                bloco = self.fila.get(timeout=0.05)
+            except queue.Empty:
+                bloco = None
+            if not self.ativo.is_set() or self.disparou.is_set():
+                self.recentes.clear()
+                continue
+            if self.reiniciar:
+                self.rec.Reset()
+                self.recentes.clear()
+                self.reiniciar = False
+            if all(tecla(k) & 0x8000 for k in (0x11, 0x12, 0x58)):
+                self._disparar("atalho")
+            elif bloco:
+                self.recentes.append(bloco)
+                if self.ouviu_parar(bloco):
+                    self._disparar("voz")
+
+    def conferir(self, pcm, dito):
+        """True se o trecho de áudio contém uma ordem de parar."""
+        ouvido = self.transcritor.texto(pcm, rapido=True)
+        if ouvido and mandou_parar(ouvido, dito):
+            logging.info("Ouvi %r por cima da fala", ouvido)
+            return True
+        if ouvido:                      # para descobrir por que um "pare" não pegou
+            logging.info("Por cima ouvi %r (não é ordem de parar)", ouvido)
+            marcar("ouvido_por_cima", texto=ouvido[:120])
+        return False
+
+    def _transcrever(self):
+        while True:
+            time.sleep(0.4)
+            if not self.ativo.is_set() or self.disparou.is_set():
+                continue
+            blocos = list(self.recentes)
+            if len(blocos) < 4:
+                continue
+            # Só gasta placa de vídeo se houve som nesse trecho.
+            if max(max(array.array("h", b), default=0) for b in blocos) < VOLUME_MINIMO * 4:
+                continue
+            try:
+                dito = self.voz.dito_recente() if self.voz else ""
+                if self.conferir(b"".join(blocos), dito):
+                    self._disparar("voz")
+            except Exception as erro:
+                logging.warning("Falha ao procurar ordem de parar: %r", erro)
+                time.sleep(2)
+
+
+def motivo_confirmacao(ferramenta, dados):
+    """Retorna "excluir", "programa" ou None quando a ação está liberada."""
+    comando = str(dados.get("command", ""))
+    if comando:
+        if (EXCLUI.search(comando)
+                or DECLARA_EXCLUSAO.search(str(dados.get("description", "")))):
+            return "excluir"
+        return "programa" if PROTEGIDOS.search(comando) else None
+    if ferramenta.endswith("__steam"):
+        return "excluir" if dados.get("acao") == "desinstalar" else None
+    if ferramenta.endswith("navegador"):
+        alvo = str(dados.get("alvo", ""))
+        if dados.get("acao") == "script":
+            tudo = f"{alvo}\n{dados.get('texto', '')}"
+            codigo = str(dados.get("texto", ""))
+            if (DECLARA_EXCLUSAO.search(alvo) or EXCLUI.search(codigo)
+                    or CLIQUE_QUE_EXCLUI.search(codigo)):
+                return "excluir"
+            return "programa" if PROTEGIDOS.search(tudo) else None
+        clica = dados.get("acao") in ("clicar", "tecla")
+        return "excluir" if clica and DIZ_QUE_EXCLUI.search(alvo) else None
+    if re.search(r"(?i)delete|remove|uninstall", ferramenta):
+        return "excluir"
+    if ferramenta in ("Write", "Edit", "NotebookEdit"):
+        alvo = dados.get("file_path") or dados.get("notebook_path")
+        if not alvo:
+            return None
+        alvo = (Path.home() / alvo).resolve()
+        esvazia = (ferramenta == "Write" and not str(dados.get("content", "")).strip()
+                   and alvo.exists() and alvo.stat().st_size > 0)
+        if esvazia or dados.get("edit_mode") == "delete":
+            return "excluir"
+        # Sem isto, um texto malicioso poderia mandar remover a própria confirmação.
+        if alvo.is_relative_to(PASTA) and alvo.suffix.lower() in (".py", ".md", ".pth", ".cmd"):
+            return "programa"
+    return None
+
+
+def descrever(ferramenta, dados, motivo, no_celular=None):
+    """Pedido de confirmação em linguagem natural. O comando completo fica só no log."""
+    porque = {"excluir": "isto vai excluir algo",
+              "celular": "isto pode enviar, pagar ou instalar algo no celular",
+              }.get(motivo, "isto mexe no meu próprio programa")
+    if no_celular:
+        return f"Preciso da sua autorização, porque {porque}: {no_celular.rstrip('. ')}"
+    alvo = dados.get("file_path") or dados.get("notebook_path")
+    if dados.get("command"):
+        acao = str(dados.get("description") or "executar um comando sem descrição")
+    elif ferramenta.endswith("__steam"):
+        acao = f"desinstalar o jogo {dados.get('alvo', '')}"
+    elif ferramenta.endswith("navegador") and dados.get("acao") == "script":
+        acao = str(dados.get("alvo") or "executar um script sem descrição no navegador")
+    elif ferramenta.endswith("navegador"):
+        acao = f"clicar em {alvo_clicado}" if (alvo_clicado := dados.get("alvo")) else "clicar"
+    elif alvo:
+        acao = f"alterar o arquivo {Path(alvo).name}"
+    else:
+        acao = f"usar a ferramenta {ferramenta.replace('_', ' ')}"
+    return f"Preciso da sua autorização, porque {porque}: {acao.rstrip('. ')}"
+
+
+def pergunta_situacao(texto):
+    pedido = normalizar(texto)
+    return len(pedido.split()) <= 12 and bool(PEDE_SITUACAO.search(pedido))
+
+
+def atividade_de(ferramenta, dados):
+    """O que a ferramenta está fazendo, em palavras para falar."""
+    if dados.get("command"):
+        frase = str(dados.get("description") or "rodando um comando")
+    elif ferramenta.endswith("navegador"):
+        acao, alvo = dados.get("acao"), str(dados.get("alvo") or "")
+        frase = alvo if acao == "script" and alvo else {
+            "abrir": "abrindo uma página", "clicar": f"clicando em {alvo}",
+            "escrever": "escrevendo no navegador", "ver": "lendo a página",
+        }.get(acao, "mexendo no navegador")
+    else:
+        frase = {"Read": "lendo um arquivo", "Write": "gravando um arquivo",
+                 "Edit": "alterando um arquivo", "Glob": "procurando arquivos",
+                 "Grep": "procurando em arquivos", "WebSearch": "pesquisando na internet",
+                 "WebFetch": "lendo uma página da internet",
+                 "mcp__steam__steam": "usando a Steam",
+                 "mcp__web__web": "consultando a internet",
+                 "mcp__celular__celular": "mexendo no celular",
+                 }.get(ferramenta, "usando uma ferramenta")
+    return frase[:120].rstrip(". ")
+
+
+def pede_modo_jogo(texto):
+    """Só a ordem direta: "modo jogo", "ativa o modo jogo", "entrar no modo gamer"."""
+    return bool(PEDE_MODO_JOGO.fullmatch(normalizar(texto)))
+
+
+def com_data(texto):
+    """Informa data e hora junto do pedido, para o Claude não precisar de ferramenta."""
+    agora = datetime.now()
+    return (f"[Agora: {DIAS[agora.weekday()]}, {agora:%d/%m/%Y %H:%M}. "
+            f"Informação automática.]\n{texto}")
+
+
+def escolher_nivel(texto, anterior):
+    pedido = nomes_de_modelo(normalizar(texto))
+    if "sonnet" in pedido.split():
+        return "NORMAL"
+    if PEDE_MAXIMO.search(pedido):
+        return "MAXIMO"
+    if PEDE_DIFICIL.search(pedido):
+        return "DIFICIL"
+    if PEDE_RAPIDO.search(pedido):
+        return "RAPIDO"
+    # "Faz isso", "tente de novo": continua a tarefa difícil.
+    if anterior in ("DIFICIL", "MAXIMO") and len(pedido.split()) <= 6:
+        return anterior
+    return "NORMAL"
+
+
+def nomes_de_modelo(pedido):
+    """Troca as variações faladas pelo nome certo. Recebe texto já normalizado."""
+    for nome, padrao in APELIDOS:
+        pedido = padrao.sub(nome, pedido)
+    return pedido
+
+
+def pedido_de_modelo(texto):
+    """Retorna (modelo, "auto", "qual" ou None, se a fala é só esse ajuste)."""
+    pedido = nomes_de_modelo(normalizar(texto))
+    palavras = set(pedido.split())
+    so_ajuste = palavras <= SO_AJUSTE | SO_MODELO
+    for nome in MODELOS:
+        if nome in palavras:
+            return nome, so_ajuste
+    if "modelo" in palavras and so_ajuste:
+        if palavras & {"automatico", "auto", "padrao"}:
+            return "auto", True
+        if "qual" in palavras:
+            return "qual", True
+    return None, False
+
+
+def pedido_de_esforco(texto, atual):
+    """Retorna (esforço ou None, se a fala é só o ajuste). "auto" volta à escolha automática."""
+    pedido = nomes_de_modelo(normalizar(texto))
+    palavras = pedido.split()
+    if "esforco" not in palavras:
+        return None, False
+    so_ajuste = set(palavras) <= SO_AJUSTE | SO_MODELO
+    depois = pedido[pedido.index("esforco"):]
+    # Em frases com tarefa, o nível tem de vir junto da palavra "esforço".
+    onde = pedido if so_ajuste else depois[:30]
+    for nivel, padrao in PALAVRAS_ESFORCO:
+        if re.search(rf"\b({padrao})\b", onde):
+            return nivel, so_ajuste
+    passo = (1 if re.search(r"\b(aument\w*|mais)\b", pedido)
+             else -1 if re.search(r"\b(diminu\w*|reduz\w*|menos)\b", pedido) else 0)
+    if passo and so_ajuste:
+        ordem = list(ESFORCOS)
+        return ordem[max(0, min(len(ordem) - 1, ordem.index(atual) + passo))], True
+    return None, so_ajuste
+
+
+CAMPOS_USO = (("inputTokens", "de entrada"), ("cacheCreationInputTokens", "gravados em cache"),
+              ("cacheReadInputTokens", "lidos do cache"), ("outputTokens", "de resposta"))
+
+
+def pergunta_de_tokens(texto):
+    pedido = normalizar(texto)
+    if re.search(r"\b(notepad|bloco de notas|arquivo|escrev\w*|escrit\w*|coloc\w*|coloqu\w*|"
+                 r"anot\w*|salv\w*|digit\w*|copi\w*|cole)\b", pedido):
+        return False              # é uma ação: o Claude precisa receber o pedido
+    return bool(re.search(r"\b(tokens?|toquens?|tokes|tolkens?|toukens?)\b", pedido)
+                and re.search(r"\b(quant\w*|gast\w*|consum\w*|usou|usei|usad\w*|total)\b", pedido))
+
+
+def somar_uso(*grupos):
+    """Soma usos no formato {modelo: {campo: n}}."""
+    total = {}
+    for grupo in grupos:
+        for modelo, uso in (grupo or {}).items():
+            destino = total.setdefault(modelo, dict.fromkeys((c for c, _ in CAMPOS_USO), 0))
+            for campo, _ in CAMPOS_USO:
+                destino[campo] += uso.get(campo) or 0
+    return total
+
+
+def frase_de_tokens(uso, por_modelo=False):
+    def numero(n):
+        return f"{n:,}".replace(",", ".")
+
+    if not uso:
+        return "Nenhum token gasto nesta conversa ainda."
+    somas = [sum(m[campo] for m in uso.values()) for campo, _ in CAMPOS_USO]
+    entrada, gravados, lidos, resposta = somas
+    frase = (f"Nesta conversa foram {numero(entrada + gravados + resposta)} tokens novos: "
+             f"{numero(entrada)} de entrada, {numero(gravados)} gravados em cache e "
+             f"{numero(resposta)} de resposta. Fora isso, {numero(lidos)} foram relidos do "
+             f"cache, que custam bem menos. Total: {numero(sum(somas))}.")
+    if por_modelo:
+        for modelo, m in uso.items():
+            nome = next((v for k, v in MODELOS.items() if k in modelo), modelo)
+            frase += f" {nome}: {numero(sum(m.values()))}."
+    return frase
+
+
+def resposta_local(texto):
+    """Responde o que não precisa do Claude (zero tokens). None se precisar."""
+    pedido = normalizar(texto)
+    agora = datetime.now()
+    if pedido in ("que horas sao", "que horas sao agora", "me diga as horas", "que hora e"):
+        return f"São {agora.hour} horas e {agora.minute} minutos."
+    if pedido in ("que dia e hoje", "qual a data de hoje", "qual e a data de hoje"):
+        return f"Hoje é {DIAS[agora.weekday()]}, {agora:%d/%m/%Y}."
+    if pedido in ("obrigado", "muito obrigado", "obrigada", "valeu", *(f"obrigado {n}" for n in config.NOMES)):
+        return "De nada."
+    return None
+
+
+class Conversa:
+    def __init__(self, voz, mic, transcritor, interruptor):
+        self.voz, self.mic, self.transcritor = voz, mic, transcritor
+        self.interruptor = interruptor
+        self.trava = asyncio.Lock()
+        self.gerando = False
+        self.negado = False
+        self.nivel = "NORMAL"
+        self.aplicado = NIVEIS["NORMAL"]
+        self.esforco_fixo = None      # escolhido por voz; vale até o fim da conversa
+        self.modelo_fixo = None
+        self.locais = []              # respostas dadas sem o Claude, ainda não contadas a ele
+        self.terminal = Terminal()    # um só PowerShell para a conversa inteira
+        self.uso_sessao = {}          # acumulado da sessão atual do Claude
+        self.uso_anterior = {}        # de sessões já trocadas nesta conversa
+        self.uso_atendente = {}
+        self.atendente = None         # sessão leve que conversa enquanto há pedido rodando
+        self.tarefa = None            # pedido em andamento
+        self.pedido, self.pedido_inicio = "", 0.0
+        self.atividade, self.atividade_desde = "pensando", 0.0
+        self.pedidos = []             # pedidos feitos durante outro, na ordem
+        self.confirmacao = None       # (Future, hora) enquanto espera o "confirmo"
+        self.fim_ultima = 0.0
+        self.saudar = None            # quem toca a saudação; None = este processo
+
+    def uso_total(self):
+        return somar_uso(self.uso_anterior, self.uso_sessao, self.uso_atendente)
+
+    def recado(self, pergunta):
+        """O que o Claude não viu: respostas dadas pelo programa e o uso de tokens."""
+        notas, self.locais = self.locais, []
+        if re.search(r"\bto(u|l)?(k|qu)\w*", normalizar(pergunta)):
+            notas = notas + [frase_de_tokens(self.uso_total())]
+        if not notas:
+            return ""
+        return "\n[O programa já disse ao usuário: " + " ".join(notas[-4:]) + "]"
+
+    def comando_de_ajuste(self, texto):
+        """Troca de modelo e/ou esforço por voz. None se a fala não for só isso."""
+        modelo, so_modelo = pedido_de_modelo(texto)
+        partes = []
+        if so_modelo and modelo == "qual":
+            partes.append(f"Modelo {MODELOS[self.modelo_fixo or self.aplicado[0]]}.")
+        elif so_modelo:
+            self.modelo_fixo = None if modelo == "auto" else modelo
+            partes.append("Modelo automático." if modelo == "auto"
+                          else f"Modelo {MODELOS[modelo]}.")
+        esforco = self.comando_de_esforco(texto)
+        if esforco:
+            partes.append(esforco)
+        return " ".join(partes) or None
+
+    def comando_de_esforco(self, texto):
+        """Trata "mude o esforço para alto". Retorna a resposta, ou None se não for isso."""
+        esforco, so_ajuste = pedido_de_esforco(texto, self.esforco_fixo or self.aplicado[1])
+        if not so_ajuste:
+            return None
+        if esforco is None:
+            return f"Esforço {ESFORCOS[self.esforco_fixo or self.aplicado[1]]}."
+        self.esforco_fixo = None if esforco == "auto" else esforco
+        if esforco == "auto":
+            return "Esforço automático."
+        return f"Esforço {ESFORCOS[esforco]}."
+
+    async def ajustar(self, cliente, texto):
+        """Troca modelo e esforço conforme o pedido."""
+        nivel = escolher_nivel(texto, self.nivel)
+        modelo, esforco = NIVEIS[nivel]
+        self.nivel = nivel
+        # Pedido na própria frase vale só para ela; senão, o fixado por voz.
+        no_pedido = pedido_de_esforco(texto, esforco)[0]
+        if no_pedido == "auto":
+            no_pedido = None
+        esforco = no_pedido or self.esforco_fixo or esforco
+        escolhido = pedido_de_modelo(texto)[0] or self.modelo_fixo
+        if escolhido in MODELOS:
+            modelo = escolhido
+        elif modelo == "haiku" and esforco in ("high", "xhigh", "max"):
+            modelo = "sonnet"
+        logging.info("Nível %s: %s, esforço %s", nivel, modelo, esforco)
+        marcar("modelo", modelo=modelo, esforco=esforco,
+               trocou=(modelo, esforco) != self.aplicado)
+        if (modelo, esforco) == self.aplicado:
+            return
+        try:
+            await cliente.set_model(modelo)
+            # O SDK não expõe a troca de esforço; usa o comando de controle do CLI.
+            await cliente._query._send_control_request(
+                {"subtype": "apply_flag_settings", "settings": {"effortLevel": esforco}})
+            self.aplicado = (modelo, esforco)
+            ajustes = await cliente._query._send_control_request({"subtype": "get_settings"})
+            logging.info("Em uso: %s", {k: ajustes.get("applied", {}).get(k)
+                                        for k in ("model", "effort")})
+        except Exception as erro:
+            logging.warning("Não troquei modelo ou esforço: %r", erro)
+
+    async def ouvir(self, espera, ocupado=False):
+        if ocupado:                   # sem bipe; ignora a própria voz; para se o pedido acabar
+            tarefa = self.tarefa
+            pcm = await asyncio.to_thread(self.mic.gravar, None, mudo=self.voz.tocando,
+                                          fim=tarefa.done)
+        else:
+            winsound.Beep(880, 120)   # sinal de "pode falar"
+            pcm = await asyncio.to_thread(self.mic.gravar, espera)
+        if pcm is None:
+            return None
+        self.fim_ultima = time.time()
+        if self.voz and not ocupado:
+            self.voz.fim_da_fala = self.fim_ultima
+        marcar("fala_durante" if ocupado else "fala_fim",
+               audio=round(len(pcm) / 2 / TAXA, 1), silencio_antes=FIM_DE_FALA * BLOCO / TAXA)
+        adiantado = getattr(self.mic, "adiantado", None)
+        if adiantado:
+            texto = await asyncio.wrap_future(adiantado)
+        else:
+            texto = await asyncio.to_thread(self.transcritor.texto, pcm)
+        logging.info("Você: %s", texto)
+        marcar("transcrito", texto=texto)
+        return texto
+
+    async def ouvir_confirmacao(self):
+        """Espera a próxima fala, entregue pelo laço principal. None se o prazo acabar."""
+        resposta = asyncio.get_running_loop().create_future()
+        winsound.Beep(880, 120)
+        self.confirmacao = (resposta, time.time())
+        try:
+            return await asyncio.wait_for(resposta, ESPERA_CONFIRMACAO)
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            self.confirmacao = None
+
+    def anotar(self, atividade):
+        self.atividade, self.atividade_desde = atividade, time.time()
+
+    async def registrar_fim(self, entrada, id_uso, contexto):
+        self.anotar("pensando no próximo passo")
+        marcar("ferramenta_fim", nome=entrada["tool_name"],
+               falhou=entrada.get("hook_event_name") == "PostToolUseFailure")
+        return {}
+
+    async def autorizar(self, entrada, id_uso, contexto):
+        """Roda antes de TODA ferramenta. Só pergunta quando há exclusão."""
+        ferramenta, dados = entrada["tool_name"], entrada.get("tool_input", {})
+        marcar("ferramenta_pedida", nome=ferramenta, entrada=str(dados)[:200])
+        no_celular = None
+        if ferramenta == "mcp__celular__celular":
+            try:                      # lê a tela para julgar o item que será tocado
+                await self.celular.preparar(dados)
+            except Exception as erro:
+                logging.warning("Não li a tela do celular: %r", erro)
+            motivo = self.celular.motivo(dados)
+            no_celular = self.celular.descrever(dados) if motivo else None
+        else:
+            motivo = motivo_confirmacao(ferramenta, dados)
+        if "senha.json" in str(dados).lower():      # o arquivo da senha é intocável
+            return {"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": "O arquivo da senha é protegido."}}
+        if self.interruptor.disparou.is_set():      # depois do "pare" nada mais roda
+            return {"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": "O usuário mandou parar."}}
+        self.anotar(atividade_de(ferramenta, dados))
+        permitido = motivo is None
+        if permitido:
+            logging.info("Liberado: %s %.300r", ferramenta, dados)
+        if not permitido:
+            async with self.trava:
+                await asyncio.sleep(0.3)
+                logging.info("Pedido: %s %r", ferramenta, dados)
+                parou = self.interruptor.disparou
+                if not parou.is_set():
+                    self.voz.falar(descrever(ferramenta, dados, motivo, no_celular)
+                                   + ". Posso fazer? Diga confirmo.")
+                    await self.voz.terminar()
+                if not parou.is_set():          # interromper o pedido é negar
+                    self.interruptor.desligar()
+                    marcar("confirmacao_inicio")
+                    self.anotar("esperando você dizer confirmo")
+                    resposta = await self.ouvir_confirmacao()
+                    marcar("confirmacao_fim")
+                    self.anotar(atividade_de(ferramenta, dados))
+                    permitido = normalizar(resposta or "") in CONFIRMACOES
+                    self.interruptor.ligar()
+                    self.voz.falar("Autorizado." if permitido else "Não vou fazer.")
+                    # "Não vou fazer" já encerra o assunto: cala o resto da resposta.
+                    self.negado = not permitido
+                logging.info("%s: %s", ferramenta, "autorizado" if permitido else "negado")
+        return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow" if permitido else "deny",
+            "permissionDecisionReason": "ok" if permitido else "O usuário não confirmou por voz."}}
+
+    def opcoes(self):
+        from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+        self.navegador = Navegador()
+        self.celular = Celular()
+        return ClaudeAgentOptions(
+            model=NIVEIS["NORMAL"][0],
+            effort=NIVEIS["NORMAL"][1],
+            cwd=str(Path.home()),
+            # Instruções próprias no lugar das do Claude Code, e só as ferramentas usadas.
+            system_prompt=(PASTA / "voz_regras.md").read_text(encoding="utf-8")
+                          .replace("{PASTA}", str(PASTA))
+                          .replace("{IDENTIDADE}", config.identidade()),
+            tools=["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"],
+            skills=[],
+            # A conversa não é gravada em disco: encerrou, sumiu.
+            extra_args={"no-session-persistence": None},
+            setting_sources=[],       # sem plugins nem permissões salvas
+            strict_mcp_config=True,
+            mcp_servers={"nav": self.navegador.servidor(), "ps": self.terminal.servidor(),
+                         "steam": steam.servidor(), "web": web.servidor(),
+                         "celular": self.celular.servidor()},
+            # Carrega as ferramentas de uma vez: evita uma ida extra antes de usá-las.
+            env={"ENABLE_TOOL_SEARCH": "false",
+                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+                 "BASH_MAX_OUTPUT_LENGTH": "6000",
+                 "MAX_MCP_OUTPUT_TOKENS": "3000"},
+            permission_mode="default",
+            disallowed_tools=["AskUserQuestion"],
+            include_partial_messages=True,
+            hooks={"PreToolUse": [HookMatcher(hooks=[self.autorizar], timeout=180,
+                                              on_failure="block")],
+                   "PostToolUse": [HookMatcher(hooks=[self.registrar_fim])],
+                   "PostToolUseFailure": [HookMatcher(hooks=[self.registrar_fim])]},
+        )
+
+    async def falar_interrompivel(self, frase):
+        parou = self.interruptor.disparou
+        parou.clear()
+        self.interruptor.ligar()
+        self.voz.falar(frase)
+        fim = asyncio.create_task(self.voz.terminar())
+        while not fim.done():
+            if parou.is_set():
+                self.voz.calar()
+            await asyncio.wait([fim], timeout=0.05)
+        self.interruptor.desligar()
+
+    async def _vigiar(self, cliente):
+        while not self.interruptor.disparou.is_set():
+            await asyncio.sleep(0.05)
+        self.voz.calar()
+        self.navegador.parar()
+        if self.terminal.trava.locked():
+            self.terminal.fechar()
+        if self.gerando:
+            await cliente.interrupt()
+
+    async def responder(self, cliente, pergunta):
+        from claude_agent_sdk import ResultMessage
+        from claude_agent_sdk.types import StreamEvent
+        parou = self.interruptor.disparou
+        parou.clear()
+        self.negado = False
+        await self.ajustar(cliente, pergunta)
+        marcar("enviado")
+        await cliente.query(com_data(pergunta) + self.recado(pergunta))
+        self.gerando = True
+        self.interruptor.ligar()
+        vigia = asyncio.create_task(self._vigiar(cliente))
+        pendente, comecou, falou = "", False, False
+        async for msg in cliente.receive_response():
+            if (isinstance(msg, StreamEvent) and msg.parent_tool_use_id is None
+                    and not parou.is_set() and not self.negado):
+                evento = msg.event
+                if evento.get("type") == "message_start":
+                    marcar("claude_comecou")
+                elif evento.get("type") == "content_block_start":
+                    tipo = evento["content_block"].get("type")
+                    marcar("bloco", tipo=tipo)
+                    # Vai agir no PC e ainda não disse nada: avisa que ouviu.
+                    if tipo == "tool_use" and not falou:
+                        self.voz.falar("Um momento.")
+                        falou = True
+                if evento.get("type") == "content_block_delta":
+                    pendente += evento["delta"].get("text", "")
+                    # Fala cada frase assim que ela fica completa.
+                    partes = re.split(r"(?<=[.!?])\s+|\n+", pendente)
+                    pendente = partes.pop()
+                    if not comecou and not partes:
+                        virgula = pendente.find(", ", 60)
+                        if virgula > 0:
+                            partes = [pendente[:virgula + 1]]
+                            pendente = pendente[virgula + 2:]
+                    comecou = comecou or bool(partes)
+                    for parte in partes:
+                        self.voz.falar(parte)
+                        falou = True
+                elif evento.get("type") == "content_block_stop" and pendente:
+                    self.voz.falar(pendente)
+                    pendente, falou = "", True
+            elif isinstance(msg, ResultMessage) and msg.usage:
+                u = msg.usage
+                marcar("resposta_fim", api_ms=msg.duration_api_ms, total_ms=msg.duration_ms,
+                       chamadas=msg.num_turns, uso={k: u.get(k) for k in (
+                           "input_tokens", "cache_creation_input_tokens",
+                           "cache_read_input_tokens", "output_tokens")})
+                logging.info("Tokens: novos %s, cache gravado %s, cache lido %s, saída %s",
+                             u.get("input_tokens"), u.get("cache_creation_input_tokens"),
+                             u.get("cache_read_input_tokens"), u.get("output_tokens"))
+            if isinstance(msg, ResultMessage) and msg.model_usage:
+                self.uso_sessao = msg.model_usage
+            if isinstance(msg, ResultMessage) and msg.is_error and not parou.is_set():
+                logging.error("Erro do Claude: %s %s", msg.subtype, msg.result)
+                self.voz.falar("O Claude retornou um erro. Veja o log.")
+        self.gerando = False
+        await self.voz.terminar()
+        self.interruptor.desligar()
+        if parou.is_set():
+            await vigia
+        else:
+            vigia.cancel()
+
+    async def _nova_sessao(self):
+        from claude_agent_sdk import ClaudeSDKClient
+        cliente = ClaudeSDKClient(self.opcoes())
+        await cliente.connect()
+        self.nivel, self.aplicado = "NORMAL", NIVEIS["NORMAL"]
+        self.uso_anterior, self.uso_sessao = somar_uso(self.uso_anterior, self.uso_sessao), {}
+        return cliente
+
+    def ocupado(self):
+        return bool(self.tarefa and not self.tarefa.done())
+
+    def iniciar(self, cliente, pedido):
+        """Entrega o pedido ao agente e volta a ouvir sem esperar."""
+        self.pedido, self.pedido_inicio = pedido, time.time()
+        self.anotar("pensando")
+        self.tarefa = asyncio.create_task(self.responder(cliente, pedido))
+
+    def situacao(self):
+        if not self.ocupado():
+            return "Não estou fazendo nada agora."
+        agora = time.time()
+        return (f"Ainda estou trabalhando, há {int(agora - self.pedido_inicio)} segundos. "
+                f"Agora: {self.atividade}, há {int(agora - self.atividade_desde)} segundos.")
+
+    async def concluir(self, cliente):
+        """Fecha o pedido que terminou e começa o próximo da fila."""
+        if not (self.tarefa and self.tarefa.done()):
+            return cliente
+        self.tarefa.result()          # erro do pedido sobe para o tratamento geral
+        self.tarefa = None
+        if self.interruptor.disparou.is_set():
+            self.pedidos.clear()
+        uso = (await cliente.get_context_usage()).get("totalTokens", 0)
+        if uso > LIMITE_CONTEXTO:
+            logging.info("Contexto em %s tokens: começando sessão nova", uso)
+            await cliente.disconnect()
+            cliente = await self._nova_sessao()
+        if self.pedidos:
+            self.iniciar(cliente, self.pedidos.pop(0))
+        return cliente
+
+    async def _perguntar_atendente(self, texto):
+        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ResultMessage
+        if self.atendente is None:
+            novo = ClaudeSDKClient(ClaudeAgentOptions(
+                model="haiku", effort="low", system_prompt=REGRAS_ATENDENTE, tools=[],
+                skills=[], setting_sources=[], strict_mcp_config=True,
+                extra_args={"no-session-persistence": None},
+                env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}))
+            await novo.connect()
+            self.atendente = novo
+        await self.atendente.query(f"[Pedido: {self.pedido[:300]}. {self.situacao()}]\n{texto}")
+        resposta = ""
+        async for msg in self.atendente.receive_response():
+            if isinstance(msg, ResultMessage):
+                resposta = "" if msg.is_error else (msg.result or "")
+                self.uso_atendente = msg.model_usage or self.uso_atendente
+        return resposta.strip()
+
+    async def atender(self, texto):
+        """Conversa que chegou no meio de um pedido e não é comando conhecido."""
+        try:
+            resposta = await asyncio.wait_for(self._perguntar_atendente(texto), 30)
+        except Exception as erro:
+            logging.warning("Atendente falhou: %r", erro)
+            self.atendente = None
+            resposta = ""
+        if not resposta:
+            self.voz.falar(self.situacao())
+        elif normalizar(resposta) == "pedido":
+            self.pedidos.append(texto)
+            self.voz.falar("Anotado, faço em seguida.")
+        elif normalizar(resposta) != "ignorar":
+            self.voz.falar(resposta)
+
+    def resposta_sem_claude(self, texto):
+        if pergunta_de_tokens(texto):
+            return frase_de_tokens(self.uso_total(), "modelo" in normalizar(texto))
+        return self.comando_de_ajuste(texto) or resposta_local(texto)
+
+    async def durante_tarefa(self, texto):
+        """Trata uma fala ouvida com um pedido rodando. True encerra a conversa."""
+        despedida = normalizar(texto) in DESPEDIDAS
+        espera = self.confirmacao
+        if espera and not espera[0].done() and self.fim_ultima >= espera[1]:
+            if pergunta_situacao(texto):
+                self.voz.falar("Estou esperando você dizer confirmo.")
+                return False
+            espera[0].set_result(texto)         # só "confirmo" libera
+            if not (despedida or e_ordem_de_parar(texto)):
+                return False
+        if despedida or e_ordem_de_parar(texto):
+            self.interruptor.disparou.set()
+            self.pedidos.clear()
+            return despedida
+        if pergunta_situacao(texto):
+            self.voz.falar(self.situacao())
+            return False
+        if pede_modo_jogo(texto):    # fecharia o navegador no meio da tarefa
+            self.voz.falar("Estou no meio de uma tarefa. Peça o modo jogo quando ela acabar.")
+            return False
+        local = self.resposta_sem_claude(texto)
+        if local:
+            self.locais.append(local)
+            self.voz.falar(local)
+        else:
+            await self.atender(texto)
+        return False
+
+    async def pedir_senha(self):
+        """Libera a conversa só com a senha. O que é dito aqui não vai ao Claude nem ao log."""
+        if not senha.configurada():
+            return True
+        aviso = "Diga a senha."
+        for _ in range(TENTATIVAS_SENHA):
+            self.voz.falar(aviso)
+            await self.voz.terminar()
+            winsound.Beep(880, 120)
+            pcm = await asyncio.to_thread(self.mic.gravar, ESPERA_SENHA)
+            if pcm is None:
+                break
+            self.mic.adiantado = None
+            dito = await asyncio.to_thread(self.transcritor.texto, pcm)
+            if await asyncio.to_thread(senha.confere, dito):
+                logging.info("Senha aceita")
+                self.voz.falar("Liberado.")
+                await self.voz.terminar()
+                return True
+            logging.info("Senha recusada")
+            aviso = "Senha incorreta."
+        self.voz.falar(EM_ESPERA)
+        await self.voz.terminar()
+        return False
+
+    async def rodar(self):
+        preparo = asyncio.create_task(self.voz.preparar())
+        # Conecta enquanto a saudação toca.
+        saudacao = asyncio.create_task(asyncio.to_thread(
+            self.saudar or (lambda: tocar(RESPOSTA))))
+        aquecer = asyncio.create_task(self.terminal.executar("$null"))
+        cliente = await self._nova_sessao()
+        try:
+            await saudacao
+            await asyncio.sleep(0.3)
+            if not await self.pedir_senha():
+                return
+            marcar("pronto_para_ouvir")
+            ultima_fala = time.time()
+            while True:
+                if self.tarefa and self.tarefa.done():
+                    cliente = await self.concluir(cliente)
+                    ultima_fala = time.time()
+                if self.ocupado():
+                    texto = await self.ouvir(None, ocupado=True)
+                else:
+                    # Ruído sem palavras não renova o prazo da conversa.
+                    resta = ESPERA_CONVERSA - (time.time() - ultima_fala)
+                    texto = await self.ouvir(resta) if resta > 0 else None
+                    if texto is None:
+                        self.voz.falar(EM_ESPERA)
+                        break
+                if not texto:
+                    continue
+                cliente = await self.concluir(cliente)
+                if self.ocupado():
+                    if await self.durante_tarefa(texto):
+                        await asyncio.wait([self.tarefa], timeout=10)
+                        self.voz.falar(DESPEDIDA)
+                        break
+                    continue
+                if e_ordem_de_parar(texto):
+                    logging.info("Ordem de parar sem nada em andamento")
+                    continue
+                if normalizar(texto) in DESPEDIDAS:
+                    self.voz.falar(DESPEDIDA)
+                    break
+                if pede_modo_jogo(texto):
+                    local = await asyncio.to_thread(modo_jogo.ativar)
+                else:
+                    local = self.resposta_sem_claude(texto)
+                if local:
+                    self.locais.append(local)
+                    await self.falar_interrompivel(local)
+                    ultima_fala = time.time()
+                    continue
+                self.iniciar(cliente, texto)
+            await self.voz.terminar()
+        finally:
+            preparo.cancel()
+            aquecer.cancel()
+            if self.ocupado():
+                self.tarefa.cancel()
+            logging.info("%s", frase_de_tokens(self.uso_total(), True))
+            if self.atendente:
+                await self.atendente.disconnect()
+            await cliente.disconnect()
+            self.terminal.fechar()
+
+
+def precarregar():
+    """Carrega bibliotecas antes do chamado. Não abre microfone nem usa a placa de vídeo."""
+    preparar_dlls()
+    import av, claude_agent_sdk, edge_tts, faster_whisper, numpy, sounddevice  # noqa: F401
+    modelo_vosk()
+
+
+async def principal(saudar=None):
+    voz = Voz()
+    try:
+        mic = Microfone()
+        transcritor = Transcritor()
+        mic.parcial = transcritor.adiantar
+        interruptor = Interruptor(mic, transcritor, voz)
+        conversa = Conversa(voz, mic, transcritor, interruptor)
+        conversa.saudar = saudar
+        await conversa.rodar()
+    except Exception:
+        logging.exception("Erro na conversa")
+        voz.falar("Tive um erro e vou encerrar a conversa.")
+        await voz.terminar()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    saudar = None
+    if "--espera" in sys.argv:        # aberto antes do chamado pelo ola_claude.py
+        precarregar()
+        if sys.stdin.readline().strip() != "ir":
+            sys.exit(0)               # o ola_claude.py fechou
+        saudar = sys.stdin.readline   # volta quando ele terminar de saudar
+        import sounddevice
+        sounddevice._terminate()      # relê os dispositivos: podem ter mudado na espera
+        sounddevice._initialize()
+    tempos.ativo = True
+    marcar("conversa")
+    logging.basicConfig(filename=PASTA / "conversa.log", filemode="w", level=logging.INFO,
+                        encoding="utf-8", format="%(asctime)s %(message)s")
+    asyncio.run(principal(saudar))

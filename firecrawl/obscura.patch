@@ -1,0 +1,79 @@
+diff --git a/apps/playwright-service-ts/Dockerfile b/apps/playwright-service-ts/Dockerfile
+index c27c515..83aa8e6 100644
+--- a/apps/playwright-service-ts/Dockerfile
++++ b/apps/playwright-service-ts/Dockerfile
+@@ -14,8 +14,8 @@ COPY . .
+ 
+ ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/playwright
+ 
+-# Install Playwright dependencies
+-RUN pnpm exec playwright install chromium --with-deps
++# Local change: the browser is Obscura over CDP, so Chromium is not installed.
++RUN mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+ 
+ RUN pnpm run build
+ 
+diff --git a/apps/playwright-service-ts/api.ts b/apps/playwright-service-ts/api.ts
+index 5821a94..be69f9b 100644
+--- a/apps/playwright-service-ts/api.ts
++++ b/apps/playwright-service-ts/api.ts
+@@ -77,7 +77,9 @@ const buildUpstreamProxyUrl = (): string | undefined => {
+ 
+ const startSSRFProxy = async (): Promise<number> => {
+   const server = new Server({
+-    port: 0,
++    // Local change: Obscura ignores per-context proxies, so it is started with
++    // --proxy pointing at this fixed port.
++    port: Number(process.env.SSRF_PROXY_PORT ?? 0),
+     host: '127.0.0.1',
+     prepareRequestFunction: ssrfPrepareRequest({
+       allowLocal: ALLOW_LOCAL_WEBHOOKS,
+@@ -160,7 +162,30 @@ interface UrlModel {
+ 
+ let browser: Browser;
+ 
++// Local change: when CDP_URL is set, use an external CDP browser (Obscura)
++// instead of launching Chromium.
++const CDP_URL = process.env.CDP_URL || null;
++let connecting: Promise<Browser> | null = null;
++
++const connectOverCDP = async (url: string): Promise<Browser> => {
++  for (let attempt = 1; ; attempt++) {
++    try {
++      return await chromium.connectOverCDP(url, { timeout: 5000 });
++    } catch (error) {
++      if (attempt >= 30) throw error;
++      await new Promise((resolve) => setTimeout(resolve, 1000));
++    }
++  }
++};
++
+ const initializeBrowser = async () => {
++  if (CDP_URL) {
++    connecting ??= connectOverCDP(CDP_URL).finally(() => {
++      connecting = null;
++    });
++    browser = await connecting;
++    return;
++  }
+   browser = await chromium.launch({
+     headless: true,
+     args: [
+@@ -326,7 +351,7 @@ const scrapePage = async (
+ 
+ app.get('/health', async (req: Request, res: Response) => {
+   try {
+-    if (!browser) {
++    if (!browser || !browser.isConnected()) {
+       await initializeBrowser();
+     }
+ 
+@@ -395,7 +420,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
+     );
+   }
+ 
+-  if (!browser) {
++  if (!browser || !browser.isConnected()) {
+     await initializeBrowser();
+   }
+ 

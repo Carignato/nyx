@@ -1,0 +1,26 @@
+# Dados pessoais e segredos: nunca publicar
+*.log
+*.jsonl
+senha.json
+.env
+perfil*/
+*.key
+*.pem
+
+# Ambiente, modelos e áudios gerados na instalação
+venv/
+__pycache__/
+*.pyc
+assistente/model/
+assistente/whisper/
+assistente/frases/
+assistente/*.mp3
+*.parcial
+
+# Instalador gerado (publique como arquivo de uma Release)
+dist/
+
+# Sobras
+*.bak
+*.antes
+.hyperframes/

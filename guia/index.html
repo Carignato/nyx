@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=2560, height=1080" />
+    <style>
+      :root {
+        --ground: #0b1020;
+        --card: #131b31;
+        --line: #25304d;
+        --ink: #f3f6ff;
+        --muted: #93a0c2;
+        --web: #4fd1c5;
+        --nav: #7aa7ff;
+        --pc: #f6b756;
+        --ctl: #ff8a8a;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 2560px; height: 1080px; overflow: hidden; background: var(--ground); }
+      #root {
+        width: 100%; height: 100%; position: relative;
+        font-family: Inter, sans-serif; color: var(--ink); background: var(--ground);
+      }
+      #guia {
+        position: absolute; inset: 0; padding: 24px 40px 20px;
+        display: flex; flex-direction: column; gap: 16px;
+      }
+      header { display: flex; align-items: baseline; justify-content: space-between; }
+      h1 { font-size: 42px; font-weight: 900; line-height: 1.15; }
+      h1 span { color: var(--web); }
+      header p { font-size: 22px; color: var(--muted); }
+      header b { color: var(--ink); }
+
+      .passos { display: grid; grid-template-columns: 0.85fr 0.75fr 1.55fr 1fr 0.95fr; gap: 14px; }
+      .passo {
+        background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+        padding: 12px 18px; display: flex; gap: 14px; align-items: center;
+      }
+      .n {
+        flex: none; width: 42px; height: 42px; border-radius: 50%; background: var(--web);
+        color: var(--ground); font-weight: 900; font-size: 23px;
+        display: flex; align-items: center; justify-content: center;
+      }
+      .passo small { display: block; font-size: 17px; color: var(--muted); line-height: 1.35; }
+      .passo strong { display: block; font-size: 22px; font-weight: 700; line-height: 1.35; }
+
+      .colunas { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; min-height: 0; }
+      section {
+        background: var(--card); border: 1px solid var(--line); border-top: 5px solid var(--cor);
+        border-radius: 14px; padding: 12px 20px 10px; display: flex; flex-direction: column;
+      }
+      h2 { font-size: 25px; font-weight: 900; color: var(--cor); line-height: 1.3; }
+      h3 {
+        font-size: 19px; font-weight: 900; color: var(--cor); line-height: 1.3;
+        margin-top: 8px; padding-top: 10px; border-top: 2px solid var(--line);
+      }
+      ul { list-style: none; flex: 1; display: flex; flex-direction: column; justify-content: space-between; margin-top: 6px; }
+      li { padding-top: 5px; }
+      li i { display: block; font-style: normal; font-size: 16px; color: var(--muted); line-height: 1.3; }
+      li q { display: block; font-size: 20px; font-weight: 700; line-height: 1.32; quotes: "“" "”"; }
+      li em { font-style: normal; font-size: 15px; font-weight: 400; color: var(--pc); }
+
+      footer {
+        display: flex; justify-content: space-between; gap: 24px;
+        font-size: 19px; color: var(--muted); line-height: 1.35;
+      }
+      footer b { color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="1" data-width="2560" data-height="1080" data-no-timeline>
+      <div id="guia" class="clip" data-start="0" data-duration="1" data-track-index="0">
+        <header>
+          <h1>Nyx <span>· o que falar</span></h1>
+          <p>Fórmula do pedido: <b>ação + o quê + detalhe</b>. Troque o que está entre [colchetes].</p>
+        </header>
+
+        <div class="passos">
+          <div class="passo"><div class="n">1</div><div><small>Chame, sem nada antes ou depois</small><strong>“Olá Claude”</strong></div></div>
+          <div class="passo"><div class="n">2</div><div><small>Espere a saudação e</small><strong>o bipe</strong></div></div>
+          <div class="passo"><div class="n">3</div><div><small>Peça de uma vez, sem pausas longas (meio segundo calado encerra a fala)</small><strong>“Lê a página [g1.globo.com] e resume as manchetes”</strong></div></div>
+          <div class="passo"><div class="n">4</div><div><small>Ouça “Um momento” e depois</small><strong>“Pronto” ou a resposta</strong></div></div>
+          <div class="passo"><div class="n">5</div><div><small>Termine (ou fique 2 min calado)</small><strong>“Tchau Claude”</strong></div></div>
+        </div>
+
+        <div class="colunas">
+          <section style="--cor: var(--web)">
+            <h2>Internet</h2>
+            <ul>
+              <li><i>Quero saber o que diz uma página</i><q>Lê a página [endereço] e resume</q></li>
+              <li><i>Quero um dado específico dela</i><q>Lê a página [endereço] e me diz o [preço]</q></li>
+              <li><i>Quero os links de um site</i><q>Lista os links da página [endereço]</q></li>
+              <li><i>Quero uma resposta atual, rápida</i><q>Pesquisa na internet [assunto]</q></li>
+              <li><i>Quero buscar pelo Firecrawl <em>(liga sozinho, ~25 s)</em></i><q>Pesquisa [assunto] no Firecrawl</q></li>
+              <li><i>Quero deixar o Firecrawl pronto</i><q>Liga o Firecrawl</q></li>
+              <li><i>Terminei de usar <em>(encerra o WSL)</em></i><q>Desliga o Firecrawl</q></li>
+            </ul>
+            <h3>Respostas na hora, sem gastar tokens</h3>
+            <ul style="flex: 0">
+              <li><q>Que horas são?</q></li>
+              <li><q>Que dia é hoje?</q></li>
+              <li><q>Quantos tokens eu gastei?</q></li>
+            </ul>
+          </section>
+
+          <section style="--cor: var(--nav)">
+            <h2>Navegador (Chrome do assistente)</h2>
+            <ul>
+              <li><i>Quero abrir um site</i><q>Abre o site [nome ou endereço]</q></li>
+              <li><i>Quero abrir sem perder a aba atual</i><q>Abre [site] em uma nova aba</q></li>
+              <li><i>Quero um vídeo</i><q>Pesquisa [assunto] no YouTube e abre o primeiro</q></li>
+              <li><i>Quero controlar o vídeo</i><q>Pausa o vídeo</q></li>
+              <li><i>Quero tela cheia</i><q>Coloca o vídeo em tela cheia</q></li>
+              <li><i>Quero saber o que está na tela</i><q>O que tem nesta página?</q></li>
+              <li><i>Quero clicar em algo (diga o texto do botão)</i><q>Clica em [texto do botão]</q></li>
+              <li><i>Quero preencher um campo</i><q>Escreve [texto] no campo [nome]</q></li>
+              <li><i>Quero escrever e já enviar</i><q>Escreve [texto] e dá enter</q></li>
+              <li><i>Quero mudar de aba</i><q>Quais abas estão abertas? Vai para a [2]</q></li>
+              <li><i>Quero fechar uma aba</i><q>Fecha a aba atual</q></li>
+              <li><i>Site com login: entre uma vez nesse Chrome</i><q>Abre o [site] para eu fazer login</q></li>
+            </ul>
+          </section>
+
+          <section style="--cor: var(--pc)">
+            <h2>Computador</h2>
+            <ul>
+              <li><i>Quero anotar algo</i><q>Abre o bloco de notas e escreve [texto]</q></li>
+              <li><i>Quero fechar um programa</i><q>Fecha o [programa]</q></li>
+              <li><i>Quero saber algo do PC</i><q>Quanto espaço livre tem no disco [D]?</q></li>
+              <li><i>Quero um alarme</i><q>Cria um alarme para as [hora]</q></li>
+              <li><i>Quero achar um arquivo</i><q>Procura o arquivo [nome] na pasta [pasta]</q></li>
+              <li><i>Quero excluir <em>(pede “confirmo”)</em></i><q>Exclui o arquivo [nome] da pasta [pasta]</q></li>
+              <li><i>Quero jogar <em>(fecha navegador, Discord e outros)</em></i><q>Ativa o modo jogo</q></li>
+            </ul>
+            <h3>Steam</h3>
+            <ul style="flex: 0">
+              <li><i>Ver o que está instalado</i><q>Quais jogos tenho na Steam?</q></li>
+              <li><i>Jogar</i><q>Abre o jogo [nome]</q></li>
+              <li><i>Telas: biblioteca, loja, downloads, amigos</i><q>Abre a [biblioteca] da Steam</q></li>
+              <li><i>Remover <em>(pede “confirmo”)</em></i><q>Desinstala o jogo [nome]</q></li>
+            </ul>
+          </section>
+
+          <section style="--cor: var(--ctl)">
+            <h2>Controle da conversa</h2>
+            <ul>
+              <li><i>Parar tudo</i><q>Pare</q></li>
+              <li><i>Parar enquanto ele fala <em>(ou Ctrl+Alt+X)</em></i><q>Pare Claude</q></li>
+              <li><i>Saber o andamento</i><q>Já terminou?</q></li>
+              <li><i>Pedir outra coisa durante a tarefa (entra na fila)</i><q>Depois abre o [site]</q></li>
+              <li><i>Autorizar exclusão, em até 15 s</i><q>Confirmo</q></li>
+              <li><i>Negar: diga qualquer outra coisa</i><q>Não</q></li>
+              <li><i>Encerrar</i><q>Tchau Claude</q></li>
+            </ul>
+            <h3>Modelo e esforço (fale só isso)</h3>
+            <ul style="flex: 0">
+              <li><i>Trocar: Haiku, Sonnet ou Opus</i><q>Mudar modelo para [Sonnet]</q></li>
+              <li><i>Voltar à escolha automática</i><q>Modelo automático</q></li>
+              <li><i>Baixo, médio, alto ou máximo</i><q>Esforço [alto]</q></li>
+              <li><i>Tarefa difícil: comece com “analisa” ou “corrige” (Sonnet)</i><q>Analisa o erro [qual] e corrige</q></li>
+              <li><i>Muito difícil <em>(usa Opus, gasta mais)</em></i><q>Pense bem e [tarefa]</q></li>
+            </ul>
+          </section>
+        </div>
+
+        <footer>
+          <div><b>Se ele entender errado:</b> repita com o nome completo do site, programa ou pasta.</div>
+          <div><b>Cuidado:</b> no PC, só exclusões pedem confirmação. O resto ele faz direto.</div>
+          <div>Não peça para ler páginas de origem duvidosa. · Guia de 29/11/2026</div>
+        </footer>
+      </div>
+    </div>
+  </body>
+</html>

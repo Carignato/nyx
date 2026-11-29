@@ -1,0 +1,131 @@
+"""Escolhe o nome do assistente e como o usuário quer ser chamado.
+
+Uso: configurar.cmd (pergunta tudo) ou
+     python configurar.py --nome Sofia --tratamento chefe [--variacoes "sofía"]
+"""
+import argparse
+import asyncio
+import json
+import re
+from pathlib import Path
+
+import config
+
+PASTA = Path(__file__).resolve().parent
+VOZ = "en-US-BrianMultilingualNeural"
+# Palavras que o assistente já usa como comando.
+RESERVADAS = set("""pare para parar chega stop silencio cancela cancele calado cala ola tchau
+    confirmo encerrar modo haiku sonnet opus""".split())
+
+
+def vocabulario():
+    """Função que diz se o reconhecimento do chamado conhece a palavra; None sem o modelo."""
+    modelo = PASTA / "model"
+    if not modelo.is_dir():
+        return None
+    from vosk import Model, SetLogLevel
+    SetLogLevel(-1)
+    carregado = Model(str(modelo))
+    return lambda palavra: carregado.vosk_model_find_word(palavra) >= 0
+
+
+def conhecida(forma, conhece):
+    return conhece is None or all(conhece(p) for p in forma.lower().split())
+
+
+def validar_nome(nome):
+    if not re.fullmatch(r"[^\W\d_]{3,15}( [^\W\d_]{2,15})?", nome):
+        return "Use uma ou duas palavras, só com letras (mínimo de 3)."
+    if set(config.sem_acento(nome).split()) & RESERVADAS:
+        return "Esse nome é um comando do assistente. Escolha outro."
+    return None
+
+
+def validar_tratamento(tratamento):
+    if tratamento and not re.fullmatch(r"[^\W\d_]+( [^\W\d_]+){0,3}", tratamento):
+        return "Use só letras, em até quatro palavras."
+    return None
+
+
+def separar(texto):
+    return [v.strip().lower() for v in texto.split(",") if v.strip()]
+
+
+def perguntar(conhece):
+    atual = config.carregar()
+    while True:
+        nome = input(f"Nome do assistente [{atual['nome']}]: ").strip() or atual["nome"]
+        problema = validar_nome(nome)
+        if problema:
+            print(problema)
+            continue
+        mesmo = nome.lower() == atual["nome"].lower()
+        variacoes = atual["variacoes"] if mesmo else []
+        if conhecida(nome, conhece):
+            break
+        print(f'O reconhecimento do chamado não conhece "{nome}". Escreva como ele soa em '
+              "português, com palavras comuns separadas por vírgula, ou Enter para escolher "
+              "outro nome.")
+        variacoes = [v for v in separar(input("Como soa: ")) if conhecida(v, conhece)]
+        if variacoes:
+            break
+        print("Nenhuma dessas formas é reconhecida.")
+    while True:
+        dito = input(f"Como você quer ser chamado? [{atual['tratamento'] or 'nenhum'}] "
+                     "(- para nenhum): ").strip()
+        tratamento = "" if dito == "-" else dito or atual["tratamento"]
+        problema = validar_tratamento(tratamento)
+        if not problema:
+            return nome, tratamento, variacoes
+        print(problema)
+
+
+def gravar(nome, tratamento, variacoes, arquivo=config.ARQUIVO):
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    arquivo.write_text(json.dumps(
+        {"nome": nome, "tratamento": tratamento, "variacoes": variacoes},
+        ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+async def gerar_saudacao(tratamento):
+    """O texto da saudação é enviado ao serviço de voz da Microsoft."""
+    import edge_tts
+    vocativo = f" {tratamento}" if tratamento else ""
+    parcial = PASTA / "resposta.parcial"
+    await edge_tts.Communicate(f"Olá{vocativo}, o que deseja?", VOZ).save(str(parcial))
+    parcial.replace(PASTA / "resposta.mp3")
+
+
+def principal(argumentos=None):
+    opcoes = argparse.ArgumentParser(description=__doc__)
+    opcoes.add_argument("--nome")
+    opcoes.add_argument("--tratamento")
+    opcoes.add_argument("--variacoes", default="")
+    pedido = opcoes.parse_args(argumentos)
+    conhece = vocabulario()
+    if conhece is None:
+        print("Modelo de voz ausente: não vou conferir se o nome é reconhecido.")
+    if pedido.nome is None and pedido.tratamento is None:
+        nome, tratamento, variacoes = perguntar(conhece)
+    else:
+        atual = config.carregar()
+        nome = pedido.nome or atual["nome"]
+        tratamento = atual["tratamento"] if pedido.tratamento is None else pedido.tratamento
+        mesmo = nome.lower() == atual["nome"].lower()
+        variacoes = separar(pedido.variacoes) or (atual["variacoes"] if mesmo else [])
+        problema = validar_nome(nome) or validar_tratamento(tratamento)
+        if not problema and not any(conhecida(f, conhece) for f in [nome, *variacoes]):
+            problema = f'O reconhecimento não conhece "{nome}". Informe --variacoes.'
+        if problema:
+            raise SystemExit(problema)
+    gravar(nome, tratamento, variacoes)
+    asyncio.run(gerar_saudacao(tratamento))
+    print(f'\nSalvo. Chame com "Olá {nome}".')
+    print("Se o assistente já estiver aberto, reinicie o Windows ou o processo ola_claude.py.")
+
+
+if __name__ == "__main__":
+    try:
+        principal()
+    except (KeyboardInterrupt, EOFError):
+        print("\nNada foi alterado.")

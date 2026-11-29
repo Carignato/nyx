@@ -1,0 +1,712 @@
+// Instalador passo a passo do Nyx (.NET Framework 4.x, C# 5).
+// Compile com instalador\build.ps1. Os arquivos do projeto vão dentro do .exe.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Instalador do Nyx")]
+[assembly: AssemblyProduct("Nyx")]
+[assembly: AssemblyVersion("1.0.0.0")]
+
+static class Programa
+{
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDPIAware();
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        SetProcessDPIAware();
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        var janela = new Assistente();
+        if (args.Length == 2 && args[0] == "--capturar")
+        {
+            janela.Capturar(args[1]);      // só desenha as telas; não instala nada
+            return 0;
+        }
+        if (args.Length == 4 && args[0] == "--ensaio")
+            // Para testes: instala só o assistente, sem componentes nem início automático.
+            return janela.Ensaiar(args[1], args[2], args[3]) ? 0 : 1;
+        Application.Run(janela);
+        return 0;
+    }
+}
+
+class Passo
+{
+    public string Nome;
+    public string Programa;
+    public string Argumentos;
+    public Func<bool> JaFeito;
+}
+
+class Assistente : Form
+{
+    const string Distro = "Ubuntu-22.04";
+    static readonly Color Fundo = Color.FromArgb(16, 22, 36);
+    static readonly Color Painel = Color.FromArgb(24, 32, 51);
+    static readonly Color Texto = Color.FromArgb(240, 243, 250);
+    static readonly Color Suave = Color.FromArgb(150, 163, 190);
+    static readonly Color Laranja = Color.FromArgb(242, 140, 40);
+    static readonly string[] Titulos = { "Boas-vindas", "Requisitos", "Personalizar",
+                                         "Componentes", "Instalação", "Concluir" };
+
+    readonly List<Panel> paginas = new List<Panel>();
+    readonly List<Label> etapas = new List<Label>();
+    Button voltar, avancar, cancelar;
+    int atual;
+    bool instalando, instalado, cancelado;
+    Process emExecucao;
+
+    TextBox pasta, nome, tratamento, comoSoa, registro;
+    CheckBox aceito, obscura, celular, firecrawl, mcps, iniciar;
+    Label situacaoPython, situacaoClaude, situacaoChrome, situacaoWinget, situacaoFirecrawl,
+          situacaoInstalacao, explicaCelular, explicaInicio;
+    Button botaoPython, botaoClaude, botaoChrome, botaoSenha, botaoCelular, botaoInicio;
+    ProgressBar progresso;
+    bool temPython, temClaude, temWinget;
+
+    public Assistente()
+    {
+        SuspendLayout();
+        Text = "Instalação do Nyx";
+        ClientSize = new Size(860, 560);
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Fundo;
+        ForeColor = Texto;
+        Font = new Font("Segoe UI", 9.75f);
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+        catch (Exception) { }
+
+        MontarLateral();
+        paginas.Add(PaginaBoasVindas());
+        paginas.Add(PaginaRequisitos());
+        paginas.Add(PaginaPersonalizar());
+        paginas.Add(PaginaComponentes());
+        paginas.Add(PaginaInstalacao());
+        paginas.Add(PaginaConcluir());
+        foreach (var p in paginas) Controls.Add(p);
+
+        voltar = Botao("Voltar", 520, 508, 100);
+        avancar = Botao("Avançar", 628, 508, 100);
+        cancelar = Botao("Cancelar", 736, 508, 100);
+        avancar.BackColor = Laranja;
+        avancar.ForeColor = Fundo;
+        voltar.Click += delegate { Mostrar(atual - 1); };
+        avancar.Click += delegate { Avancar(); };
+        cancelar.Click += delegate { Close(); };
+        Controls.AddRange(new Control[] { voltar, avancar, cancelar });
+
+        FormClosing += AoFechar;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ResumeLayout(false);
+        Mostrar(0);
+    }
+
+    // ---------- desenho ----------
+
+    void MontarLateral()
+    {
+        var lateral = new Panel { Bounds = new Rectangle(0, 0, 220, 560), BackColor = Painel };
+        var logo = new PictureBox { Bounds = new Rectangle(20, 20, 180, 180),
+                                    SizeMode = PictureBoxSizeMode.Zoom };
+        var recurso = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png");
+        if (recurso != null) logo.Image = Image.FromStream(recurso);
+        lateral.Controls.Add(logo);
+        for (int i = 0; i < Titulos.Length; i++)
+        {
+            var etapa = Rotulo((i + 1) + ".  " + Titulos[i], 24, 225 + i * 34, 180, 26, Suave);
+            etapas.Add(etapa);
+            lateral.Controls.Add(etapa);
+        }
+        Controls.Add(lateral);
+    }
+
+    static Label Rotulo(string texto, int x, int y, int l, int a, Color? cor = null)
+    {
+        return new Label { Text = texto, Bounds = new Rectangle(x, y, l, a),
+                           ForeColor = cor ?? Texto, UseMnemonic = false };
+    }
+
+    static Button Botao(string texto, int x, int y, int largura)
+    {
+        var botao = new Button { Text = texto, Bounds = new Rectangle(x, y, largura, 34),
+                                 FlatStyle = FlatStyle.Flat, BackColor = Painel,
+                                 ForeColor = Texto, UseVisualStyleBackColor = false };
+        botao.FlatAppearance.BorderColor = Laranja;
+        return botao;
+    }
+
+    static CheckBox Caixa(string texto, int y, bool marcada)
+    {
+        return new CheckBox { Text = texto, Bounds = new Rectangle(0, y, 580, 24),
+                              Checked = marcada, ForeColor = Texto };
+    }
+
+    TextBox Campo(Panel p, string rotulo, int y, string valor, int largura)
+    {
+        p.Controls.Add(Rotulo(rotulo, 0, y, 580, 20));
+        var campo = new TextBox { Bounds = new Rectangle(0, y + 22, largura, 26), Text = valor,
+                                  BackColor = Painel, ForeColor = Texto,
+                                  BorderStyle = BorderStyle.FixedSingle };
+        p.Controls.Add(campo);
+        return campo;
+    }
+
+    Panel Pagina(string titulo, string explicacao)
+    {
+        var p = new Panel { Bounds = new Rectangle(248, 20, 590, 475), Visible = false };
+        var cabeca = Rotulo(titulo, 0, 0, 590, 38, Laranja);
+        cabeca.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
+        p.Controls.Add(cabeca);
+        p.Controls.Add(Rotulo(explicacao, 0, 44, 580, 44, Suave));
+        return p;
+    }
+
+    Panel PaginaBoasVindas()
+    {
+        var p = Pagina("Nyx", "Assistente de voz em português que controla este PC, o "
+                       + "navegador e, se você quiser, um celular Android.");
+        p.Controls.Add(Rotulo(
+            "Este instalador vai:\r\n\r\n"
+            + "   •  conferir e instalar os programas necessários;\r\n"
+            + "   •  perguntar o nome do assistente e como chamar você;\r\n"
+            + "   •  baixar os modelos de voz (cerca de 2 GB, mais as bibliotecas);\r\n"
+            + "   •  guiar o login, a senha falada e o celular.\r\n\r\n"
+            + "Antes de continuar:\r\n\r\n"
+            + "   •  o assistente executa comandos no seu computador;\r\n"
+            + "   •  o texto dos pedidos e as telas lidas vão para a Anthropic;\r\n"
+            + "   •  o texto das respostas faladas vai para a Microsoft;\r\n"
+            + "   •  é preciso uma conta com acesso ao Claude Code.", 0, 100, 580, 260));
+        aceito = Caixa("Li e quero continuar", 390, false);
+        aceito.CheckedChanged += delegate { Atualizar(); };
+        p.Controls.Add(aceito);
+        return p;
+    }
+
+    Panel PaginaRequisitos()
+    {
+        var p = Pagina("Requisitos", "Os botões instalam pelo winget, o gerenciador de "
+                       + "pacotes do Windows. Pode aparecer um pedido de permissão.");
+        situacaoWinget = Linha(p, "winget", 100);
+        situacaoPython = Linha(p, "Python 3.12 (obrigatório)", 160);
+        situacaoClaude = Linha(p, "Claude Code (obrigatório)", 220);
+        situacaoChrome = Linha(p, "Google Chrome (navegador do assistente)", 280);
+        botaoPython = Instalavel(p, 160, "Python.Python.3.12");
+        botaoClaude = Instalavel(p, 220, "Anthropic.ClaudeCode");
+        botaoChrome = Instalavel(p, 280, "Google.Chrome");
+        var conferir = Botao("Conferir de novo", 0, 350, 160);
+        conferir.Click += async delegate { await Conferir(); };
+        p.Controls.Add(conferir);
+        return p;
+    }
+
+    Label Linha(Panel p, string titulo, int y)
+    {
+        p.Controls.Add(Rotulo(titulo, 0, y, 400, 20));
+        var situacao = Rotulo("conferindo...", 0, y + 22, 400, 20, Suave);
+        p.Controls.Add(situacao);
+        return situacao;
+    }
+
+    Button Instalavel(Panel p, int y, string pacote)
+    {
+        var botao = Botao("Instalar", 450, y + 4, 110);
+        botao.Visible = false;
+        botao.Click += delegate
+        {
+            // Janela própria: a pessoa vê o progresso e responde ao winget.
+            Abrir("cmd.exe", "/k winget install --id " + pacote + " --exact", null);
+        };
+        p.Controls.Add(botao);
+        return botao;
+    }
+
+    Panel PaginaPersonalizar()
+    {
+        var p = Pagina("Personalizar", "Você pode mudar tudo depois com "
+                       + "assistente\\configurar.cmd.");
+        pasta = Campo(p, "Pasta de instalação", 95, Path.Combine(Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData), "Programs", "Nyx"), 460);
+        var escolher = Botao("Escolher", 470, 115, 100);
+        escolher.Click += delegate
+        {
+            using (var dialogo = new FolderBrowserDialog())
+                if (dialogo.ShowDialog(this) == DialogResult.OK)
+                    pasta.Text = Path.Combine(dialogo.SelectedPath, "Nyx");
+        };
+        p.Controls.Add(escolher);
+        nome = Campo(p, "Nome do assistente (você vai chamar com \"Olá <nome>\")", 170,
+                     "Claude", 300);
+        tratamento = Campo(p, "Como você quer ser chamado (deixe vazio para nenhum)", 235,
+                           "senhor", 300);
+        comoSoa = Campo(p, "Como o nome soa em português (só se ele não for reconhecido)",
+                        300, "", 300);
+        p.Controls.Add(Rotulo("Exemplo: nomes estrangeiros podem não ser reconhecidos. "
+            + "Escreva palavras comuns parecidas, separadas por vírgula.", 0, 355, 560, 44,
+            Suave));
+        return p;
+    }
+
+    Panel PaginaComponentes()
+    {
+        var p = Pagina("Componentes", "O assistente de voz é sempre instalado. O resto é "
+                       + "opcional.");
+        obscura = Caixa("Obscura: lê páginas da web (recomendado)", 100, true);
+        celular = Caixa("Celular: scrcpy para controlar um Android pela rede", 135, false);
+        firecrawl = Caixa("Firecrawl local: pesquisa na web (avançado)", 170, false);
+        situacaoFirecrawl = Rotulo("Exige WSL com " + Distro + " e Docker já instalados.",
+                                   20, 196, 560, 40, Suave);
+        mcps = Caixa("Ligar Obscura e Firecrawl também ao Claude Code do terminal", 245, false);
+        iniciar = Caixa("Iniciar o assistente junto com o Windows", 280, true);
+        firecrawl.CheckedChanged += async delegate { await ConferirFirecrawl(); };
+        p.Controls.AddRange(new Control[] { obscura, celular, firecrawl, situacaoFirecrawl,
+                                            mcps, iniciar });
+        return p;
+    }
+
+    Panel PaginaInstalacao()
+    {
+        var p = Pagina("Instalação", "Pode levar vários minutos por causa dos downloads. "
+                       + "Não feche a janela.");
+        situacaoInstalacao = Rotulo("Clique em Instalar para começar.", 0, 92, 580, 22);
+        progresso = new ProgressBar { Bounds = new Rectangle(0, 118, 575, 14) };
+        registro = new TextBox { Bounds = new Rectangle(0, 142, 575, 325), Multiline = true,
+                                 ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+                                 BackColor = Painel, ForeColor = Suave,
+                                 BorderStyle = BorderStyle.FixedSingle,
+                                 Font = new Font("Consolas", 8.5f) };
+        p.Controls.AddRange(new Control[] { situacaoInstalacao, progresso, registro });
+        return p;
+    }
+
+    Panel PaginaConcluir()
+    {
+        var p = Pagina("Concluir", "Faça os passos abaixo na ordem. Cada botão abre uma "
+                       + "janela própria.");
+        Acao(p, 100, "1. Entrar na conta", "Conecte o Claude Code à sua conta.",
+             delegate { Abrir("cmd.exe", "/k claude", Destino()); });
+        botaoSenha = Acao(p, 165, "2. Criar senha",
+             "Digite a senha só nessa janela. Nunca em um chat.",
+             delegate { Abrir("cmd.exe", "/c definir-senha.cmd", Assistentes()); });
+        botaoCelular = Acao(p, 230, "3. Parear celular",
+             "No celular: Opções do desenvolvedor > Depuração por Wi-Fi.",
+             delegate { Abrir("cmd.exe", "/c parear-celular.cmd",
+                              Path.Combine(Destino(), "celular")); });
+        explicaCelular = (Label)p.Controls[p.Controls.Count - 1];
+        botaoInicio = Acao(p, 295, "4. Iniciar agora", "",
+             delegate { Abrir(Path.Combine(Assistentes(), @"venv\Scripts\pythonw.exe"),
+                              "ola_claude.py", Assistentes()); });
+        explicaInicio = (Label)p.Controls[p.Controls.Count - 1];
+        Acao(p, 360, "Abrir a pasta", "Guia, documentação e scripts.",
+             delegate { Abrir("explorer.exe", "\"" + Destino() + "\"", null); });
+        return p;
+    }
+
+    Button Acao(Panel p, int y, string titulo, string explicacao, EventHandler aoClicar)
+    {
+        var botao = Botao(titulo, 0, y, 170);
+        botao.Click += aoClicar;
+        p.Controls.Add(botao);
+        p.Controls.Add(Rotulo(explicacao, 185, y + 8, 390, 40, Suave));
+        return botao;
+    }
+
+    // ---------- navegação ----------
+
+    void Mostrar(int numero)
+    {
+        atual = numero;
+        for (int i = 0; i < paginas.Count; i++)
+        {
+            paginas[i].Visible = i == numero;
+            etapas[i].ForeColor = i == numero ? Laranja : Suave;
+            etapas[i].Font = new Font(Font, i == numero ? FontStyle.Bold : FontStyle.Regular);
+        }
+        Atualizar();
+        if (numero == 1) { var ignorada = Conferir(); }
+        if (numero == 5)
+        {
+            botaoCelular.Visible = celular.Checked;
+            explicaCelular.Visible = celular.Checked;
+            explicaInicio.Text = "Depois diga \"Olá " + nome.Text.Trim() + "\".";
+            // Sem celular, o passo seguinte sobe e a numeração não fica com buraco.
+            int passoEntre = botaoCelular.Top - botaoSenha.Top;
+            botaoInicio.Top = botaoCelular.Top + (celular.Checked ? passoEntre : 0);
+            explicaInicio.Top = explicaCelular.Top + (celular.Checked ? passoEntre : 0);
+            botaoInicio.Text = (celular.Checked ? "4" : "3") + ". Iniciar agora";
+        }
+    }
+
+    void Atualizar()
+    {
+        if (avancar == null) return;
+        // Escondido em vez de desativado: o texto desativado some no fundo escuro.
+        voltar.Visible = atual > 0 && atual < 5 && !instalando && !instalado;
+        avancar.Text = atual == 4 && !instalado ? "Instalar"
+                       : atual == 5 ? "Fechar" : "Avançar";
+        avancar.Enabled = !instalando
+            && (atual != 0 || aceito.Checked)
+            && (atual != 1 || (temPython && temClaude));
+        cancelar.Visible = atual < 5;
+    }
+
+    async void Avancar()
+    {
+        if (atual == 2 && !ValidarCampos()) return;
+        if (atual == 4 && !instalado) { await Instalar(); return; }
+        if (atual == 5) { Close(); return; }
+        Mostrar(atual + 1);
+    }
+
+    bool ValidarCampos()
+    {
+        string problema = null;
+        if (!Regex.IsMatch(nome.Text.Trim(), @"^\p{L}{3,15}( \p{L}{2,15})?$"))
+            problema = "Nome: use uma ou duas palavras, só com letras (mínimo de 3).";
+        else if (!Regex.IsMatch(tratamento.Text.Trim(), @"^(\p{L}+( \p{L}+){0,3})?$"))
+            problema = "Tratamento: use só letras, em até quatro palavras.";
+        else if (!Regex.IsMatch(comoSoa.Text.Trim(), @"^[\p{L} ,]*$"))
+            problema = "\"Como soa\": use só letras e vírgulas.";
+        else problema = ProblemaDaPasta();
+        if (problema == null) return true;
+        MessageBox.Show(this, problema, Text, MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+        return false;
+    }
+
+    string ProblemaDaPasta()
+    {
+        try
+        {
+            var destino = Destino();
+            if (!Path.IsPathRooted(pasta.Text.Trim())) return "Informe o caminho completo.";
+            if (destino.IndexOfAny(new[] { '"', '%', '&' }) >= 0)
+                return "A pasta não pode ter aspas, % ou &.";
+            // Só atualiza uma instalação anterior; nunca escreve por cima de outra coisa.
+            if (Directory.Exists(destino)
+                && Directory.GetFileSystemEntries(destino).Length > 0
+                && !File.Exists(Path.Combine(destino, @"assistente\ola_claude.py")))
+                return "A pasta já tem outros arquivos. Escolha uma pasta vazia ou nova.";
+            return null;
+        }
+        catch (Exception erro) { return "Pasta inválida: " + erro.Message; }
+    }
+
+    string Destino() { return Path.GetFullPath(pasta.Text.Trim()).TrimEnd('\\'); }
+    string Assistentes() { return Path.Combine(Destino(), "assistente"); }
+
+    // ---------- requisitos ----------
+
+    static void AtualizarPath()
+    {
+        // Programas instalados agora só aparecem no PATH gravado no registro.
+        var maquina = Environment.GetEnvironmentVariable("Path",
+                                                         EnvironmentVariableTarget.Machine);
+        var usuario = Environment.GetEnvironmentVariable("Path",
+                                                         EnvironmentVariableTarget.User);
+        Environment.SetEnvironmentVariable("Path", maquina + ";" + usuario);
+    }
+
+    static Task<bool> Responde(string programa, string argumentos)
+    {
+        return Task.Run(() =>
+        {
+            try
+            {
+                var inicio = new ProcessStartInfo(programa, argumentos)
+                { UseShellExecute = false, CreateNoWindow = true,
+                  RedirectStandardOutput = true, RedirectStandardError = true };
+                using (var processo = Process.Start(inicio))
+                {
+                    processo.OutputDataReceived += delegate { };
+                    processo.ErrorDataReceived += delegate { };
+                    processo.BeginOutputReadLine();
+                    processo.BeginErrorReadLine();
+                    if (!processo.WaitForExit(60000)) { processo.Kill(); return false; }
+                    return processo.ExitCode == 0;
+                }
+            }
+            catch (Exception) { return false; }
+        });
+    }
+
+    async Task Conferir()
+    {
+        AtualizarPath();
+        temWinget = await Responde("cmd.exe", "/c where winget");
+        temPython = await Responde("cmd.exe", "/c py -3.12 -c \"print(1)\"");
+        temClaude = await Responde("cmd.exe", "/c where claude");
+        bool temChrome = false;
+        foreach (var base_ in new[] { "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA",
+                                      "ProgramW6432" })
+        {
+            var raiz = Environment.GetEnvironmentVariable(base_);
+            if (raiz != null && File.Exists(Path.Combine(raiz,
+                    @"Google\Chrome\Application\chrome.exe"))) temChrome = true;
+        }
+        Marcar(situacaoWinget, null, temWinget,
+               "disponível", "não encontrado: instale o \"Instalador de Aplicativo\"");
+        Marcar(situacaoPython, botaoPython, temPython, "instalado", "não encontrado");
+        Marcar(situacaoClaude, botaoClaude, temClaude, "instalado", "não encontrado");
+        Marcar(situacaoChrome, botaoChrome, temChrome, "instalado", "não encontrado");
+        Atualizar();
+    }
+
+    void Marcar(Label rotulo, Button botao, bool ok, string sim, string nao)
+    {
+        rotulo.Text = ok ? "✓ " + sim : "✗ " + nao;
+        rotulo.ForeColor = ok ? Color.FromArgb(110, 214, 140) : Laranja;
+        if (botao != null) botao.Visible = !ok && temWinget;
+    }
+
+    async Task ConferirFirecrawl()
+    {
+        if (!firecrawl.Checked) return;
+        situacaoFirecrawl.Text = "Conferindo o WSL e o Docker...";
+        bool ok = await Responde("wsl.exe", "-d " + Distro + " --exec docker compose version");
+        situacaoFirecrawl.Text = ok ? "✓ WSL e Docker encontrados."
+            : "✗ Não achei Docker no " + Distro + ". Instale-os e marque de novo.";
+        if (!ok) firecrawl.Checked = false;
+    }
+
+    // ---------- instalação ----------
+
+    List<Passo> Passos()
+    {
+        var destino = Destino();
+        Func<string, string, string> script = (arquivo, extras) =>
+            "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(destino, arquivo)
+            + "\"" + extras;
+        var lista = new List<Passo>();
+        lista.Add(new Passo { Nome = "Assistente de voz e modelos", Programa = "powershell.exe",
+            Argumentos = script(@"scripts\instalar.ps1",
+                " -Nome \"" + nome.Text.Trim() + "\" -Tratamento \""
+                + (tratamento.Text.Trim().Length == 0 ? "-" : tratamento.Text.Trim())
+                + "\" -ComoSoa \"" + comoSoa.Text.Trim() + "\"") });
+        if (obscura.Checked)
+            lista.Add(new Passo { Nome = "Obscura", Programa = "powershell.exe",
+                Argumentos = script(@"scripts\instalar-obscura.ps1", "") });
+        if (celular.Checked)
+            lista.Add(new Passo { Nome = "scrcpy (celular)", Programa = "winget.exe",
+                Argumentos = "install --id Genymobile.scrcpy --exact --disable-interactivity "
+                    + "--accept-source-agreements --accept-package-agreements",
+                JaFeito = () => Responde("winget.exe",
+                    "list --id Genymobile.scrcpy --exact --accept-source-agreements").Result });
+        if (firecrawl.Checked)
+            lista.Add(new Passo { Nome = "Firecrawl", Programa = "wsl.exe",
+                Argumentos = "-d " + Distro + " --cd \"" + Path.Combine(destino, "firecrawl")
+                    + "\" --exec bash setup.sh" });
+        if (mcps.Checked)
+            lista.Add(new Passo { Nome = "MCPs do Claude Code", Programa = "powershell.exe",
+                Argumentos = script(@"scripts\instalar-mcps.ps1", "") });
+        if (iniciar.Checked)
+            lista.Add(new Passo { Nome = "Início junto com o Windows",
+                Programa = Path.Combine(destino, @"assistente\venv\Scripts\python.exe"),
+                Argumentos = "\"" + Path.Combine(destino, @"assistente\ola_claude.py")
+                    + "\" --instalar" });
+        return lista;
+    }
+
+    async Task Instalar()
+    {
+        var problema = ProblemaDaPasta();
+        if (problema != null) { MessageBox.Show(this, problema, Text); return; }
+        instalando = true;
+        cancelado = false;
+        Atualizar();
+        registro.Clear();
+        try
+        {
+            AtualizarPath();
+            situacaoInstalacao.Text = "Copiando os arquivos...";
+            Extrair(Destino());
+            var passos = Passos();
+            progresso.Maximum = passos.Count;
+            progresso.Value = 0;
+            foreach (var passo in passos)
+            {
+                situacaoInstalacao.Text = passo.Nome + "...";
+                Anotar("=== " + passo.Nome + " ===");
+                if (passo.JaFeito != null && await Task.Run(passo.JaFeito))
+                    Anotar("Já instalado.");
+                else
+                {
+                    int codigo = await Executar(passo);
+                    if (cancelado) throw new OperationCanceledException();
+                    if (codigo != 0)
+                        throw new Exception(passo.Nome + " falhou (código " + codigo + ").");
+                }
+                progresso.Value++;
+            }
+            instalado = true;
+            situacaoInstalacao.Text = "Instalação concluída. Clique em Avançar.";
+        }
+        catch (OperationCanceledException)
+        {
+            situacaoInstalacao.Text = "Instalação cancelada.";
+        }
+        catch (Exception erro)
+        {
+            Anotar(erro.Message);
+            situacaoInstalacao.Text = "Algo falhou. Veja o registro, corrija e clique em "
+                                      + "Instalar de novo.";
+        }
+        finally
+        {
+            instalando = false;
+            try { File.WriteAllText(Path.Combine(Destino(), "instalacao.log"),
+                                    registro.Text, Encoding.UTF8); }
+            catch (Exception) { }
+            Atualizar();
+        }
+    }
+
+    static void Extrair(string destino)
+    {
+        var recurso = Assembly.GetExecutingAssembly()
+                              .GetManifestResourceStream("projeto.zip");
+        if (recurso == null) throw new Exception("O instalador está incompleto.");
+        var raiz = destino + Path.DirectorySeparatorChar;
+        using (var zip = new ZipArchive(recurso, ZipArchiveMode.Read))
+            foreach (var item in zip.Entries)
+            {
+                var caminho = Path.GetFullPath(Path.Combine(destino, item.FullName));
+                if (!caminho.StartsWith(raiz, StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("Arquivo fora da pasta: " + item.FullName);
+                Directory.CreateDirectory(Path.GetDirectoryName(caminho));
+                item.ExtractToFile(caminho, true);
+            }
+    }
+
+    Task<int> Executar(Passo passo)
+    {
+        return Task.Run(() =>
+        {
+            var inicio = new ProcessStartInfo(passo.Programa, passo.Argumentos)
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                RedirectStandardInput = true,
+                // O wsl.exe escreve em UTF-8 quando WSL_UTF8 está definido.
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            inicio.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            inicio.EnvironmentVariables["WSL_UTF8"] = "1";
+            using (var processo = new Process { StartInfo = inicio })
+            {
+                processo.OutputDataReceived += (s, e) => Anotar(e.Data);
+                processo.ErrorDataReceived += (s, e) => Anotar(e.Data);
+                processo.Start();
+                emExecucao = processo;
+                processo.StandardInput.Close();    // nenhum passo pode ficar esperando tecla
+                processo.BeginOutputReadLine();
+                processo.BeginErrorReadLine();
+                processo.WaitForExit();
+                emExecucao = null;
+                return processo.ExitCode;
+            }
+        });
+    }
+
+    void Anotar(string linha)
+    {
+        if (linha == null || IsDisposed) return;
+        if (InvokeRequired) { BeginInvoke(new Action<string>(Anotar), linha); return; }
+        registro.AppendText(linha + "\r\n");
+    }
+
+    void Abrir(string programa, string argumentos, string pastaDeTrabalho)
+    {
+        try
+        {
+            AtualizarPath();
+            var inicio = new ProcessStartInfo(programa, argumentos) { UseShellExecute = false };
+            if (pastaDeTrabalho != null) inicio.WorkingDirectory = pastaDeTrabalho;
+            Process.Start(inicio);
+        }
+        catch (Exception erro) { MessageBox.Show(this, erro.Message, Text); }
+    }
+
+    void AoFechar(object origem, FormClosingEventArgs e)
+    {
+        if (!instalando) return;
+        var resposta = MessageBox.Show(this, "A instalação está em andamento. Interromper?",
+                                       Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        e.Cancel = true;          // a janela fecha depois, quando o passo terminar
+        if (resposta != DialogResult.Yes) return;
+        cancelado = true;
+        var processo = emExecucao;
+        try
+        {
+            if (processo != null)
+                Process.Start(new ProcessStartInfo("taskkill.exe",
+                    "/T /F /PID " + processo.Id)
+                    { UseShellExecute = false, CreateNoWindow = true });
+        }
+        catch (Exception) { }
+    }
+
+    // ---------- testes ----------
+
+    public bool Ensaiar(string destino, string nomeTeste, string tratamentoTeste)
+    {
+        Show();
+        pasta.Text = destino;
+        nome.Text = nomeTeste;
+        tratamento.Text = tratamentoTeste;
+        obscura.Checked = celular.Checked = firecrawl.Checked = false;
+        mcps.Checked = iniciar.Checked = false;
+        if (!ValidarCampos()) return false;
+        Mostrar(4);
+        var tarefa = Instalar();
+        while (!tarefa.IsCompleted)
+        {
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(50);
+        }
+        Application.DoEvents();          // grava as últimas linhas do registro
+        File.WriteAllText(Path.Combine(Destino(), "instalacao.log"), registro.Text,
+                          Encoding.UTF8);
+        bool certo = instalado;
+        Close();
+        return certo;
+    }
+
+    public void Capturar(string saida)
+    {
+        Directory.CreateDirectory(saida);
+        Show();
+        for (int i = 0; i < paginas.Count; i++)
+        {
+            Mostrar(i);
+            var limite = DateTime.Now.AddSeconds(i == 1 ? 8 : 1);
+            while (DateTime.Now < limite)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(30);
+            }
+            using (var imagem = new Bitmap(Width, Height))
+            {
+                DrawToBitmap(imagem, new Rectangle(0, 0, Width, Height));
+                imagem.Save(Path.Combine(saida, "tela-" + (i + 1) + ".png"), ImageFormat.Png);
+            }
+        }
+        Close();
+    }
+}

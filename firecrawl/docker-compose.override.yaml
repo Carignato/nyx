@@ -1,0 +1,54 @@
+# Local setup: Firecrawl renders pages with Obscura instead of Chromium.
+services:
+  playwright-service:
+    image: firecrawl-playwright-obscura:local
+    environment:
+      CDP_URL: http://127.0.0.1:9222
+      SSRF_PROXY_PORT: "3128"
+    mem_limit: 1G
+    memswap_limit: 1G
+
+  # Shares the network namespace of playwright-service: the CDP port stays on
+  # loopback, and all page traffic goes through the SSRF proxy on 127.0.0.1:3128.
+  obscura:
+    image: h4ckf0r0day/obscura@sha256:e70c2abc925f2194c9338762075432c69328032cae220d77393f1495e90c601a
+    command: ["serve", "--port", "9222", "--host", "127.0.0.1", "--proxy", "http://127.0.0.1:3128", "--quiet"]
+    network_mode: "service:playwright-service"
+    depends_on:
+      playwright-service:
+        condition: service_started
+        restart: true
+    environment:
+      OBSCURA_SCRIPT_DEADLINE_MS: "30000"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: 2.0
+    mem_limit: 2G
+    memswap_limit: 2G
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build: !reset null
+    image: ghcr.io/firecrawl/firecrawl@sha256:cb8c47bbeb759ebd16edd7f76425dadece8df79d104bd545e52c1b3382d2257d
+    # Reachable from this machine only: the API has no authentication.
+    ports: !override
+      - "127.0.0.1:3002:3002"
+    cpus: 4.0
+    mem_limit: 5G
+    memswap_limit: 5G
+
+  nuq-postgres:
+    build: !reset null
+    image: ghcr.io/firecrawl/nuq-postgres@sha256:d719b36160eac2fcbe16dc7e7360ddb9c82c40ea5da183d07bf4a755c6a0b2ae
+
+  # Only needed with NUQ_BACKEND=fdb.
+  foundationdb:
+    profiles: ["fdb"]
+  foundationdb-init:
+    profiles: ["fdb"]
