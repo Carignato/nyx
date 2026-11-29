@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from web import rodar
 
 PACOTES = Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Packages"
-TELA = "/sdcard/ola_tela.xml"
+TELA = "/sdcard/nyx_tela.xml"
 LIMITE = 4000
 VALIDADE = 20            # segundos: leitura mais velha é refeita ao tocar
 

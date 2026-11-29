@@ -12,7 +12,7 @@ ASSISTENTE = Path(__file__).resolve().parent.parent / "assistente"
 CONFERIR = r'''
 import json, sys
 sys.path.insert(0, sys.argv[1])
-import config, conversa as c, ola_claude as o
+import config, conversa as c, nyx as o
 nome = config.CHAMADOS[0]
 simples = config.sem_acento(config.NOME)
 print(json.dumps({
@@ -38,7 +38,7 @@ def conferir(dados):
             arquivo.write_text(json.dumps(dados), encoding="utf-8")
         saida = subprocess.run(
             [sys.executable, "-c", CONFERIR, str(ASSISTENTE)], check=True, capture_output=True,
-            env={**os.environ, "OLA_CONFIG": str(arquivo), "PYTHONDONTWRITEBYTECODE": "1"})
+            env={**os.environ, "NYX_CONFIG": str(arquivo), "PYTHONDONTWRITEBYTECODE": "1"})
         return json.loads(saida.stdout.decode().strip().splitlines()[-1])
 
 
@@ -47,7 +47,7 @@ for dados, despede in ((None, "Até mais senhor."),
                         "Até mais chefe."),
                        ({"nome": "Jarbas", "tratamento": "", "variacoes": []}, "Até mais.")):
     r = conferir(dados)
-    nome = (dados or {"nome": "Claude"})["nome"]
+    nome = (dados or {"nome": "Nyx"})["nome"]
     for chave in ("chamado", "despedida", "parar", "parar_vosk", "modo_jogo", "prontas"):
         assert r[chave], (nome, chave, r)
     assert not r["chamado_outro"]

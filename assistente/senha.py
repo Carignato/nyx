@@ -14,7 +14,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-ARQUIVO = Path(os.environ["LOCALAPPDATA"]) / "OlaClaude" / "senha.json"
+ARQUIVO = Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "senha.json"
 ITERACOES = 600_000
 
 

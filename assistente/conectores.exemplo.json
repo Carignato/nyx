@@ -1,0 +1,18 @@
+{
+  "_como_usar": "Copie um item de _exemplos para dentro de mcpServers e ajuste. Só o que estiver em mcpServers é ligado.",
+  "mcpServers": {},
+  "_exemplos": {
+    "meu-programa": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "NOME-DO-PACOTE-MCP@VERSAO"],
+      "env": { "CHAVE_DE_API": "coloque-aqui" },
+      "confirmar": true
+    },
+    "meu-servico": {
+      "type": "http",
+      "url": "https://exemplo.com/mcp",
+      "headers": { "Authorization": "Bearer coloque-aqui" },
+      "confirmar": true
+    }
+  }
+}

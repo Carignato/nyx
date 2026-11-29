@@ -1,6 +1,6 @@
 """Nome do assistente e como ele chama o usuário. Altere com configurar.cmd.
 
-Fica em %LOCALAPPDATA%\\OlaClaude\\config.json, fora do projeto.
+Fica em %LOCALAPPDATA%\\Nyx\\config.json, fora do projeto.
 """
 import json
 import logging
@@ -9,10 +9,17 @@ import re
 import unicodedata
 from pathlib import Path
 
-ARQUIVO = Path(os.environ.get("OLA_CONFIG")
-               or Path(os.environ["LOCALAPPDATA"]) / "OlaClaude" / "config.json")
-PADRAO = {"nome": "Claude", "tratamento": "senhor",
-          "variacoes": ["cláudio", "claudio", "cláudia"]}
+ARQUIVO = Path(os.environ.get("NYX_CONFIG")
+               or Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "config.json")
+# "Nyx" não existe no reconhecimento em português: o chamado usa uma palavra de som próximo.
+PADRAO = {"nome": "Nyx", "tratamento": "senhor", "variacoes": ["nique"], "chamados": ["nique"]}
+# Grafias que a transcrição costuma escrever para o mesmo nome.
+GRAFIAS = {"nyx": {"nix", "niks", "nics", "nicks"}, "claude": {"cloud"}}
+# Palavras-isca: dão ao reconhecimento outra opção para sons parecidos e evitam disparos.
+ISCAS_NYX = """amigo ana menina meninos minha mãe nicolas vinícius nisso não nunca ninguém nem
+    nós no mais me muito mil nina nádia natália nilson miguel marcos henrique monique família
+    professor doutor querida carlos pessoal tudo bom boa dia noite gente filha de que o a e eu
+    você é mariana""".split()
 
 
 def sem_acento(texto):
@@ -21,25 +28,29 @@ def sem_acento(texto):
 
 
 def carregar(arquivo=ARQUIVO):
-    dados = dict(PADRAO)
     try:
-        dados.update(json.loads(arquivo.read_text(encoding="utf-8")))
+        dados = json.loads(arquivo.read_text(encoding="utf-8"))
+        return {**PADRAO, "variacoes": [], "chamados": [], **dados}
     except FileNotFoundError:
         pass
     except (OSError, ValueError) as erro:
         logging.warning("Configuração ilegível, usando a padrão: %r", erro)
-    return dados
+    return dict(PADRAO)
+
+
+def _limpas(formas):
+    return list(dict.fromkeys(f.strip().lower() for f in formas if f.strip()))
 
 
 _dados = carregar()
 NOME = _dados["nome"].strip()
 TRATAMENTO = _dados["tratamento"].strip()      # vazio: não usa vocativo
 # Formas que o Vosk (som) pode reconhecer, em minúsculas e com acento.
-CHAMADOS = list(dict.fromkeys(
-    [NOME.lower(), *(v.strip().lower() for v in _dados["variacoes"] if v.strip())]))
+CHAMADOS = _limpas(_dados["chamados"] or [NOME, *_dados["variacoes"]])
 # As mesmas formas como aparecem no texto transcrito, já sem acento.
-NOMES = sorted({sem_acento(c) for c in CHAMADOS}
-               | ({"cloud"} if NOME.lower() == "claude" else set()))
+NOMES = sorted({sem_acento(f) for f in [NOME, *_dados["variacoes"], *CHAMADOS]}
+               | GRAFIAS.get(NOME.lower(), set()))
+ISCAS = [i for i in ISCAS_NYX if i not in CHAMADOS] if NOME.lower() == "nyx" else []
 
 
 def alternativas(formas):

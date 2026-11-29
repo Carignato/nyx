@@ -2,54 +2,125 @@
 
 # Nyx
 
-Nyx é um assistente de voz em português para Windows. Você diz "Olá Claude", fala o pedido, e ele
-age no computador, no navegador e no celular Android usando o Claude Agent SDK.
+Nyx é um assistente de voz em português para Windows. Você diz **"Olá Nyx"**, fala o
+pedido, e ele age no computador usando o Claude Agent SDK. Com **conectores**, ele também
+lê a web, pesquisa, controla um celular Android e se liga aos programas que você quiser.
 
 ![Guia do que falar](guia/guia.png)
 
-## O que faz
+## O que faz sem nenhum conector externo
 
 - Escuta o chamado sem rede (Vosk) e transcreve a fala no próprio PC (Whisper).
 - Pede uma senha falada a cada chamada (opcional, recomendada).
-- Executa comandos no PowerShell, controla o Chrome (Playwright) e a Steam.
-- Lê e pesquisa na web com [Obscura](https://github.com/h4ckf0r0day/obscura) e um
-  [Firecrawl](https://github.com/firecrawl/firecrawl) local.
-- Controla um celular Android pela rede (adb do [scrcpy](https://github.com/Genymobile/scrcpy)).
-- Pede "confirmo" antes de excluir e, no celular, antes de tocar em botões como enviar,
-  pagar ou instalar.
+- Executa comandos no PowerShell e controla o Chrome (Playwright) e a Steam.
+- Pede "confirmo" antes de excluir.
 
 Antes de usar, leia [docs/SEGURANCA.md](docs/SEGURANCA.md). O assistente executa comandos
 na sua máquina.
+
+## Conectores
+
+Um **conector** liga o Nyx a outro programa ou serviço e dá a ele novas habilidades. Os
+conectores abaixo já vêm preparados. Todos são opcionais.
+
+| Conector | O que acrescenta | Onde roda | Precisa de |
+|---|---|---|---|
+| **Obscura** | Ler páginas da web e listar links | No seu PC | Nada além do próprio Obscura |
+| **Firecrawl** | Pesquisar na web e extrair texto limpo | No seu PC (Docker no WSL) | WSL, Docker e o Obscura |
+| **Celular (scrcpy)** | Abrir apps, ler a tela, tocar e digitar no Android | PC e celular, pela rede local | Depuração por Wi-Fi |
+
+### Conector Obscura
+
+O [Obscura](https://github.com/h4ckf0r0day/obscura) é um navegador sem janela, leve, que
+abre a página, executa o JavaScript e devolve o texto. Não precisa do WSL.
+
+- Instalação: marque no instalador ou rode
+  `powershell -ExecutionPolicy Bypass -File scripts\instalar-obscura.ps1`
+- Fale: "Lê a página [endereço] e resume".
+
+### Conector Firecrawl
+
+O [Firecrawl](https://github.com/firecrawl/firecrawl) é uma API que transforma sites em
+texto limpo, pesquisa na web e percorre várias páginas. Aqui ele roda no seu PC e usa o
+Obscura como navegador. Fica desligado até você pedir.
+
+- Instalação: com WSL (Ubuntu 22.04) e Docker prontos, marque no instalador ou rode
+  `bash setup.sh` no WSL, dentro da pasta `firecrawl`.
+- Fale: "Pesquisa [assunto] no Firecrawl" ou "Desliga o Firecrawl".
+- Se a distribuição não for `Ubuntu-22.04`, defina a variável de ambiente
+  `NYX_WSL_DISTRO` no Windows. Desligar encerra a distribuição inteira, inclusive outros
+  containers dela.
+
+### Conector Celular (scrcpy)
+
+Usa o `adb` que vem com o [scrcpy](https://github.com/Genymobile/scrcpy). A **depuração
+por Wi-Fi** é um recurso do Android que deixa um computador pareado controlar o aparelho
+pela rede local.
+
+1. Instale: marque no instalador ou rode `winget install Genymobile.scrcpy`.
+2. No celular, em **Sobre o telefone**, toque sete vezes no número da versão (em alguns
+   aparelhos, "Versão do SO").
+3. Em **Opções do desenvolvedor**, ligue a **Depuração por Wi-Fi**.
+4. Toque em **Parear dispositivo com código** e rode `celular\parear-celular.cmd`.
+5. Em Xiaomi, se os toques forem recusados, ligue também **Depuração USB (Configurações de
+   segurança)**.
+
+PC e celular precisam estar na mesma rede. Desligue a depuração quando não usar.
+
+- Fale: "Quanto de bateria tem meu celular?" ou "No celular, abre o [app]".
+- Antes de tocar em botões como enviar, pagar ou instalar, o Nyx pede "confirmo".
+
+### Adicione os conectores que quiser
+
+Os três acima são só o começo: **você pode ligar qualquer conector no padrão
+[MCP](https://modelcontextprotocol.io)**, como agenda, e-mail, automação da casa ou banco
+de dados.
+
+1. Rode `assistente\conectores.cmd` (ou use o botão no fim do instalador). O arquivo abre
+   no Bloco de Notas.
+2. Coloque o conector dentro de `mcpServers`. Há exemplos no próprio arquivo.
+
+   ```json
+   {
+     "mcpServers": {
+       "meu-programa": {
+         "command": "cmd",
+         "args": ["/c", "npx", "-y", "NOME-DO-PACOTE-MCP@VERSAO"],
+         "env": { "CHAVE_DE_API": "sua-chave" },
+         "confirmar": true
+       },
+       "meu-servico": { "type": "http", "url": "https://exemplo.com/mcp" }
+     }
+   }
+   ```
+
+3. Salve, feche e chame o Nyx de novo.
+
+Cuidados:
+
+- Um conector é um programa com acesso aos seus dados. Use só os de origem confiável e
+  fixe a versão.
+- Com `"confirmar": true`, o Nyx pede "confirmo" antes de cada uso. Sem isso, ele só
+  pergunta quando o nome da ferramenta indica exclusão.
+- Cada conector aumenta o texto enviado ao modelo. Muitos deixam o assistente mais lento e
+  caro, e podem fazer a conversa reiniciar.
+- O arquivo fica em `%LOCALAPPDATA%\Nyx\conectores.json`, fora do projeto. Não o publique:
+  ele pode ter chaves.
+- Conectores configurados no Claude Code do terminal não chegam ao Nyx automaticamente.
+
+Para usar o Obscura e o Firecrawl também no Claude Code digitado:
+`powershell -ExecutionPolicy Bypass -File scripts\instalar-mcps.ps1`
 
 ## Privacidade
 
 | Dado | Para onde vai |
 |---|---|
 | Áudio do microfone | Fica no PC |
-| Texto do pedido, telas e páginas lidas | Anthropic |
+| Texto do pedido, telas, páginas e resultados de conectores | Anthropic |
 | Texto das respostas faladas | Microsoft (voz `edge-tts`) |
 | Senha falada | Fica no PC |
 
-## Como funciona, em resumo
-
-**Obscura** é um navegador sem janela, leve, que abre a página, executa o JavaScript e
-devolve o texto. O assistente o usa para ler páginas e listar links. Não precisa do WSL.
-
-**Firecrawl** é uma API que transforma sites em texto limpo, pesquisa na web e percorre
-várias páginas. Aqui ele roda no seu PC (Docker no WSL) e usa o Obscura como navegador.
-Fica desligado até você pedir.
-
-**Depuração do celular por Wi-Fi** é um recurso do Android que deixa um computador
-pareado controlar o aparelho pela rede local com o `adb`. Para ativar:
-
-1. Em **Sobre o telefone**, toque sete vezes no número da versão (em alguns aparelhos,
-   "Versão do SO").
-2. Em **Opções do desenvolvedor**, ligue a **Depuração por Wi-Fi**.
-3. Toque em **Parear dispositivo com código** e rode `celular\parear-celular.cmd`.
-4. Em Xiaomi, se os toques forem recusados, ligue também **Depuração USB (Configurações de
-   segurança)**.
-
-PC e celular precisam estar na mesma rede. Desligue a depuração quando não usar.
+Conectores que você adicionar podem enviar dados a outros serviços.
 
 ## Requisitos
 
@@ -57,8 +128,6 @@ PC e celular precisam estar na mesma rede. Desligue a depuração quando não us
 - [Claude Code](https://claude.com/claude-code) instalado e com a conta conectada.
 - Google Chrome para a ferramenta de navegador.
 - Placa NVIDIA recomendada para o Whisper.
-- Para o Firecrawl: WSL 2 com Ubuntu 22.04 e Docker com Compose.
-- Para o celular: Android com "Depuração por Wi-Fi".
 
 ## Instalação fácil
 
@@ -73,11 +142,11 @@ PC e celular precisam estar na mesma rede. Desligue a depuração quando não us
 | Boas-vindas | Ler o aviso de privacidade e marcar que quer continuar |
 | Requisitos | Instalar o que faltar (Python 3.12, Claude Code, Chrome) e conferir de novo |
 | Personalizar | Escolher a pasta, o nome do assistente e como quer ser chamado |
-| Componentes | Marcar Obscura, celular, Firecrawl e início com o Windows |
+| Conectores | Marcar Obscura, Celular, Firecrawl e o início com o Windows |
 | Instalação | Clicar em **Instalar** e aguardar os downloads |
-| Concluir | Entrar na conta, criar a senha, parear o celular e iniciar |
+| Concluir | Entrar na conta, criar a senha, parear o celular e adicionar conectores |
 
-O Firecrawl exige WSL com Ubuntu 22.04 e Docker já instalados; o instalador não os instala.
+O instalador não instala o WSL nem o Docker.
 
 ### Gerar o instalador
 
@@ -100,77 +169,42 @@ powershell -ExecutionPolicy Bypass -File scripts\instalar.ps1
 assistente\definir-senha.cmd
 
 # 3. Iniciar junto com o Windows (vale a partir do próximo logon)
-assistente\venv\Scripts\python.exe assistente\ola_claude.py --instalar
+assistente\venv\Scripts\python.exe assistente\nyx.py --instalar
 
 # Para começar agora
-assistente\venv\Scripts\pythonw.exe assistente\ola_claude.py
+assistente\venv\Scripts\pythonw.exe assistente\nyx.py
 ```
 
-### Nome e tratamento
+## Nome e tratamento
 
-O instalador pergunta o nome do assistente e como você quer ser chamado. Para trocar
-depois, use `assistente\configurar.cmd` e reinicie o assistente.
+O nome padrão é **Nyx** e o tratamento padrão é "senhor". O instalador pergunta os dois.
+Para trocar depois, use `assistente\configurar.cmd` e reinicie o assistente.
 
-- O padrão é "Claude" e "senhor". Digite `-` para não usar tratamento.
-- O nome precisa existir no reconhecimento em português. Se não existir, o script pede
-  como ele soa usando palavras comuns.
-- Nos exemplos deste projeto, troque "Claude" pelo nome escolhido. O nome do projeto, a
-  imagem do guia e os modelos Haiku, Sonnet e Opus não mudam.
-
-### Obscura (leitura de páginas)
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\instalar-obscura.ps1
-```
-
-### Firecrawl local (opcional)
-
-No terminal do WSL, dentro da pasta `firecrawl` deste projeto:
-
-```bash
-bash setup.sh
-```
-
-Se a distribuição não for `Ubuntu-22.04`, defina a variável de ambiente `OLA_WSL_DISTRO`
-no Windows. O `stop` encerra a distribuição inteira, inclusive outros containers dela.
-
-### Celular (opcional)
-
-```powershell
-winget install Genymobile.scrcpy
-celular\parear-celular.cmd   # só na primeira vez
-celular\abrir-celular.cmd    # espelha a tela
-```
-
-### MCPs no Claude Code digitado (opcional)
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\instalar-mcps.ps1
-```
+- Digite `-` para não usar tratamento.
+- Um nome novo precisa existir no reconhecimento em português. Se não existir, o script
+  pede como ele soa usando palavras comuns.
 
 ## O que falar
 
 | Quero | Falo |
 |---|---|
-| Chamar | "Olá Claude", depois a senha |
-| Ler uma página | "Lê a página [endereço] e resume" |
-| Pesquisar com o Firecrawl | "Pesquisa [assunto] no Firecrawl" |
+| Chamar | "Olá Nyx" (pronuncie "niks"), depois a senha |
 | Abrir um site | "Abre o site [nome]" |
-| Ver a bateria do celular | "Quanto de bateria tem meu celular?" |
-| Abrir um app no celular | "No celular, abre o [app]" |
-| Parar | "Pare" (ou "Pare Claude" enquanto ele fala) |
+| Ler uma página (Obscura) | "Lê a página [endereço] e resume" |
+| Pesquisar (Firecrawl) | "Pesquisa [assunto] no Firecrawl" |
+| Ver a bateria (Celular) | "Quanto de bateria tem meu celular?" |
+| Parar | "Pare" (ou "Pare Nyx" enquanto ele fala) |
 | Autorizar | "Confirmo" |
-| Encerrar | "Tchau Claude" |
+| Encerrar | "Tchau Nyx" |
 
-A imagem em `guia/guia.png` traz a lista maior de comandos do PC. Ela ainda não inclui o
-celular nem a senha.
+A imagem no topo traz a lista maior de comandos do PC.
 
 ## Estrutura
 
 ```
-assistente/   código do assistente de voz e ferramentas (web, celular, navegador, steam)
+assistente/   voz, senha, conectores e ferramentas
 celular/      pareamento e espelhamento com scrcpy
-firecrawl/    instalação do Firecrawl com Obscura (patch, Compose, start e stop)
+firecrawl/    conector Firecrawl com Obscura (patch, Compose, start e stop)
 scripts/      instalação
 instalador/   código do instalador .exe
 assets/       logo
@@ -184,12 +218,13 @@ docs/         arquitetura e segurança
 Rode com o ambiente do assistente, a partir da raiz do projeto:
 
 ```powershell
-assistente\venv\Scripts\python.exe tests\teste_seguranca.py   # sem rede
-assistente\venv\Scripts\python.exe tests\teste_senha.py       # sem rede
-assistente\venv\Scripts\python.exe tests\teste_nome.py        # sem rede
-assistente\venv\Scripts\python.exe tests\teste_terminal.py    # sem rede
-assistente\venv\Scripts\python.exe tests\teste_web.py         # usa rede, Obscura e Firecrawl
-assistente\venv\Scripts\python.exe tests\teste_celular.py     # precisa do celular conectado
+assistente\venv\Scripts\python.exe tests\teste_seguranca.py    # sem rede
+assistente\venv\Scripts\python.exe tests\teste_senha.py        # sem rede
+assistente\venv\Scripts\python.exe tests\teste_nome.py         # sem rede
+assistente\venv\Scripts\python.exe tests\teste_conectores.py   # usa o Obscura, se houver
+assistente\venv\Scripts\python.exe tests\teste_terminal.py     # sem rede
+assistente\venv\Scripts\python.exe tests\teste_web.py          # usa rede, Obscura e Firecrawl
+assistente\venv\Scripts\python.exe tests\teste_celular.py      # precisa do celular conectado
 ```
 
 Em `teste_web.py` e `teste_celular.py`, o argumento `real` faz pedidos ao Claude e gasta
@@ -198,6 +233,10 @@ tokens.
 ## Limitações
 
 - Só Windows.
+- "Nyx" não é uma palavra em português, então o chamado usa um som próximo. Em testes com
+  vozes sintetizadas, "Olá Nyx" foi reconhecido em 10 de 15 tentativas, e houve 4 disparos
+  falsos em 135 outras frases. Ainda não foi medido com voz humana. Se falhar muito,
+  escolha outro nome em `configurar.cmd`.
 - O texto digitado no celular sai sem acentos, e telas com vídeo podem não ser lidas.
 - O patch do Firecrawl vale para o commit fixado em `firecrawl/setup.sh`.
 - O Obscura ignora o proxy por contexto do Playwright; por isso o Compose o inicia com

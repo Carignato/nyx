@@ -2,6 +2,7 @@
 *.log
 *.jsonl
 senha.json
+conectores.json
 .env
 perfil*/
 *.key

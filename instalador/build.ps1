@@ -12,6 +12,8 @@ $zip = Join-Path $dist 'projeto.zip'
 if (Test-Path $zip) { Remove-Item $zip }
 $arquivos = & git -C $raiz -c core.quotepath=off ls-files --cached --others --exclude-standard
 if ($LASTEXITCODE -or -not $arquivos) { throw 'git nao listou os arquivos do projeto.' }
+# O git ainda lista arquivos apagados ou renomeados que nao foram registrados.
+$arquivos = $arquivos | Where-Object { Test-Path -LiteralPath (Join-Path $raiz $_) -PathType Leaf }
 $pacote = [IO.Compression.ZipFile]::Open($zip, 'Create')
 try {
     foreach ($nome in $arquivos | Where-Object { $_ -notlike 'instalador/*' }) {

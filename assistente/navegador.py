@@ -1,6 +1,6 @@
 """Controle pronto do Chrome, para o Claude não escrever um script a cada comando.
 
-Usa um perfil separado em %LOCALAPPDATA%\\OlaClaude. A porta de controle só aceita
+Usa um perfil separado em %LOCALAPPDATA%\\Nyx. A porta de controle só aceita
 conexões deste computador. O Playwright só é carregado quando o navegador é usado.
 """
 import asyncio
@@ -11,7 +11,7 @@ import textwrap
 from pathlib import Path
 
 PORTA = 9333
-PERFIL = Path(os.environ["LOCALAPPDATA"]) / "OlaClaude" / "perfil-chrome"
+PERFIL = Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "perfil-chrome"
 
 DESCRICAO = """Controla o Chrome do usuário (perfil do assistente). Ações:
 abrir: alvo = endereço; nova_aba = true só se o usuário pedir outra aba.

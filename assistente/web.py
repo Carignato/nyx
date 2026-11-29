@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 API = "http://127.0.0.1:3002"
 OBSCURA = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "obscura" / "obscura.exe"
 SCRIPT = Path(__file__).resolve().parent.parent / "firecrawl" / "firecrawl.ps1"
-DISTRO = os.environ.get("OLA_WSL_DISTRO", "Ubuntu-22.04")
+DISTRO = os.environ.get("NYX_WSL_DISTRO", "Ubuntu-22.04")
 LIMITE = 6000                     # caracteres devolvidos ao Claude
 SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 

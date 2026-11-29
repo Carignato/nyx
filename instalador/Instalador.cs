@@ -60,7 +60,7 @@ class Assistente : Form
     static readonly Color Suave = Color.FromArgb(150, 163, 190);
     static readonly Color Laranja = Color.FromArgb(242, 140, 40);
     static readonly string[] Titulos = { "Boas-vindas", "Requisitos", "Personalizar",
-                                         "Componentes", "Instalação", "Concluir" };
+                                         "Conectores", "Instalação", "Concluir" };
 
     readonly List<Panel> paginas = new List<Panel>();
     readonly List<Label> etapas = new List<Label>();
@@ -251,7 +251,7 @@ class Assistente : Form
         };
         p.Controls.Add(escolher);
         nome = Campo(p, "Nome do assistente (você vai chamar com \"Olá <nome>\")", 170,
-                     "Claude", 300);
+                     "Nyx", 300);
         tratamento = Campo(p, "Como você quer ser chamado (deixe vazio para nenhum)", 235,
                            "senhor", 300);
         comoSoa = Campo(p, "Como o nome soa em português (só se ele não for reconhecido)",
@@ -264,18 +264,21 @@ class Assistente : Form
 
     Panel PaginaComponentes()
     {
-        var p = Pagina("Componentes", "O assistente de voz é sempre instalado. O resto é "
-                       + "opcional.");
-        obscura = Caixa("Obscura: lê páginas da web (recomendado)", 100, true);
-        celular = Caixa("Celular: scrcpy para controlar um Android pela rede", 135, false);
-        firecrawl = Caixa("Firecrawl local: pesquisa na web (avançado)", 170, false);
+        var p = Pagina("Conectores", "Conectores ligam o assistente a outros programas. "
+                       + "Marque os que quiser; o assistente de voz é sempre instalado.");
+        obscura = Caixa("Conector Obscura: lê páginas da web (recomendado)", 100, true);
+        celular = Caixa("Conector Celular (scrcpy): controla um Android pela rede", 135, false);
+        firecrawl = Caixa("Conector Firecrawl: pesquisa na web (avançado)", 170, false);
         situacaoFirecrawl = Rotulo("Exige WSL com " + Distro + " e Docker já instalados.",
                                    20, 196, 560, 40, Suave);
-        mcps = Caixa("Ligar Obscura e Firecrawl também ao Claude Code do terminal", 245, false);
+        mcps = Caixa("Usar Obscura e Firecrawl também no Claude Code do terminal", 245, false);
         iniciar = Caixa("Iniciar o assistente junto com o Windows", 280, true);
         firecrawl.CheckedChanged += async delegate { await ConferirFirecrawl(); };
         p.Controls.AddRange(new Control[] { obscura, celular, firecrawl, situacaoFirecrawl,
                                             mcps, iniciar });
+        p.Controls.Add(Rotulo("Quer outros conectores? Depois da instalação você pode "
+            + "adicionar qualquer conector MCP que quiser, no último passo ou com "
+            + "assistente\\conectores.cmd.", 0, 335, 570, 44, Laranja));
         return p;
     }
 
@@ -310,9 +313,11 @@ class Assistente : Form
         explicaCelular = (Label)p.Controls[p.Controls.Count - 1];
         botaoInicio = Acao(p, 295, "4. Iniciar agora", "",
              delegate { Abrir(Path.Combine(Assistentes(), @"venv\Scripts\pythonw.exe"),
-                              "ola_claude.py", Assistentes()); });
+                              "nyx.py", Assistentes()); });
         explicaInicio = (Label)p.Controls[p.Controls.Count - 1];
-        Acao(p, 360, "Abrir a pasta", "Guia, documentação e scripts.",
+        Acao(p, 360, "Adicionar conectores", "Opcional: ligue qualquer conector MCP.",
+             delegate { Abrir("cmd.exe", "/c conectores.cmd", Assistentes()); });
+        Acao(p, 425, "Abrir a pasta", "Guia, documentação e scripts.",
              delegate { Abrir("explorer.exe", "\"" + Destino() + "\"", null); });
         return p;
     }
@@ -400,7 +405,7 @@ class Assistente : Form
             // Só atualiza uma instalação anterior; nunca escreve por cima de outra coisa.
             if (Directory.Exists(destino)
                 && Directory.GetFileSystemEntries(destino).Length > 0
-                && !File.Exists(Path.Combine(destino, @"assistente\ola_claude.py")))
+                && !File.Exists(Path.Combine(destino, @"assistente\nyx.py")))
                 return "A pasta já tem outros arquivos. Escolha uma pasta vazia ou nova.";
             return null;
         }
@@ -517,7 +522,7 @@ class Assistente : Form
         if (iniciar.Checked)
             lista.Add(new Passo { Nome = "Início junto com o Windows",
                 Programa = Path.Combine(destino, @"assistente\venv\Scripts\python.exe"),
-                Argumentos = "\"" + Path.Combine(destino, @"assistente\ola_claude.py")
+                Argumentos = "\"" + Path.Combine(destino, @"assistente\nyx.py")
                     + "\" --instalar" });
         return lista;
     }

@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 
 from navegador import Navegador
 from celular import Celular
+import conectores
 import config
 import modo_jogo
 import senha
@@ -36,7 +37,7 @@ import web
 from tempos import marcar
 from terminal import Terminal
 from fluxo import Fluxo, tocar_fluxo
-from ola_claude import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
+from nyx import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
 
 PASTA = Path(__file__).resolve().parent
 PASTA_WHISPER = PASTA / "whisper"
@@ -117,7 +118,8 @@ DECLARA_EXCLUSAO = re.compile(r"(?i)^\s*(exclu|delet|desinstal)\w*")
 CLIQUE_QUE_EXCLUI = re.compile(
     r"(?i)(get_by_\w+|locator|click)\([^\n]*?(exclu|apag|delet|remov|desinstal)")
 PROTEGIDOS = re.compile(
-    r"(?i)ola_claude\.py|conversa\.py|voz_regras|senha\.py|definir-senha|\bOlaClaude\b")
+    r"(?i)nyx\.py|conversa\.py|voz_regras|senha\.py|definir-senha|conectores\.(py|json|cmd)"
+    r"|\\Nyx\\")
 DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
         "sábado", "domingo")
 # Frases curtas ficam gravadas em disco e tocam sem esperar o serviço de voz.
@@ -163,7 +165,7 @@ def limpar_para_voz(texto):
     texto = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", texto)
     texto = re.sub(r"https?://\S+", "um link", texto)
     # Se a própria voz dissesse o nome, poderia acionar o "pare <nome>".
-    texto = re.sub(rf"(?i)(?<![\w-])({config.alternativas(config.CHAMADOS)})(?![\w-])",
+    texto = re.sub(rf"(?i)(?<![\w-])({re.escape(config.NOME)})(?![\w-])",
                    "assistente", texto)
     # A voz faz uma pausa longa na vírgula do vocativo ("até mais... senhor").
     if config.TRATAMENTO:
@@ -430,7 +432,7 @@ class Voz:
 
 
 def e_ordem_de_parar(texto):
-    """A fala inteira é uma ordem para parar? ("pare", "chega, Claude", "para aí")."""
+    """A fala inteira é uma ordem para parar? ("pare", "chega, Nyx", "para aí")."""
     palavras = normalizar(texto).split()
     return (0 < len(palavras) <= 5 and set(palavras) <= PALAVRAS_PARAR | APOIO_PARAR
             and bool(set(palavras) & PALAVRAS_PARAR))
@@ -455,7 +457,7 @@ def mandou_parar(ouvido, dito):
 class Interruptor:
     """Enquanto o Claude fala ou trabalha, espera uma ordem de parar ou Ctrl+Alt+X.
 
-    Dois ouvidos: o Vosk ("pare Claude", imediato) e o Whisper, que transcreve os
+    Dois ouvidos: o Vosk ("pare Nyx", imediato) e o Whisper, que transcreve os
     últimos segundos e ignora as palavras que a própria voz está dizendo.
     """
 
@@ -570,7 +572,8 @@ def motivo_confirmacao(ferramenta, dados):
             return "programa" if PROTEGIDOS.search(tudo) else None
         clica = dados.get("acao") in ("clicar", "tecla")
         return "excluir" if clica and DIZ_QUE_EXCLUI.search(alvo) else None
-    if re.search(r"(?i)delete|remove|uninstall", ferramenta):
+    if re.search(r"(?i)delete|remove|uninstall|destroy|drop|trash|excluir|apagar",
+                 ferramenta):
         return "excluir"
     if ferramenta in ("Write", "Edit", "NotebookEdit"):
         alvo = dados.get("file_path") or dados.get("notebook_path")
@@ -587,13 +590,14 @@ def motivo_confirmacao(ferramenta, dados):
     return None
 
 
-def descrever(ferramenta, dados, motivo, no_celular=None):
+def descrever(ferramenta, dados, motivo, acao_falada=None):
     """Pedido de confirmação em linguagem natural. O comando completo fica só no log."""
     porque = {"excluir": "isto vai excluir algo",
               "celular": "isto pode enviar, pagar ou instalar algo no celular",
+              "conector": "este conector pede confirmação",
               }.get(motivo, "isto mexe no meu próprio programa")
-    if no_celular:
-        return f"Preciso da sua autorização, porque {porque}: {no_celular.rstrip('. ')}"
+    if acao_falada:
+        return f"Preciso da sua autorização, porque {porque}: {acao_falada.rstrip('. ')}"
     alvo = dados.get("file_path") or dados.get("notebook_path")
     if dados.get("command"):
         acao = str(dados.get("description") or "executar um comando sem descrição")
@@ -781,6 +785,7 @@ class Conversa:
         self.uso_sessao = {}          # acumulado da sessão atual do Claude
         self.uso_anterior = {}        # de sessões já trocadas nesta conversa
         self.uso_atendente = {}
+        self.confirmar = set()        # conectores extras que pedem confirmação
         self.atendente = None         # sessão leve que conversa enquanto há pedido rodando
         self.tarefa = None            # pedido em andamento
         self.pedido, self.pedido_inicio = "", 0.0
@@ -910,14 +915,18 @@ class Conversa:
         """Roda antes de TODA ferramenta. Só pergunta quando há exclusão."""
         ferramenta, dados = entrada["tool_name"], entrada.get("tool_input", {})
         marcar("ferramenta_pedida", nome=ferramenta, entrada=str(dados)[:200])
-        no_celular = None
-        if ferramenta == "mcp__celular__celular":
+        acao_falada = None
+        partes = ferramenta.split("__")
+        if len(partes) > 2 and partes[0] == "mcp" and partes[1] in self.confirmar:
+            motivo = "conector"
+            acao_falada = f"usar {partes[2].replace('_', ' ')} do conector {partes[1]}"
+        elif ferramenta == "mcp__celular__celular":
             try:                      # lê a tela para julgar o item que será tocado
                 await self.celular.preparar(dados)
             except Exception as erro:
                 logging.warning("Não li a tela do celular: %r", erro)
             motivo = self.celular.motivo(dados)
-            no_celular = self.celular.descrever(dados) if motivo else None
+            acao_falada = self.celular.descrever(dados) if motivo else None
         else:
             motivo = motivo_confirmacao(ferramenta, dados)
         if "senha.json" in str(dados).lower():      # o arquivo da senha é intocável
@@ -938,7 +947,7 @@ class Conversa:
                 logging.info("Pedido: %s %r", ferramenta, dados)
                 parou = self.interruptor.disparou
                 if not parou.is_set():
-                    self.voz.falar(descrever(ferramenta, dados, motivo, no_celular)
+                    self.voz.falar(descrever(ferramenta, dados, motivo, acao_falada)
                                    + ". Posso fazer? Diga confirmo.")
                     await self.voz.terminar()
                 if not parou.is_set():          # interromper o pedido é negar
@@ -963,6 +972,7 @@ class Conversa:
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
         self.navegador = Navegador()
         self.celular = Celular()
+        extras, self.confirmar, _ = conectores.carregar()
         return ClaudeAgentOptions(
             model=NIVEIS["NORMAL"][0],
             effort=NIVEIS["NORMAL"][1],
@@ -979,7 +989,7 @@ class Conversa:
             strict_mcp_config=True,
             mcp_servers={"nav": self.navegador.servidor(), "ps": self.terminal.servidor(),
                          "steam": steam.servidor(), "web": web.servidor(),
-                         "celular": self.celular.servidor()},
+                         "celular": self.celular.servidor(), **extras},
             # Carrega as ferramentas de uma vez: evita uma ida extra antes de usá-las.
             env={"ENABLE_TOOL_SEARCH": "false",
                  "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",

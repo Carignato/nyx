@@ -33,6 +33,14 @@ def conhecida(forma, conhece):
     return conhece is None or all(conhece(p) for p in forma.lower().split())
 
 
+def variacoes_de(nome, atual):
+    """Formas de pronúncia já conhecidas para o nome (as salvas ou as do padrão)."""
+    for origem in (atual, config.PADRAO):
+        if nome.lower() == origem["nome"].lower() and origem["variacoes"]:
+            return origem["variacoes"]
+    return []
+
+
 def validar_nome(nome):
     if not re.fullmatch(r"[^\W\d_]{3,15}( [^\W\d_]{2,15})?", nome):
         return "Use uma ou duas palavras, só com letras (mínimo de 3)."
@@ -59,9 +67,8 @@ def perguntar(conhece):
         if problema:
             print(problema)
             continue
-        mesmo = nome.lower() == atual["nome"].lower()
-        variacoes = atual["variacoes"] if mesmo else []
-        if conhecida(nome, conhece):
+        variacoes = variacoes_de(nome, atual)
+        if any(conhecida(f, conhece) for f in [nome, *variacoes]):
             break
         print(f'O reconhecimento do chamado não conhece "{nome}". Escreva como ele soa em '
               "português, com palavras comuns separadas por vírgula, ou Enter para escolher "
@@ -80,10 +87,11 @@ def perguntar(conhece):
         print(problema)
 
 
-def gravar(nome, tratamento, variacoes, arquivo=config.ARQUIVO):
+def gravar(nome, tratamento, variacoes, chamados, arquivo=config.ARQUIVO):
     arquivo.parent.mkdir(parents=True, exist_ok=True)
     arquivo.write_text(json.dumps(
-        {"nome": nome, "tratamento": tratamento, "variacoes": variacoes},
+        {"nome": nome, "tratamento": tratamento, "variacoes": variacoes,
+         "chamados": chamados},
         ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -111,17 +119,20 @@ def principal(argumentos=None):
         atual = config.carregar()
         nome = pedido.nome or atual["nome"]
         tratamento = atual["tratamento"] if pedido.tratamento is None else pedido.tratamento
-        mesmo = nome.lower() == atual["nome"].lower()
-        variacoes = separar(pedido.variacoes) or (atual["variacoes"] if mesmo else [])
+        variacoes = separar(pedido.variacoes) or variacoes_de(nome, atual)
         problema = validar_nome(nome) or validar_tratamento(tratamento)
         if not problema and not any(conhecida(f, conhece) for f in [nome, *variacoes]):
             problema = f'O reconhecimento não conhece "{nome}". Informe --variacoes.'
         if problema:
             raise SystemExit(problema)
-    gravar(nome, tratamento, variacoes)
+    # Só vai para o reconhecimento do chamado o que ele conhece.
+    chamados = [f.lower() for f in [nome, *variacoes] if conhecida(f, conhece)]
+    if conhece is None and nome.lower() == config.PADRAO['nome'].lower():
+        chamados = config.PADRAO['chamados']
+    gravar(nome, tratamento, variacoes, chamados)
     asyncio.run(gerar_saudacao(tratamento))
     print(f'\nSalvo. Chame com "Olá {nome}".')
-    print("Se o assistente já estiver aberto, reinicie o Windows ou o processo ola_claude.py.")
+    print("Se o assistente já estiver aberto, reinicie o Windows ou o processo nyx.py.")
 
 
 if __name__ == "__main__":

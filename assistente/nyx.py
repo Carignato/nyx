@@ -1,10 +1,10 @@
-"""Ouve o microfone offline e abre o modo conversa quando ouve "olá claude".
+"""Ouve o microfone offline e abre o modo conversa quando ouve "Olá Nyx" (ou o nome escolhido).
 
 Este script não usa a rede. O áudio fica só na memória e é descartado.
 O conversa.py, aberto após o chamado, usa a rede (veja o topo dele).
 
-  python ola_claude.py --instalar   inicia junto com o Windows
-  python ola_claude.py --remover    tira da inicialização
+  python nyx.py --instalar   inicia junto com o Windows
+  python nyx.py --remover    tira da inicialização
 
 A resposta (resposta.mp3) foi gerada uma única vez com a voz da Microsoft:
   configurar.cmd (que também define o nome do assistente e o seu tratamento)
@@ -31,11 +31,12 @@ BLOCO = 4000                 # 0,25 s
 VOLUME_MINIMO = 120          # RMS (0-32767); diminua se o microfone for muito baixo
 SILENCIO_FINAL = 4           # blocos de silêncio que encerram a frase (1 s)
 SILENCIO_CEDO = 2            # a partir de 0,5 s já atende, se o ouvido até aqui for o chamado
-FRASES = [*(f"olá {c}" for c in config.CHAMADOS), "olá", config.CHAMADOS[0], "[unk]"]
+FRASES = [*(f"olá {c}" for c in config.CHAMADOS), "olá", config.CHAMADOS[0],
+          *config.ISCAS, *(f"olá {i}" for i in config.ISCAS), "[unk]"]
 # A frase inteira deve ser o chamado: citar o nome no meio de uma conversa não conta.
 GATILHO = re.compile(rf"^(\[unk\] )?olá ({config.alternativas(config.CHAMADOS)})$")
 CHAVE_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
-NOME_RUN = "OlaClaude"
+NOME_RUN = "Nyx"
 
 
 class Detector:
@@ -200,10 +201,10 @@ def main():
         return remover()
     # Impede duas cópias ouvindo ao mesmo tempo.
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    trava = kernel32.CreateMutexW(None, False, "Local\\OlaClaude")
+    trava = kernel32.CreateMutexW(None, False, "Local\\Nyx")
     if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS
         return
-    logging.basicConfig(filename=PASTA / "ola_claude.log", filemode="w",
+    logging.basicConfig(filename=PASTA / "nyx.log", filemode="w",
                         level=logging.INFO, encoding="utf-8",
                         format="%(asctime)s %(message)s")
     try:

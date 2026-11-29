@@ -2,7 +2,7 @@
 # Usage: firecrawl.ps1 start | stop | status
 param([ValidateSet('start', 'stop', 'status')][string]$Action = 'status')
 
-$distro = if ($env:OLA_WSL_DISTRO) { $env:OLA_WSL_DISTRO } else { 'Ubuntu-22.04' }
+$distro = if ($env:NYX_WSL_DISTRO) { $env:NYX_WSL_DISTRO } else { 'Ubuntu-22.04' }
 function Invoke-Compose([string]$composeArgs) {
     wsl.exe -d $distro --exec bash -c "cd ~/firecrawl && docker compose $composeArgs 2> >(grep -v 'level=warning' >&2)"
 }

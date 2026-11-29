@@ -1,27 +1,29 @@
 # Arquitetura
 
 ```
-microfone → ola_claude.py (chamado, offline)
+microfone → nyx.py (chamado, offline)
               └→ conversa.py (senha, Whisper, Claude Agent SDK, voz)
                     ├ ps        PowerShell persistente      terminal.py
                     ├ nav       Chrome por CDP (9333)       navegador.py
                     ├ steam     links steam://              steam.py
                     ├ web       Obscura e Firecrawl         web.py
-                    └ celular   adb pela rede               celular.py
+                    ├ celular   adb pela rede               celular.py
+                    └ extras    seus conectores MCP         conectores.py
 ```
 
-As ferramentas são servidores MCP internos do SDK. O assistente usa
-`strict_mcp_config=True`: MCPs configurados no Claude Code não chegam a ele. Isso mantém o
-contexto pequeno (cerca de 8 a 10 mil tokens nos testes).
+As ferramentas que vêm no projeto são servidores MCP internos do SDK. Os conectores do
+usuário vêm de `%LOCALAPPDATA%\Nyx\conectores.json`. O assistente usa
+`strict_mcp_config=True`: MCPs configurados no Claude Code não chegam a ele. Sem
+conectores extras, o contexto ficou entre 8 e 10 mil tokens nos testes.
 
 ## Fluxo de uma chamada
 
-1. `ola_claude.py` ouve "Olá Claude" com o Vosk e abre o modo conversa, já pré-carregado.
+1. `nyx.py` ouve "Olá Nyx" com o Vosk e abre o modo conversa, já pré-carregado.
 2. Se houver senha cadastrada, o programa a pede (três tentativas).
 3. A fala é transcrita localmente. Comandos simples (hora, parar, modelo, tokens) são
    respondidos sem chamar o Claude.
 4. Antes de cada ferramenta, um hook decide se precisa de confirmação por voz.
-5. A resposta é falada em fluxo. A conversa termina com "Tchau Claude" ou por silêncio.
+5. A resposta é falada em fluxo. A conversa termina com "Tchau Nyx" ou por silêncio.
 
 ## Firecrawl com Obscura
 
@@ -38,6 +40,7 @@ O Obscura divide a rede do `playwright-service`, então a porta CDP não é publ
 |---|---|
 | `assistente/conversa.log` | última conversa, com o texto falado |
 | `assistente/tempos.jsonl` | tempos e trechos das falas, acumulados |
-| `%LOCALAPPDATA%\OlaClaude\config.json` | nome do assistente e seu tratamento |
-| `%LOCALAPPDATA%\OlaClaude\senha.json` | resumo criptográfico da senha |
-| `%LOCALAPPDATA%\OlaClaude\perfil-chrome` | perfil do navegador, com logins |
+| `%LOCALAPPDATA%\Nyx\config.json` | nome do assistente e seu tratamento |
+| `%LOCALAPPDATA%\Nyx\senha.json` | resumo criptográfico da senha |
+| `%LOCALAPPDATA%\Nyx\perfil-chrome` | perfil do navegador, com logins |
+| `%LOCALAPPDATA%\Nyx\conectores.json` | seus conectores, talvez com chaves |

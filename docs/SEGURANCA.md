@@ -11,6 +11,7 @@ sabendo o que cada proteção cobre.
 | "Confirmo" para excluir | exclusões reconhecidas no comando ou no botão | formas de apagar que a regra não reconhece |
 | "Confirmo" no celular | botões com texto como enviar, pagar, instalar | ícones sem nome, tecla enter, toques em área sem texto |
 | Filtro de rede interna | páginas tentando acessar a rede local | |
+| `"confirmar": true` em um conector | todo uso daquele conector | o que o conector faz por conta própria |
 
 A senha não reconhece quem está falando.
 
@@ -20,6 +21,11 @@ Mensagens, páginas e telas lidas entram no contexto do modelo. Um texto malicio
 tentar dar ordens ao assistente. Há regras no prompt para ignorá-las, mas isso **não é uma
 barreira garantida**. Não peça para ler conteúdo de origem duvidosa e não use o controle do
 celular com aplicativos de banco abertos.
+
+## Conectores extras
+
+Cada conector é um programa rodando com o seu usuário. Instale só os de origem confiável,
+fixe a versão e use `"confirmar": true` nos que enviam, compram ou alteram dados.
 
 ## Rede
 
@@ -31,5 +37,5 @@ celular com aplicativos de banco abertos.
 
 ## Antes de publicar um commit
 
-Nunca versione `.env`, `senha.json`, perfis de navegador, `*.log` ou `*.jsonl`. Eles já
+Nunca versione `.env`, `senha.json`, `conectores.json`, perfis de navegador, `*.log` ou `*.jsonl`. Eles já
 estão no `.gitignore`. Confira com `git status` antes de cada envio.
