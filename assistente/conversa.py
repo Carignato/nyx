@@ -2,7 +2,7 @@
 
 Rede usada: o texto vai para o Claude (Anthropic) e as respostas vão para a
 Microsoft (voz Brian). O áudio do microfone não sai do PC.
-É aberto pelo ola_claude.py e se encerra sozinho, liberando a memória.
+É aberto pelo nyx.py e se encerra sozinho, liberando a memória.
 """
 import array
 import asyncio
@@ -1316,10 +1316,10 @@ async def principal(saudar=None):
 
 if __name__ == "__main__":
     saudar = None
-    if "--espera" in sys.argv:        # aberto antes do chamado pelo ola_claude.py
+    if "--espera" in sys.argv:        # aberto antes do chamado pelo nyx.py
         precarregar()
         if sys.stdin.readline().strip() != "ir":
-            sys.exit(0)               # o ola_claude.py fechou
+            sys.exit(0)               # o nyx.py fechou
         saudar = sys.stdin.readline   # volta quando ele terminar de saudar
         import sounddevice
         sounddevice._terminate()      # relê os dispositivos: podem ter mudado na espera
