@@ -54,11 +54,11 @@ class Passo
 class Assistente : Form
 {
     const string Distro = "Ubuntu-22.04";
-    static readonly Color Fundo = Color.FromArgb(16, 22, 36);
-    static readonly Color Painel = Color.FromArgb(24, 32, 51);
-    static readonly Color Texto = Color.FromArgb(240, 243, 250);
-    static readonly Color Suave = Color.FromArgb(150, 163, 190);
-    static readonly Color Laranja = Color.FromArgb(242, 140, 40);
+    static readonly Color Fundo = Theme.Background;      // shared with the control panel
+    static readonly Color Painel = Theme.Panel;
+    static readonly Color Texto = Theme.Text;
+    static readonly Color Suave = Theme.Muted;
+    static readonly Color Laranja = Theme.Accent;
     static readonly string[] Titulos = { "Boas-vindas", "Requisitos", "Personalizar",
                                          "Conectores", "Instalação", "Concluir" };
 
@@ -81,16 +81,7 @@ class Assistente : Form
     public Assistente()
     {
         SuspendLayout();
-        Text = "Instalação do Nyx";
-        ClientSize = new Size(860, 560);
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Fundo;
-        ForeColor = Texto;
-        Font = new Font("Segoe UI", 9.75f);
-        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
-        catch (Exception) { }
+        Theme.ApplyWindow(this, "Instalação do Nyx");
 
         MontarLateral();
         paginas.Add(PaginaBoasVindas());
@@ -122,12 +113,7 @@ class Assistente : Form
 
     void MontarLateral()
     {
-        var lateral = new Panel { Bounds = new Rectangle(0, 0, 220, 560), BackColor = Painel };
-        var logo = new PictureBox { Bounds = new Rectangle(20, 20, 180, 180),
-                                    SizeMode = PictureBoxSizeMode.Zoom };
-        var recurso = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png");
-        if (recurso != null) logo.Image = Image.FromStream(recurso);
-        lateral.Controls.Add(logo);
+        var lateral = Theme.Sidebar();
         for (int i = 0; i < Titulos.Length; i++)
         {
             var etapa = Rotulo((i + 1) + ".  " + Titulos[i], 24, 225 + i * 34, 180, 26, Suave);
@@ -139,17 +125,12 @@ class Assistente : Form
 
     static Label Rotulo(string texto, int x, int y, int l, int a, Color? cor = null)
     {
-        return new Label { Text = texto, Bounds = new Rectangle(x, y, l, a),
-                           ForeColor = cor ?? Texto, UseMnemonic = false };
+        return Theme.Label(texto, x, y, l, a, cor);
     }
 
     static Button Botao(string texto, int x, int y, int largura)
     {
-        var botao = new Button { Text = texto, Bounds = new Rectangle(x, y, largura, 34),
-                                 FlatStyle = FlatStyle.Flat, BackColor = Painel,
-                                 ForeColor = Texto, UseVisualStyleBackColor = false };
-        botao.FlatAppearance.BorderColor = Laranja;
-        return botao;
+        return Theme.Button(texto, x, y, largura);
     }
 
     static CheckBox Caixa(string texto, int y, bool marcada)
@@ -315,8 +296,8 @@ class Assistente : Form
 
     Panel PaginaConcluir()
     {
-        var p = Pagina("Concluir", "Faça os passos abaixo na ordem. Cada botão abre uma "
-                       + "janela própria.");
+        var p = Pagina("Concluir", "Faça os passos abaixo na ordem. Depois, eles ficam no "
+                       + "Painel do Nyx, no menu Iniciar.");
         Acao(p, 100, "1. Entrar na conta", "Conecte o Claude Code à sua conta.",
              delegate { Abrir("cmd.exe", "/k claude", Destino()); });
         botaoSenha = Acao(p, 100 + PassoConcluir, "2. Criar senha",
@@ -608,6 +589,7 @@ class Assistente : Form
             AtualizarPath();
             situacaoInstalacao.Text = "Copiando os arquivos...";
             Extrair(Destino());
+            Anotar(InstallControlPanel(Destino()));
             var passos = Passos();
             progresso.Maximum = passos.Count;
             progresso.Value = 0;
@@ -664,6 +646,46 @@ class Assistente : Form
                 Directory.CreateDirectory(Path.GetDirectoryName(caminho));
                 item.ExtractToFile(caminho, true);
             }
+    }
+
+    // Copies the embedded control panel next to the project and adds a Start menu
+    // shortcut "Nyx". Returns a line for the log; never fails the installation.
+    static string InstallControlPanel(string destination)
+    {
+        var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Nyx-Painel.exe");
+        if (resource == null) return "Painel do Nyx: não incluído neste instalador.";
+        try
+        {
+            var exe = Path.Combine(destination, "Nyx-Painel.exe");
+            using (resource)
+            using (var file = File.Create(exe))
+                resource.CopyTo(file);
+            var shortcut = Path.Combine(Environment.GetFolderPath(
+                Environment.SpecialFolder.Programs), "Nyx.lnk");
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(shellType);
+            try
+            {
+                object link = shellType.InvokeMember("CreateShortcut",
+                    BindingFlags.InvokeMethod, null, shell, new object[] { shortcut });
+                var linkType = link.GetType();
+                Action<string, object> set = (property, value) => linkType.InvokeMember(
+                    property, BindingFlags.SetProperty, null, link, new[] { value });
+                set("TargetPath", exe);
+                set("WorkingDirectory", destination);
+                set("Description", "Painel do Nyx");
+                set("IconLocation", exe + ",0");
+                linkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+                Marshal.FinalReleaseComObject(link);
+            }
+            finally { Marshal.FinalReleaseComObject(shell); }
+            return "Painel do Nyx instalado: menu Iniciar > Nyx.";
+        }
+        catch (Exception error)
+        {
+            return "Painel do Nyx não foi instalado (" + error.Message + "). "
+                   + "Feche o painel, se estiver aberto, e instale de novo.";
+        }
     }
 
     Task<int> Executar(Passo passo)

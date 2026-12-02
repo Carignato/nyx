@@ -21,15 +21,28 @@ try {
     }
 } finally { $pacote.Dispose() }
 
+$icone = Join-Path $raiz 'assets\logo.ico'
+$logo = Join-Path $raiz 'assets\logo.png'
+$tema = Join-Path $PSScriptRoot 'Theme.cs'
+
+# Control panel first: the installer carries it and copies it next to the project.
+$painel = Join-Path $dist 'Nyx-Painel.exe'
+& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
+    "/out:$painel" "/win32icon:$icone" "/resource:$logo,logo.png" `
+    /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
+    /reference:System.Management.dll /reference:System.Web.Extensions.dll `
+    (Join-Path $PSScriptRoot 'Painel.cs') $tema
+if ($LASTEXITCODE) { throw 'A compilacao do painel falhou.' }
+
 $saida = Join-Path $dist 'Nyx-Instalador.exe'
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
-    "/out:$saida" "/win32icon:$(Join-Path $raiz 'assets\logo.ico')" `
-    "/resource:$zip,projeto.zip" "/resource:$(Join-Path $raiz 'assets\logo.png'),logo.png" `
+    "/out:$saida" "/win32icon:$icone" `
+    "/resource:$zip,projeto.zip" "/resource:$logo,logo.png" "/resource:$painel,Nyx-Painel.exe" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
-    (Join-Path $PSScriptRoot 'Instalador.cs')
+    (Join-Path $PSScriptRoot 'Instalador.cs') $tema
 if ($LASTEXITCODE) { throw 'A compilacao falhou.' }
-Remove-Item $zip
+Remove-Item $zip, $painel
 $hash = (Get-FileHash $saida -Algorithm SHA256).Hash.ToLower()
 Write-Host "$saida"
 Write-Host "SHA-256: $hash"

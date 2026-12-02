@@ -16,6 +16,13 @@ if (-not (Test-Path $python)) {
 & $python -m pip install --upgrade pip; Conferir 'pip'
 & $python -m pip install -r (Join-Path $base 'requirements.txt'); Conferir 'dependencias'
 
+# Make every Python started from this venv trust the Windows certificate store, so HTTPS
+# works behind corporate proxies that re-sign traffic. Certificates are still verified.
+# A .pth line runs at interpreter startup, before edge_tts builds its SSL context.
+$sitePackages = & $python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])"
+Conferir 'localizar site-packages'
+Set-Content -Path (Join-Path $sitePackages 'nyx_system_certs.pth') -Value 'import truststore; truststore.inject_into_ssl()' -Encoding ASCII
+
 # Modelo Vosk em portugues, usado para ouvir o chamado sem rede.
 $modelo = Join-Path $base 'model'
 if (-not (Test-Path $modelo)) {

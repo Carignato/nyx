@@ -196,6 +196,10 @@ Conectores que você adicionar podem enviar dados a outros serviços.
 | Instalação | Clicar em **Instalar** e aguardar os downloads |
 | Concluir | Entrar na conta, criar a senha, parear o celular, conectar mensagens e Gmail e adicionar conectores |
 
+Depois, os passos da tela Concluir ficam no **Painel do Nyx** (menu Iniciar > Nyx):
+entrar na conta, criar a senha, conectar mensagens, iniciar o assistente, adicionar
+conectores e abrir a pasta. Ele mostra o que já foi feito e se o assistente está rodando.
+
 O instalador não instala o WSL nem o Docker.
 
 ### Gerar o instalador
