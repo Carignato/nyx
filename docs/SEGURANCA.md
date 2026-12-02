@@ -12,6 +12,8 @@ sabendo o que cada proteção cobre.
 | "Confirmo" no celular | botões com texto como enviar, pagar, instalar | ícones sem nome, tecla enter, toques em área sem texto |
 | Filtro de rede interna | páginas tentando acessar a rede local | |
 | `"confirmar": true` em um conector | todo uso daquele conector | o que o conector faz por conta própria |
+| "Confirmo" nos e-mails | todo envio e resposta pelo Gmail, com destinatário, assunto e texto repetidos | o que você mesmo confirmar sem ouvir com atenção |
+| Arquivos intocáveis | ferramentas que citem `senha.json`, `gmail.json` ou as sessões dos mensageiros | um comando que esconda o nome do arquivo |
 | "Confirmo" nas mensagens | todo envio pelo WhatsApp, Teams ou Facebook, com destinatário e texto repetidos | o que você mesmo confirmar sem ouvir com atenção |
 
 A senha não reconhece quem está falando.
@@ -31,6 +33,14 @@ leia o que for repetido antes de confirmar. As sessões em `%LOCALAPPDATA%\Nyx\m
 dão acesso às suas contas: não as copie, não as sincronize com a nuvem e use **Desconectar**
 num computador que não for seu.
 
+## Gmail
+
+A senha de app abre todo o e-mail da conta. Ela é digitada só na janela do configurador e
+guardada criptografada pelo Windows (DPAPI), presa ao seu usuário neste PC: outro usuário ou
+outro computador não a abre. Um programa rodando com o seu usuário consegue abrir, por isso o
+Nyx recusa ferramentas que citem o arquivo. E-mails lidos vão para o modelo e podem conter
+ordens de terceiros: confira o que for repetido antes de dizer "confirmo".
+
 ## Conectores extras
 
 Cada conector é um programa rodando com o seu usuário. Instale só os de origem confiável,
@@ -47,5 +57,5 @@ fixe a versão e use `"confirmar": true` nos que enviam, compram ou alteram dado
 ## Antes de publicar um commit
 
 Nunca versione `.env`, `senha.json`, `conectores.json`, perfis de navegador (inclusive os de
-mensagens), `*.lock`, `*.conectado`, `*.log` ou `*.jsonl`. Eles já
+mensagens), `gmail.json`, `*.lock`, `*.conectado`, `*.log` ou `*.jsonl`. Eles já
 estão no `.gitignore`. Confira com `git status` antes de cada envio.

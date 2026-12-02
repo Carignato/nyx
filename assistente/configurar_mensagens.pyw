@@ -1,11 +1,13 @@
-"""Conecta o WhatsApp, o Teams e o Facebook Messenger ao Nyx, numa janela simples.
+"""Conecta o WhatsApp, o Teams, o Facebook Messenger e o Gmail ao Nyx, numa janela simples.
 
 Abra por configurar-mensagens.cmd (dois cliques). O login é feito por você na janela do
-navegador (QR code, senha, código): nada disso passa por este programa nem pelo Claude.
+navegador (QR code, senha, código), e a senha de app do Gmail é digitada só aqui: ela fica
+criptografada neste PC e nada disso passa pelo Claude.
 O Nyx pode ficar ligado esperando o chamado: só uma conversa em andamento usa a sessão.
 """
 import asyncio
 import queue
+import webbrowser
 import shutil
 import sys
 import threading
@@ -18,9 +20,13 @@ sys.path.insert(0, str(PASTA))
 
 from mensageiros import SERVICOS, ErroConector, Navegador, criar_mensageiros, pasta_dados  # noqa: E402
 from mensageiros.trava import TravaPerfil  # noqa: E402
+import gmail  # noqa: E402
 
-TITULO = "Mensagens do Nyx"
-NOMES = {"whatsapp": "WhatsApp", "teams": "Teams", "facebook": "Facebook Messenger"}
+TITULO = "Mensagens e e-mail do Nyx"
+NOMES = {"whatsapp": "WhatsApp", "teams": "Teams", "facebook": "Facebook Messenger",
+         "gmail": "Gmail"}
+ACCOUNTS = (*SERVICOS, "gmail")
+APP_PASSWORDS_URL = "https://myaccount.google.com/apppasswords"
 COMO_CONECTAR = {
     "whatsapp": "Vai abrir uma janela com um QR code. No celular: WhatsApp > Configurações (ou ⋮) > "
                 "Dispositivos conectados > Conectar dispositivo, e aponte a câmera para o QR code.",
@@ -29,7 +35,7 @@ COMO_CONECTAR = {
                 "protegidas, digite também.",
 }
 MENSAGEM_TESTE = "Mensagem de teste do Nyx ✅"
-CORES = {"logado": "#1a9e4b", "deslogado": "#c0392b", "outro": "#7f8c8d"}
+CORES = {"logado": "#1a9e4b", "deslogado": "#c0392b", "recusado": "#c0392b", "outro": "#7f8c8d"}
 
 
 def marca(servico):
@@ -44,7 +50,19 @@ async def _com(servico, acao):
         await nav.fechar()        # solta a sessão para o assistente
 
 
+def _gmail_status():
+    if not gmail.is_configured():
+        return "deslogado"
+    try:
+        gmail.check_login(*gmail.load_credentials())
+        return "logado"
+    except gmail.GmailError:
+        return "recusado"
+
+
 async def op_status(servico):
+    if servico == "gmail":
+        return await asyncio.to_thread(_gmail_status)
     if not marca(servico).exists():   # nunca conectado: nem abre o navegador
         return "deslogado"
     return (await _com(servico, lambda m: m.status()))["estado"]
@@ -55,10 +73,20 @@ async def op_conectar(servico):
 
 
 async def op_testar(servico, contato):
+    if servico == "gmail":
+        def send_test():
+            recipient = contato or gmail.load_credentials()[0]   # empty: send to yourself
+            gmail.Gmail().run_action("send", to=recipient, subject="Teste do Nyx",
+                                     text=MENSAGEM_TESTE)
+            return {"confirmado": True, "enviado_para": recipient}
+        return await asyncio.to_thread(send_test)
     return await _com(servico, lambda m: m.enviar(contato, MENSAGEM_TESTE))
 
 
 def op_desconectar(servico):
+    if servico == "gmail":
+        gmail.delete_credentials()
+        return
     trava = TravaPerfil(pasta_dados() / "perfis" / f"{servico}.lock", servico)
     trava.adquirir()                  # recusa se uma conversa estiver usando
     try:
@@ -74,6 +102,8 @@ def op_desconectar(servico):
 def mensagem_amigavel(erro):
     texto = str(erro)
     baixo = texto.lower()
+    if isinstance(erro, gmail.GmailError):
+        return texto
     if isinstance(erro, ErroConector):
         if "não está conectado" in baixo:
             return "Este serviço ainda não está conectado. Clique em Conectar primeiro."
@@ -109,7 +139,7 @@ class App:
 
         contas = ttk.LabelFrame(f, text=" Contas ", style="Grupo.TLabelframe", padding=10)
         contas.grid(sticky="ew")
-        for n, servico in enumerate(SERVICOS):
+        for n, servico in enumerate(ACCOUNTS):
             bolinha = tk.Label(contas, text="●", font=("Segoe UI", 13), fg=CORES["outro"])
             bolinha.grid(row=n, column=0, padx=(0, 4))
             ttk.Label(contas, text=NOMES[servico], width=18, font=("Segoe UI", 10)).grid(row=n, column=1, sticky="w")
@@ -126,10 +156,10 @@ class App:
         teste.grid(sticky="ew", pady=(10, 0))
         ttk.Label(teste, text="Serviço:").grid(row=0, column=0, sticky="w")
         self.servico_teste = ttk.Combobox(teste, state="readonly", width=20,
-                                          values=[NOMES[s] for s in SERVICOS])
+                                          values=[NOMES[s] for s in ACCOUNTS])
         self.servico_teste.current(0)
         self.servico_teste.grid(row=0, column=1, sticky="w", padx=4)
-        ttk.Label(teste, text="Contato ou grupo:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(teste, text="Contato, grupo ou e-mail:").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.contato = ttk.Entry(teste, width=32, font=("Segoe UI", 10))
         self.contato.grid(row=1, column=1, sticky="w", padx=4, pady=(6, 0))
         enviar = ttk.Button(teste, text="Enviar mensagem de teste", command=self.testar)
@@ -170,22 +200,26 @@ class App:
         estado.configure(text=texto)
 
     def _mostrar_estado(self, servico, est):
-        textos = {"logado": "conectado", "deslogado": "não conectado", "precisa_pin": "pede o PIN"}
+        textos = {"logado": "conectado", "deslogado": "não conectado", "precisa_pin": "pede o PIN",
+                  "recusado": "senha recusada"}
         self._mostrar(servico, est if est in CORES else "outro", textos.get(est, est))
 
     # --- ações ----------------------------------------------------------------------
     def atualizar(self):
         async def todos():
-            return [(s, await op_status(s)) for s in SERVICOS]
+            return [(s, await op_status(s)) for s in ACCOUNTS]
 
         def fim(resultados):
             for servico, est in resultados:
                 self._mostrar_estado(servico, est)
-        for s in SERVICOS:
+        for s in ACCOUNTS:
             self._mostrar(s, "outro", "verificando...")
         self._rodar(todos(), fim)
 
     def conectar(self, servico):
+        if servico == "gmail":
+            GmailDialog(self)
+            return
         if not messagebox.askokcancel(TITULO, COMO_CONECTAR[servico]):
             return
 
@@ -198,12 +232,13 @@ class App:
         self._rodar(op_conectar(servico), fim, servico, "aguardando você...")
 
     def testar(self):
-        servico = SERVICOS[self.servico_teste.current()]
+        servico = ACCOUNTS[self.servico_teste.current()]
         contato = self.contato.get().strip()
-        if not contato:
+        if not contato and servico != "gmail":
             messagebox.showwarning(TITULO, "Digite o nome do contato ou grupo.")
             return
-        if not messagebox.askyesno(TITULO, f'Enviar "{MENSAGEM_TESTE}" para "{contato}" no {NOMES[servico]}?'):
+        destino = contato or "você mesmo"
+        if not messagebox.askyesno(TITULO, f'Enviar "{MENSAGEM_TESTE}" para "{destino}" no {NOMES[servico]}?'):
             return
 
         def fim(r):
@@ -228,8 +263,59 @@ class App:
         if servico == "whatsapp":
             messagebox.showinfo(TITULO, "Desconectado. Para terminar, no celular: WhatsApp > "
                                         "Dispositivos conectados > toque neste computador > Desconectar.")
+        elif servico == "gmail":
+            messagebox.showinfo(TITULO, "A senha de app foi apagada deste PC. Para revogá-la de vez, "
+                                        "apague a senha \"Nyx\" em " + APP_PASSWORDS_URL)
         else:
             messagebox.showinfo(TITULO, "Desconectado deste computador.")
+
+
+class GmailDialog(tk.Toplevel):
+    """Asks for the address and app password. The password only lives here until saved."""
+
+    def __init__(self, app):
+        super().__init__(app.root)
+        self.app = app
+        self.title("Conectar o Gmail")
+        self.resizable(False, False)
+        self.transient(app.root)
+        f = ttk.Frame(self, padding=16)
+        f.grid()
+        ttk.Label(f, justify="left", wraplength=430, font=("Segoe UI", 10), text=(
+            "1. Sua conta Google precisa da verificação em duas etapas ligada.\n"
+            "2. Abra a página de senhas de app, crie uma com o nome Nyx e copie as 16 letras.\n"
+            "3. Cole abaixo. A senha fica criptografada só neste computador; o Nyx nunca a "
+            "envia para o Claude. Use a senha de app, não a senha normal da conta."
+        )).grid(sticky="w", columnspan=2)
+        ttk.Button(f, text="Abrir a página de senhas de app",
+                   command=lambda: webbrowser.open(APP_PASSWORDS_URL)).grid(sticky="w", pady=(8, 10),
+                                                                        columnspan=2)
+        ttk.Label(f, text="E-mail do Gmail:").grid(row=2, column=0, sticky="w")
+        self.address = ttk.Entry(f, width=34, font=("Segoe UI", 10))
+        self.address.grid(row=2, column=1, sticky="w", pady=2)
+        ttk.Label(f, text="Senha de app:").grid(row=3, column=0, sticky="w")
+        self.password = ttk.Entry(f, width=34, font=("Segoe UI", 10), show="•")
+        self.password.grid(row=3, column=1, sticky="w", pady=2)
+        buttons = ttk.Frame(f)
+        buttons.grid(row=4, column=1, sticky="e", pady=(10, 0))
+        ttk.Button(buttons, text="Cancelar", command=self.destroy).grid(row=0, column=0, padx=4)
+        ttk.Button(buttons, text="Testar e salvar", command=self.save).grid(row=0, column=1)
+        self.address.focus_set()
+        self.grab_set()
+
+    def save(self):
+        address, password = self.address.get().strip(), self.password.get()
+        self.password.delete(0, "end")   # remove it from the screen right away
+        if not address or not password.strip():
+            messagebox.showwarning(TITULO, "Preencha o e-mail e a senha de app.", parent=self)
+            return
+        self.destroy()
+
+        def done(_):
+            self.app._mostrar_estado("gmail", "logado")
+            messagebox.showinfo(TITULO, "Gmail conectado.")
+        self.app._rodar(asyncio.to_thread(gmail.save_credentials, address, password), done,
+                        "gmail", "testando...")
 
 
 def main():

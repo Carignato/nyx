@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 from navegador import Navegador
 from celular import Celular
 from mensagens import Mensagens, descrever_envio, servico_da_ferramenta
+from gmail import SENDING_ACTIONS, Gmail
 import conectores
 import config
 import modo_jogo
@@ -557,6 +558,15 @@ class Interruptor:
                 time.sleep(2)
 
 
+# Files holding passwords or sessions: no tool may read, change or send them.
+PROTECTED_FILES = ("senha.json", "gmail.json", "mensageiros/perfis")
+
+
+def touches_protected_file(tool_input):
+    text = str(tool_input).lower().replace("\\\\", "/").replace("\\", "/")
+    return any(name in text for name in PROTECTED_FILES)
+
+
 def motivo_confirmacao(ferramenta, dados):
     """Retorna "excluir", "programa" ou None quando a ação está liberada."""
     comando = str(dados.get("command", ""))
@@ -602,6 +612,7 @@ def descrever(ferramenta, dados, motivo, acao_falada=None):
               "celular": "isto pode enviar, pagar ou instalar algo no celular",
               "conector": "este conector pede confirmação",
               "mensagem": "isto envia uma mensagem em seu nome",
+              "email": "isto envia um e-mail em seu nome",
               }.get(motivo, "isto mexe no meu próprio programa")
     if acao_falada:
         return f"Preciso da sua autorização, porque {porque}: {acao_falada.rstrip('. ')}"
@@ -630,6 +641,9 @@ def atividade_de(ferramenta, dados):
     """O que a ferramenta está fazendo, em palavras para falar."""
     if dados.get("command"):
         frase = str(dados.get("description") or "rodando um comando")
+    elif ferramenta == "mcp__email__gmail":
+        frase = {"search": "procurando e-mails", "read": "lendo o e-mail"}.get(
+            dados.get("action"), "mandando o e-mail")
     elif servico_da_ferramenta(ferramenta):
         frase = {"conversas": "olhando as conversas", "ler": "lendo as mensagens",
                  "enviar": "mandando a mensagem"}.get(dados.get("acao"), "olhando as mensagens")
@@ -793,6 +807,7 @@ class Conversa:
         self.locais = []              # respostas dadas sem o Claude, ainda não contadas a ele
         self.terminal = Terminal()    # um só PowerShell para a conversa inteira
         self.mensagens = Mensagens()  # WhatsApp/Teams/Facebook; um navegador por conversa
+        self.email = Gmail()          # IMAP/SMTP; the app password is only decrypted here
         self.uso_sessao = {}          # acumulado da sessão atual do Claude
         self.uso_anterior = {}        # de sessões já trocadas nesta conversa
         self.uso_atendente = {}
@@ -942,12 +957,20 @@ class Conversa:
             # Ler é livre; enviar repete destinatário e texto e espera o "confirmo".
             motivo = "mensagem" if dados.get("acao") == "enviar" else None
             acao_falada = descrever_envio(ferramenta, dados) if motivo else None
+        elif ferramenta == "mcp__email__gmail":
+            motivo = "email" if dados.get("action") in SENDING_ACTIONS else None
+            if motivo:
+                try:                  # find out who a reply goes to, so it can be spoken
+                    await self.email.prepare(dados)
+                except Exception as error:
+                    logging.warning("Could not read the original email: %r", error)
+                acao_falada = self.email.describe(dados)
         else:
             motivo = motivo_confirmacao(ferramenta, dados)
-        if "senha.json" in str(dados).lower():      # o arquivo da senha é intocável
+        if touches_protected_file(dados):     # passwords and sessions are off limits
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                "permissionDecisionReason": "O arquivo da senha é protegido."}}
+                "permissionDecisionReason": "Arquivo protegido: guarda uma senha ou sessão."}}
         if self.interruptor.disparou.is_set():      # depois do "pare" nada mais roda
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
@@ -991,6 +1014,9 @@ class Conversa:
         mensagens = self.mensagens.servidor()
         if mensagens:
             extras["mensagens"] = mensagens
+        email_server = self.email.server()
+        if email_server:
+            extras["email"] = email_server
         return ClaudeAgentOptions(
             model=NIVEIS["NORMAL"][0],
             effort=NIVEIS["NORMAL"][1],
@@ -1040,6 +1066,7 @@ class Conversa:
         self.voz.calar()
         self.navegador.parar()
         self.mensagens.parar()
+        self.email.stop()
         if self.terminal.trava.locked():
             self.terminal.fechar()
         if self.gerando:
@@ -1310,6 +1337,7 @@ class Conversa:
             await cliente.disconnect()
             self.terminal.fechar()
             await self.mensagens.fechar()
+            await self.email.close()
 
 
 def precarregar():

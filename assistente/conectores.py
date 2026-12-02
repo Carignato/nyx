@@ -16,7 +16,7 @@ ARQUIVO = Path(os.environ.get("NYX_CONECTORES")
                or Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "conectores.json")
 EXEMPLO = PASTA / "conectores.exemplo.json"
 # Nomes das ferramentas que já vêm no assistente.
-RESERVADOS = {"nav", "ps", "steam", "web", "celular", "mensagens"}
+RESERVADOS = {"nav", "ps", "steam", "web", "celular", "mensagens", "email"}
 
 
 def carregar(arquivo=ARQUIVO):
