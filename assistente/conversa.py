@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 
 from navegador import Navegador
 from celular import Celular
+from mensagens import Mensagens, descrever_envio, servico_da_ferramenta
 import conectores
 import config
 import modo_jogo
@@ -600,6 +601,7 @@ def descrever(ferramenta, dados, motivo, acao_falada=None):
     porque = {"excluir": "isto vai excluir algo",
               "celular": "isto pode enviar, pagar ou instalar algo no celular",
               "conector": "este conector pede confirmação",
+              "mensagem": "isto envia uma mensagem em seu nome",
               }.get(motivo, "isto mexe no meu próprio programa")
     if acao_falada:
         return f"Preciso da sua autorização, porque {porque}: {acao_falada.rstrip('. ')}"
@@ -628,6 +630,9 @@ def atividade_de(ferramenta, dados):
     """O que a ferramenta está fazendo, em palavras para falar."""
     if dados.get("command"):
         frase = str(dados.get("description") or "rodando um comando")
+    elif servico_da_ferramenta(ferramenta):
+        frase = {"conversas": "olhando as conversas", "ler": "lendo as mensagens",
+                 "enviar": "mandando a mensagem"}.get(dados.get("acao"), "olhando as mensagens")
     elif ferramenta.endswith("navegador"):
         acao, alvo = dados.get("acao"), str(dados.get("alvo") or "")
         frase = alvo if acao == "script" and alvo else {
@@ -787,6 +792,7 @@ class Conversa:
         self.modelo_fixo = None
         self.locais = []              # respostas dadas sem o Claude, ainda não contadas a ele
         self.terminal = Terminal()    # um só PowerShell para a conversa inteira
+        self.mensagens = Mensagens()  # WhatsApp/Teams/Facebook; um navegador por conversa
         self.uso_sessao = {}          # acumulado da sessão atual do Claude
         self.uso_anterior = {}        # de sessões já trocadas nesta conversa
         self.uso_atendente = {}
@@ -932,6 +938,10 @@ class Conversa:
                 logging.warning("Não li a tela do celular: %r", erro)
             motivo = self.celular.motivo(dados)
             acao_falada = self.celular.descrever(dados) if motivo else None
+        elif servico_da_ferramenta(ferramenta):
+            # Ler é livre; enviar repete destinatário e texto e espera o "confirmo".
+            motivo = "mensagem" if dados.get("acao") == "enviar" else None
+            acao_falada = descrever_envio(ferramenta, dados) if motivo else None
         else:
             motivo = motivo_confirmacao(ferramenta, dados)
         if "senha.json" in str(dados).lower():      # o arquivo da senha é intocável
@@ -978,6 +988,9 @@ class Conversa:
         self.navegador = Navegador()
         self.celular = Celular()
         extras, self.confirmar, _ = conectores.carregar()
+        mensagens = self.mensagens.servidor()
+        if mensagens:
+            extras["mensagens"] = mensagens
         return ClaudeAgentOptions(
             model=NIVEIS["NORMAL"][0],
             effort=NIVEIS["NORMAL"][1],
@@ -1026,6 +1039,7 @@ class Conversa:
             await asyncio.sleep(0.05)
         self.voz.calar()
         self.navegador.parar()
+        self.mensagens.parar()
         if self.terminal.trava.locked():
             self.terminal.fechar()
         if self.gerando:
@@ -1236,6 +1250,7 @@ class Conversa:
         saudacao = asyncio.create_task(asyncio.to_thread(
             self.saudar or (lambda: tocar(RESPOSTA))))
         aquecer = asyncio.create_task(self.terminal.executar("$null"))
+        aquecer_mensagens = asyncio.create_task(self.mensagens.aquecer())
         cliente = await self._nova_sessao()
         try:
             await saudacao
@@ -1286,6 +1301,7 @@ class Conversa:
         finally:
             preparo.cancel()
             aquecer.cancel()
+            aquecer_mensagens.cancel()
             if self.ocupado():
                 self.tarefa.cancel()
             logging.info("%s", frase_de_tokens(self.uso_total(), True))
@@ -1293,6 +1309,7 @@ class Conversa:
                 await self.atendente.disconnect()
             await cliente.disconnect()
             self.terminal.fechar()
+            await self.mensagens.fechar()
 
 
 def precarregar():

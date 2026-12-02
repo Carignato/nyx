@@ -8,6 +8,7 @@ microfone → nyx.py (chamado, offline)
                     ├ steam     links steam://              steam.py
                     ├ web       Obscura e Firecrawl         web.py
                     ├ celular   adb pela rede               celular.py
+                    ├ mensagens WhatsApp/Teams/Facebook web  mensagens.py → mensageiros/
                     └ extras    seus conectores MCP         conectores.py
 ```
 
@@ -24,6 +25,18 @@ conectores extras, o contexto ficou entre 8 e 10 mil tokens nos testes.
    respondidos sem chamar o Claude.
 4. Antes de cada ferramenta, um hook decide se precisa de confirmação por voz.
 5. A resposta é falada em fluxo. A conversa termina com "Tchau Nyx" ou por silêncio.
+
+## Mensagens
+
+Cada serviço roda num Chrome sem janela (`channel="chrome"`) com perfil próprio, separado do
+`perfil-chrome` da ferramenta navegador. Uma trava de arquivo (`perfis/<serviço>.lock`)
+impede que a conversa e o configurador abram a mesma sessão juntos, porque o Chrome do
+Playwright não trava o perfil sozinho. A marca `perfis/<serviço>.conectado` é gravada quando
+o login dá certo e decide quais ferramentas entram na sessão. O WhatsApp é aberto enquanto
+a saudação toca; com ele pronto, um envio leva de 0,2 a 1,2 segundo.
+
+Os seletores das páginas ficam no topo de `mensageiros/<serviço>.py`. Os sites mudam o HTML
+sem aviso; quando uma ação falhar, esse é o lugar de ajustar.
 
 ## Firecrawl com Obscura
 
@@ -44,3 +57,4 @@ O Obscura divide a rede do `playwright-service`, então a porta CDP não é publ
 | `%LOCALAPPDATA%\Nyx\senha.json` | resumo criptográfico da senha |
 | `%LOCALAPPDATA%\Nyx\perfil-chrome` | perfil do navegador, com logins |
 | `%LOCALAPPDATA%\Nyx\conectores.json` | seus conectores, talvez com chaves |
+| `%LOCALAPPDATA%\Nyx\mensageiros\perfis` | sessões do WhatsApp, Teams e Facebook (são a credencial) |
