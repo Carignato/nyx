@@ -25,3 +25,8 @@ dist/
 *.bak
 *.antes
 .hyperframes/
+
+# Sessões de mensagens (ficam em %LOCALAPPDATA%, mas por garantia)
+*.lock
+*.conectado
+mensageiros/perfis/

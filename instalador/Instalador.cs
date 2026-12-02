@@ -70,10 +70,11 @@ class Assistente : Form
     Process emExecucao;
 
     TextBox pasta, nome, tratamento, comoSoa, registro;
-    CheckBox aceito, obscura, celular, firecrawl, mcps, iniciar;
+    CheckBox aceito, obscura, celular, mensagens, firecrawl, mcps, iniciar;
     Label situacaoPython, situacaoClaude, situacaoChrome, situacaoWinget, situacaoFirecrawl,
-          situacaoInstalacao, explicaCelular, explicaInicio;
-    Button botaoPython, botaoClaude, botaoChrome, botaoSenha, botaoCelular, botaoInicio;
+          situacaoInstalacao, explicaCelular, explicaMensagens, explicaInicio;
+    Button botaoPython, botaoClaude, botaoChrome, botaoSenha, botaoCelular, botaoMensagens,
+           botaoInicio;
     ProgressBar progresso;
     bool temPython, temClaude, temWinget;
 
@@ -186,7 +187,7 @@ class Assistente : Form
             + "   •  conferir e instalar os programas necessários;\r\n"
             + "   •  perguntar o nome do assistente e como chamar você;\r\n"
             + "   •  baixar os modelos de voz (cerca de 2 GB, mais as bibliotecas);\r\n"
-            + "   •  guiar o login, a senha falada e o celular.\r\n\r\n"
+            + "   •  guiar o login, a senha falada, o celular e as mensagens.\r\n\r\n"
             + "Antes de continuar:\r\n\r\n"
             + "   •  o assistente executa comandos no seu computador;\r\n"
             + "   •  o texto dos pedidos e as telas lidas vão para a Anthropic;\r\n"
@@ -268,17 +269,20 @@ class Assistente : Form
                        + "Marque os que quiser; o assistente de voz é sempre instalado.");
         obscura = Caixa("Conector Obscura: lê páginas da web (recomendado)", 100, true);
         celular = Caixa("Conector Celular (scrcpy): controla um Android pela rede", 135, false);
-        firecrawl = Caixa("Conector Firecrawl: pesquisa na web (avançado)", 170, false);
+        // Não baixa nada: usa o Chrome e o Playwright que o assistente já tem.
+        mensagens = Caixa("Conector Mensagens: lê e envia no WhatsApp, Teams e Facebook",
+                          170, false);
+        firecrawl = Caixa("Conector Firecrawl: pesquisa na web (avançado)", 205, false);
         situacaoFirecrawl = Rotulo("Exige WSL com " + Distro + " e Docker já instalados.",
-                                   20, 196, 560, 40, Suave);
-        mcps = Caixa("Usar Obscura e Firecrawl também no Claude Code do terminal", 245, false);
-        iniciar = Caixa("Iniciar o assistente junto com o Windows", 280, true);
+                                   20, 231, 560, 40, Suave);
+        mcps = Caixa("Usar Obscura e Firecrawl também no Claude Code do terminal", 280, false);
+        iniciar = Caixa("Iniciar o assistente junto com o Windows", 315, true);
         firecrawl.CheckedChanged += async delegate { await ConferirFirecrawl(); };
-        p.Controls.AddRange(new Control[] { obscura, celular, firecrawl, situacaoFirecrawl,
-                                            mcps, iniciar });
+        p.Controls.AddRange(new Control[] { obscura, celular, mensagens, firecrawl,
+                                            situacaoFirecrawl, mcps, iniciar });
         p.Controls.Add(Rotulo("Quer outros conectores? Depois da instalação você pode "
             + "adicionar qualquer conector MCP que quiser, no último passo ou com "
-            + "assistente\\conectores.cmd.", 0, 335, 570, 44, Laranja));
+            + "assistente\\conectores.cmd.", 0, 370, 570, 44, Laranja));
         return p;
     }
 
@@ -303,23 +307,46 @@ class Assistente : Form
                        + "janela própria.");
         Acao(p, 100, "1. Entrar na conta", "Conecte o Claude Code à sua conta.",
              delegate { Abrir("cmd.exe", "/k claude", Destino()); });
-        botaoSenha = Acao(p, 165, "2. Criar senha",
+        botaoSenha = Acao(p, 100 + PassoConcluir, "2. Criar senha",
              "Digite a senha só nessa janela. Nunca em um chat.",
              delegate { Abrir("cmd.exe", "/c definir-senha.cmd", Assistentes()); });
-        botaoCelular = Acao(p, 230, "3. Parear celular",
+        botaoCelular = Acao(p, 100 + 2 * PassoConcluir, "3. Parear celular",
              "No celular: Opções do desenvolvedor > Depuração por Wi-Fi.",
              delegate { Abrir("cmd.exe", "/c parear-celular.cmd",
                               Path.Combine(Destino(), "celular")); });
         explicaCelular = (Label)p.Controls[p.Controls.Count - 1];
-        botaoInicio = Acao(p, 295, "4. Iniciar agora", "",
+        botaoMensagens = Acao(p, 100 + 3 * PassoConcluir, "4. Conectar mensagens",
+             "Faça o login do WhatsApp, Teams ou Facebook na janela que abrir.",
+             delegate { Abrir(Path.Combine(Assistentes(), @"venv\Scripts\pythonw.exe"),
+                              "configurar_mensagens.pyw", Assistentes()); });
+        explicaMensagens = (Label)p.Controls[p.Controls.Count - 1];
+        botaoInicio = Acao(p, 100 + 4 * PassoConcluir, "5. Iniciar agora", "",
              delegate { Abrir(Path.Combine(Assistentes(), @"venv\Scripts\pythonw.exe"),
                               "nyx.py", Assistentes()); });
         explicaInicio = (Label)p.Controls[p.Controls.Count - 1];
-        Acao(p, 360, "Adicionar conectores", "Opcional: ligue qualquer conector MCP.",
+        Acao(p, 100 + 5 * PassoConcluir, "Adicionar conectores",
+             "Opcional: ligue qualquer conector MCP.",
              delegate { Abrir("cmd.exe", "/c conectores.cmd", Assistentes()); });
-        Acao(p, 425, "Abrir a pasta", "Guia, documentação e scripts.",
+        Acao(p, 100 + 6 * PassoConcluir, "Abrir a pasta", "Guia, documentação e scripts.",
              delegate { Abrir("explorer.exe", "\"" + Destino() + "\"", null); });
         return p;
+    }
+
+    // Distância entre os botões da página Concluir: 7 botões de 34 px cabem no painel de 475.
+    const int PassoConcluir = 55;
+
+    // Passo opcional: aparece só se marcado; os seguintes sobem e a numeração não tem buraco.
+    static void Posicionar(Button botao, Label explica, bool visivel, string titulo,
+                           ref int topo, ref int numero)
+    {
+        botao.Visible = visivel;
+        explica.Visible = visivel;
+        if (!visivel) return;
+        topo += PassoConcluir;
+        numero++;
+        botao.Top = topo;
+        explica.Top = topo + 8;
+        botao.Text = numero + ". " + titulo;
     }
 
     Button Acao(Panel p, int y, string titulo, string explicacao, EventHandler aoClicar)
@@ -346,14 +373,13 @@ class Assistente : Form
         if (numero == 1) { var ignorada = Conferir(); }
         if (numero == 5)
         {
-            botaoCelular.Visible = celular.Checked;
-            explicaCelular.Visible = celular.Checked;
             explicaInicio.Text = "Depois diga \"Olá " + nome.Text.Trim() + "\".";
-            // Sem celular, o passo seguinte sobe e a numeração não fica com buraco.
-            int passoEntre = botaoCelular.Top - botaoSenha.Top;
-            botaoInicio.Top = botaoCelular.Top + (celular.Checked ? passoEntre : 0);
-            explicaInicio.Top = explicaCelular.Top + (celular.Checked ? passoEntre : 0);
-            botaoInicio.Text = (celular.Checked ? "4" : "3") + ". Iniciar agora";
+            int topo = botaoSenha.Top, passo = 2;
+            Posicionar(botaoCelular, explicaCelular, celular.Checked, "Parear celular",
+                       ref topo, ref passo);
+            Posicionar(botaoMensagens, explicaMensagens, mensagens.Checked, "Conectar mensagens",
+                       ref topo, ref passo);
+            Posicionar(botaoInicio, explicaInicio, true, "Iniciar agora", ref topo, ref passo);
         }
     }
 
@@ -675,7 +701,7 @@ class Assistente : Form
         pasta.Text = destino;
         nome.Text = nomeTeste;
         tratamento.Text = tratamentoTeste;
-        obscura.Checked = celular.Checked = firecrawl.Checked = false;
+        obscura.Checked = celular.Checked = mensagens.Checked = firecrawl.Checked = false;
         mcps.Checked = iniciar.Checked = false;
         if (!ValidarCampos()) return false;
         Mostrar(4);

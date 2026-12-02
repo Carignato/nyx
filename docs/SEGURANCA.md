@@ -12,6 +12,7 @@ sabendo o que cada proteção cobre.
 | "Confirmo" no celular | botões com texto como enviar, pagar, instalar | ícones sem nome, tecla enter, toques em área sem texto |
 | Filtro de rede interna | páginas tentando acessar a rede local | |
 | `"confirmar": true` em um conector | todo uso daquele conector | o que o conector faz por conta própria |
+| "Confirmo" nas mensagens | todo envio pelo WhatsApp, Teams ou Facebook, com destinatário e texto repetidos | o que você mesmo confirmar sem ouvir com atenção |
 
 A senha não reconhece quem está falando.
 
@@ -21,6 +22,14 @@ Mensagens, páginas e telas lidas entram no contexto do modelo. Um texto malicio
 tentar dar ordens ao assistente. Há regras no prompt para ignorá-las, mas isso **não é uma
 barreira garantida**. Não peça para ler conteúdo de origem duvidosa e não use o controle do
 celular com aplicativos de banco abertos.
+
+## Mensagens
+
+As conversas lidas no WhatsApp, Teams e Facebook vão para o modelo e podem conter ordens
+escritas por outras pessoas. O prompt manda ignorá-las e todo envio pede "confirmo", mas
+leia o que for repetido antes de confirmar. As sessões em `%LOCALAPPDATA%\Nyx\mensageiros`
+dão acesso às suas contas: não as copie, não as sincronize com a nuvem e use **Desconectar**
+num computador que não for seu.
 
 ## Conectores extras
 
@@ -37,5 +46,6 @@ fixe a versão e use `"confirmar": true` nos que enviam, compram ou alteram dado
 
 ## Antes de publicar um commit
 
-Nunca versione `.env`, `senha.json`, `conectores.json`, perfis de navegador, `*.log` ou `*.jsonl`. Eles já
+Nunca versione `.env`, `senha.json`, `conectores.json`, perfis de navegador (inclusive os de
+mensagens), `*.lock`, `*.conectado`, `*.log` ou `*.jsonl`. Eles já
 estão no `.gitignore`. Confira com `git status` antes de cada envio.
