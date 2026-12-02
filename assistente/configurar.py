@@ -3,6 +3,7 @@
 Uso: configurar.cmd (pergunta tudo) ou
      python configurar.py --nome Sofia --tratamento chefe [--variacoes "sofía"]
 """
+import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import argparse
 import asyncio
 import json

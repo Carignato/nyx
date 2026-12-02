@@ -3,6 +3,7 @@
 Ficam em %LOCALAPPDATA%\\Nyx\\conectores.json, fora do projeto (podem ter chaves de API).
 Para editar: conectores.cmd.
 """
+import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import json
 import logging
 import os

@@ -4,6 +4,7 @@ Rede usada: o texto vai para o Claude (Anthropic) e as respostas vão para a
 Microsoft (voz Thalita). O áudio do microfone não sai do PC.
 É aberto pelo nyx.py e se encerra sozinho, liberando a memória.
 """
+import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import array
 import asyncio
 import ctypes

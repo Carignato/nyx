@@ -5,6 +5,7 @@ navegador (QR code, senha, código), e a senha de app do Gmail é digitada só a
 criptografada neste PC e nada disso passa pelo Claude.
 O Nyx pode ficar ligado esperando o chamado: só uma conversa em andamento usa a sessão.
 """
+import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import asyncio
 import queue
 import webbrowser

@@ -13,15 +13,11 @@ function Conferir($passo) { if ($LASTEXITCODE) { throw "Falhou: $passo" } }
 if (-not (Test-Path $python)) {
     py -3.12 -m venv (Join-Path $base 'venv'); Conferir 'criar o ambiente (instale o Python 3.12)'
 }
+# v1.2.0 left a startup hook that breaks pip on Windows; the assistant now enables
+# truststore itself (assistente\system_certs.py).
+Remove-Item (Join-Path $base 'venv\Lib\site-packages\nyx_system_certs.pth') -ErrorAction SilentlyContinue
 & $python -m pip install --upgrade pip; Conferir 'pip'
 & $python -m pip install -r (Join-Path $base 'requirements.txt'); Conferir 'dependencias'
-
-# Make every Python started from this venv trust the Windows certificate store, so HTTPS
-# works behind corporate proxies that re-sign traffic. Certificates are still verified.
-# A .pth line runs at interpreter startup, before edge_tts builds its SSL context.
-$sitePackages = & $python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])"
-Conferir 'localizar site-packages'
-Set-Content -Path (Join-Path $sitePackages 'nyx_system_certs.pth') -Value 'import truststore; truststore.inject_into_ssl()' -Encoding ASCII
 
 # Modelo Vosk em portugues, usado para ouvir o chamado sem rede.
 $modelo = Join-Path $base 'model'
@@ -37,7 +33,7 @@ if (-not (Test-Path $modelo)) {
 $whisper = Join-Path $base 'whisper'
 # Atencao: o PowerShell ignora maiusculas; "$nome" apagaria o parametro -Nome.
 foreach ($versao in 'large-v3-turbo', 'small') {
-    & $python -c "import sys; from faster_whisper import download_model; download_model(sys.argv[1], cache_dir=sys.argv[2])" $versao $whisper
+    & $python -c "import sys, truststore; truststore.inject_into_ssl(); from faster_whisper import download_model; download_model(sys.argv[1], cache_dir=sys.argv[2])" $versao $whisper
     Conferir "modelo Whisper $versao"
 }
 

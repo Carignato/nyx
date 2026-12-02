@@ -5,6 +5,7 @@ serviço de voz nem para os registros. Ela não reconhece quem fala.
 
 Para cadastrar ou trocar: definir-senha.cmd (numa janela própria, nunca dentro de um chat).
 """
+import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import getpass
 import hashlib
 import hmac

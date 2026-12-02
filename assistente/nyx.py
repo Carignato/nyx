@@ -9,6 +9,7 @@ O conversa.py, aberto após o chamado, usa a rede (veja o topo dele).
 A resposta (resposta.mp3) foi gerada uma única vez com a voz da Microsoft:
   configurar.cmd (que também define o nome do assistente e o seu tratamento)
 """
+import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import array
 import ctypes
 import json
