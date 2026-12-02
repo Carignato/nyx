@@ -219,9 +219,21 @@ class Assistente : Form
     Label Linha(Panel p, string titulo, int y)
     {
         p.Controls.Add(Rotulo(titulo, 0, y, 400, 20));
-        var situacao = Rotulo("conferindo...", 0, y + 22, 400, 20, Suave);
-        p.Controls.Add(situacao);
-        return situacao;
+        // A LinkLabel so a missing requirement can point to its install guide.
+        var status = new LinkLabel { Text = "conferindo...", ForeColor = Suave,
+                                     Bounds = new Rectangle(0, y + 22, 440, 36),
+                                     UseMnemonic = false, LinkArea = new LinkArea(0, 0),
+                                     LinkColor = Color.FromArgb(120, 180, 255),
+                                     ActiveLinkColor = Laranja };
+        status.LinkClicked += delegate
+        {
+            var url = status.Tag as string;
+            if (url == null) return;
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception error) { MessageBox.Show(this, error.Message, Text); }
+        };
+        p.Controls.Add(status);
+        return status;
     }
 
     Button Instalavel(Panel p, int y, string pacote)
@@ -490,17 +502,47 @@ class Assistente : Form
             if (raiz != null && File.Exists(Path.Combine(raiz,
                     @"Google\Chrome\Application\chrome.exe"))) temChrome = true;
         }
-        Marcar(situacaoWinget, null, temWinget,
-               "disponível", "não encontrado: instale o \"Instalador de Aplicativo\"");
-        Marcar(situacaoPython, botaoPython, temPython, "instalado", "não encontrado");
-        Marcar(situacaoClaude, botaoClaude, temClaude, "instalado", "não encontrado");
-        Marcar(situacaoChrome, botaoChrome, temChrome, "instalado", "não encontrado");
+        Marcar(situacaoWinget, null, temWinget, "disponível", WingetHelp);
+        Marcar(situacaoPython, botaoPython, temPython, "instalado", PythonHelp);
+        Marcar(situacaoClaude, botaoClaude, temClaude, "instalado", ClaudeHelp);
+        Marcar(situacaoChrome, botaoChrome, temChrome, "instalado", ChromeHelp);
         Atualizar();
     }
 
-    void Marcar(Label rotulo, Button botao, bool ok, string sim, string nao)
+    // Official install guides: shown as a short clickable link when something is missing.
+    const string WingetHelp = "https://learn.microsoft.com/pt-br/windows/package-manager/winget/";
+    const string PythonHelp = "https://docs.python.org/3.12/using/windows.html";
+    const string ClaudeHelp = "https://code.claude.com/docs/pt/setup";
+    const string ChromeHelp = "https://support.google.com/chrome/answer/95346?hl=pt-BR";
+
+    static string ShortLink(string url)
     {
-        rotulo.Text = ok ? "✓ " + sim : "✗ " + nao;
+        var uri = new Uri(url);
+        var host = uri.Host.StartsWith("www.") ? uri.Host.Substring(4) : uri.Host;
+        var segments = uri.AbsolutePath.Trim('/').Split('/');
+        var last = segments[segments.Length - 1];
+        return segments.Length > 2 ? host + "/…/" + last : host + uri.AbsolutePath.TrimEnd('/');
+    }
+
+    void Marcar(Label rotulo, Button botao, bool ok, string sim, string helpUrl)
+    {
+        var link = rotulo as LinkLabel;
+        if (ok)
+        {
+            rotulo.Text = "✓ " + sim;
+            if (link != null) { link.LinkArea = new LinkArea(0, 0); link.Tag = null; }
+        }
+        else
+        {
+            var prefix = "✗ não encontrado. Como instalar: ";
+            var shortLink = ShortLink(helpUrl);
+            rotulo.Text = prefix + shortLink;
+            if (link != null)
+            {
+                link.LinkArea = new LinkArea(prefix.Length, shortLink.Length);
+                link.Tag = helpUrl;
+            }
+        }
         rotulo.ForeColor = ok ? Color.FromArgb(110, 214, 140) : Laranja;
         if (botao != null) botao.Visible = !ok && temWinget;
     }
