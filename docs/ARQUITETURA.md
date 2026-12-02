@@ -9,6 +9,7 @@ microfone → nyx.py (chamado, offline)
                     ├ web       Obscura e Firecrawl         web.py
                     ├ celular   adb pela rede               celular.py
                     ├ mensagens WhatsApp/Teams/Facebook web  mensagens.py → mensageiros/
+                    ├ email     Gmail por IMAP e SMTP        gmail.py, secret_store.py
                     └ extras    seus conectores MCP         conectores.py
 ```
 
@@ -58,3 +59,4 @@ O Obscura divide a rede do `playwright-service`, então a porta CDP não é publ
 | `%LOCALAPPDATA%\Nyx\perfil-chrome` | perfil do navegador, com logins |
 | `%LOCALAPPDATA%\Nyx\conectores.json` | seus conectores, talvez com chaves |
 | `%LOCALAPPDATA%\Nyx\mensageiros\perfis` | sessões do WhatsApp, Teams e Facebook (são a credencial) |
+| `%LOCALAPPDATA%\Nyx\gmail.json` | e-mail e senha de app do Gmail, criptografada (DPAPI) |

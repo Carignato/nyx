@@ -3,6 +3,7 @@
 *.jsonl
 senha.json
 conectores.json
+gmail.json
 .env
 perfil*/
 *.key

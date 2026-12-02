@@ -5,7 +5,7 @@
 Nyx é um assistente de voz em português para Windows. Você diz **"Olá Nyx"**, fala o
 pedido, e ele age no computador usando o Claude Agent SDK. Com **conectores**, ele também
 lê a web, pesquisa, controla um celular Android, lê e manda mensagens no WhatsApp, Teams e
-Facebook Messenger, e se liga aos programas que você quiser.
+Facebook Messenger, cuida do seu Gmail, e se liga aos programas que você quiser.
 
 ![Guia do que falar](guia/guia.png)
 
@@ -30,6 +30,7 @@ conectores abaixo já vêm preparados. Todos são opcionais.
 | **Firecrawl** | Pesquisar na web e extrair texto limpo | No seu PC (Docker no WSL) | WSL, Docker e o Obscura |
 | **Celular (scrcpy)** | Abrir apps, ler a tela, tocar e digitar no Android | PC e celular, pela rede local | Depuração por Wi-Fi |
 | **Mensagens** | Ler e mandar mensagens no WhatsApp, Teams e Facebook Messenger | No seu PC (Chrome sem janela) | Google Chrome e sua conta em cada serviço |
+| **Gmail** | Buscar, ler, enviar e responder e-mails | No seu PC, direto com o Gmail | Verificação em duas etapas e uma senha de app |
 
 ### Conector Obscura
 
@@ -96,6 +97,28 @@ além do próprio WhatsApp, Microsoft ou Facebook.
 - Automatizar esses sites vai contra os termos de uso deles e a conta pode ser sinalizada.
   Use com ritmo humano e nunca para envio em massa. No Teams da empresa, confira a política
   de TI.
+
+### Conector Gmail
+
+Fala direto com os servidores do Gmail (IMAP para ler, SMTP para enviar), sem intermediário
+e sem biblioteca extra. A conta é ligada com uma **senha de app** do Google.
+
+1. Na sua conta Google, ligue a verificação em duas etapas.
+2. Rode `assistente\configurar-mensagens.cmd`, clique em **Conectar** na linha do Gmail e
+   use o botão que abre a página de senhas de app. Crie uma com o nome Nyx.
+3. Cole o e-mail e a senha de app e clique em **Testar e salvar**.
+
+- Fale: "Tenho e-mail novo?", "Lê o último e-mail da Ana" ou "Responde o e-mail da Ana
+  dizendo que eu confirmo a reunião".
+- Antes de enviar ou responder, o Nyx repete o destinatário, o assunto e o texto e espera
+  "confirmo". Ler não marca o e-mail como lido.
+- A senha de app fica em `%LOCALAPPDATA%\Nyx\gmail.json`, criptografada pelo Windows para o
+  seu usuário. Ela não vai para o Claude, e o Nyx bloqueia qualquer ferramenta que tente
+  abrir esse arquivo.
+- Para sair, use **Desconectar** e apague a senha "Nyx" em
+  [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
+- A senha de app dá acesso a todo o e-mail da conta. Em contas do trabalho, o administrador
+  pode ter bloqueado senhas de app.
 
 ### Adicione os conectores que quiser
 
@@ -169,9 +192,9 @@ Conectores que você adicionar podem enviar dados a outros serviços.
 | Boas-vindas | Ler o aviso de privacidade e marcar que quer continuar |
 | Requisitos | Instalar o que faltar (Python 3.12, Claude Code, Chrome) e conferir de novo |
 | Personalizar | Escolher a pasta, o nome do assistente e como quer ser chamado |
-| Conectores | Marcar Obscura, Celular, Mensagens, Firecrawl e o início com o Windows |
+| Conectores | Marcar Obscura, Celular, Mensagens e Gmail, Firecrawl e o início com o Windows |
 | Instalação | Clicar em **Instalar** e aguardar os downloads |
-| Concluir | Entrar na conta, criar a senha, parear o celular, conectar as mensagens e adicionar conectores |
+| Concluir | Entrar na conta, criar a senha, parear o celular, conectar mensagens e Gmail e adicionar conectores |
 
 O instalador não instala o WSL nem o Docker.
 
@@ -226,6 +249,8 @@ Para trocar depois, use `assistente\configurar.cmd` e reinicie o assistente.
 | Ler uma página (Obscura) | "Lê a página [endereço] e resume" |
 | Ler mensagens | "Lê as últimas mensagens do [contato] no WhatsApp" |
 | Mandar mensagem | "Manda no WhatsApp para [contato]: [texto]", depois "confirmo" |
+| Ver e-mails | "Tenho e-mail novo?" ou "Lê o último e-mail do [remetente]" |
+| Responder e-mail | "Responde o e-mail do [remetente] dizendo [texto]", depois "confirmo" |
 | Pesquisar (Firecrawl) | "Pesquisa [assunto] no Firecrawl" |
 | Ver a bateria (Celular) | "Quanto de bateria tem meu celular?" |
 | Parar | "Pare" (ou "Pare Nyx" enquanto ele fala) |
@@ -259,6 +284,7 @@ assistente\venv\Scripts\python.exe tests\teste_nome.py         # sem rede
 assistente\venv\Scripts\python.exe tests\teste_conectores.py   # usa o Obscura, se houver
 assistente\venv\Scripts\python.exe tests\teste_mensagens.py    # lê o WhatsApp com NYX_TESTE_CONTATO
 assistente\venv\Scripts\python.exe tests\ensaio_mensagens.py "pedido"  # o Claude usa as mensagens, sem voz (gasta tokens)
+assistente\venv\Scripts\python.exe tests\test_gmail.py         # sem rede; com NYX_GMAIL lê a caixa de entrada
 assistente\venv\Scripts\python.exe tests\teste_terminal.py     # sem rede
 assistente\venv\Scripts\python.exe tests\teste_web.py          # usa rede, Obscura e Firecrawl
 assistente\venv\Scripts\python.exe tests\teste_celular.py      # precisa do celular conectado

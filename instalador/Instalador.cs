@@ -270,7 +270,7 @@ class Assistente : Form
         obscura = Caixa("Conector Obscura: lê páginas da web (recomendado)", 100, true);
         celular = Caixa("Conector Celular (scrcpy): controla um Android pela rede", 135, false);
         // Não baixa nada: usa o Chrome e o Playwright que o assistente já tem.
-        mensagens = Caixa("Conector Mensagens: lê e envia no WhatsApp, Teams e Facebook",
+        mensagens = Caixa("Conector Mensagens: WhatsApp, Teams, Facebook e Gmail",
                           170, false);
         firecrawl = Caixa("Conector Firecrawl: pesquisa na web (avançado)", 205, false);
         situacaoFirecrawl = Rotulo("Exige WSL com " + Distro + " e Docker já instalados.",
@@ -316,7 +316,7 @@ class Assistente : Form
                               Path.Combine(Destino(), "celular")); });
         explicaCelular = (Label)p.Controls[p.Controls.Count - 1];
         botaoMensagens = Acao(p, 100 + 3 * PassoConcluir, "4. Conectar mensagens",
-             "Faça o login do WhatsApp, Teams ou Facebook na janela que abrir.",
+             "Ligue WhatsApp, Teams, Facebook ou Gmail na janela que abrir.",
              delegate { Abrir(Path.Combine(Assistentes(), @"venv\Scripts\pythonw.exe"),
                               "configurar_mensagens.pyw", Assistentes()); });
         explicaMensagens = (Label)p.Controls[p.Controls.Count - 1];
