@@ -1,7 +1,7 @@
 """Conectores extras: qualquer servidor MCP que você quiser ligar ao assistente.
 
 Ficam em %LOCALAPPDATA%\\Nyx\\conectores.json, fora do projeto (podem ter chaves de API).
-Para editar: conectores.cmd.
+Para editar: Painel do Nyx > Adicionar conectores.
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import json

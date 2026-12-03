@@ -29,6 +29,15 @@ static class Programa
         SetProcessDPIAware();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        // --atalhos <pasta>: only copies the panel and recreates the shortcuts (repair/tests).
+        if (args.Length >= 2 && args[0] == "--atalhos")
+        {
+            Directory.CreateDirectory(args[1]);
+            var result = Assistente.InstallControlPanel(Path.GetFullPath(args[1]));
+            if (Array.IndexOf(args, "--silencioso") < 0)
+                MessageBox.Show(result, "Nyx", MessageBoxButtons.OK);
+            return result.StartsWith("Painel do Nyx instalado") ? 0 : 1;
+        }
         var janela = new Assistente();
         if (args.Length == 2 && args[0] == "--capturar")
         {
@@ -232,8 +241,8 @@ class Assistente : Form
 
     Panel PaginaPersonalizar()
     {
-        var p = Pagina("Personalizar", "Você pode mudar tudo depois com "
-                       + "assistente\\configurar.cmd.");
+        var p = Pagina("Personalizar", "Você pode mudar tudo depois no "
+                       + "Painel do Nyx (menu Iniciar ou área de trabalho).");
         pasta = Campo(p, "Pasta de instalação", 95, Path.Combine(Environment.GetFolderPath(
             Environment.SpecialFolder.LocalApplicationData), "Programs", "Nyx"), 460);
         var escolher = Botao("Escolher", 470, 115, 100);
@@ -274,8 +283,8 @@ class Assistente : Form
         p.Controls.AddRange(new Control[] { obscura, celular, mensagens, firecrawl,
                                             situacaoFirecrawl, mcps, iniciar });
         p.Controls.Add(Rotulo("Quer outros conectores? Depois da instalação você pode "
-            + "adicionar qualquer conector MCP que quiser, no último passo ou com "
-            + "assistente\\conectores.cmd.", 0, 370, 570, 44, Laranja));
+            + "adicionar qualquer conector MCP que quiser, no último passo ou "
+            + "pelo Painel do Nyx.", 0, 370, 570, 44, Laranja));
         return p;
     }
 
@@ -297,21 +306,19 @@ class Assistente : Form
     Panel PaginaConcluir()
     {
         var p = Pagina("Concluir", "Faça os passos abaixo na ordem. Depois, eles ficam no "
-                       + "Painel do Nyx, no menu Iniciar.");
+                       + "Painel do Nyx: atalho \"Nyx\" na área de trabalho e no menu Iniciar.");
         Acao(p, 100, "1. Entrar na conta", "Conecte o Claude Code à sua conta.",
              delegate { Abrir("cmd.exe", "/k claude", Destino()); });
         botaoSenha = Acao(p, 100 + PassoConcluir, "2. Criar senha",
              "Digite a senha só nessa janela. Nunca em um chat.",
-             delegate { Abrir("cmd.exe", "/c definir-senha.cmd", Assistentes()); });
+             delegate { Telas.Open(this, "senha", Destino()); });
         botaoCelular = Acao(p, 100 + 2 * PassoConcluir, "3. Parear celular",
              "No celular: Opções do desenvolvedor > Depuração por Wi-Fi.",
-             delegate { Abrir("cmd.exe", "/c parear-celular.cmd",
-                              Path.Combine(Destino(), "celular")); });
+             delegate { Telas.Open(this, "celular", Destino()); });
         explicaCelular = (Label)p.Controls[p.Controls.Count - 1];
         botaoMensagens = Acao(p, 100 + 3 * PassoConcluir, "4. Conectar mensagens",
              "Ligue WhatsApp, Teams, Facebook ou Gmail na janela que abrir.",
-             delegate { Abrir(Path.Combine(Assistentes(), @"venv\Scripts\pythonw.exe"),
-                              "configurar_mensagens.pyw", Assistentes()); });
+             delegate { Telas.Open(this, "mensagens", Destino()); });
         explicaMensagens = (Label)p.Controls[p.Controls.Count - 1];
         botaoInicio = Acao(p, 100 + 4 * PassoConcluir, "5. Iniciar agora", "",
              delegate { Abrir(Path.Combine(Assistentes(), @"venv\Scripts\pythonw.exe"),
@@ -319,7 +326,7 @@ class Assistente : Form
         explicaInicio = (Label)p.Controls[p.Controls.Count - 1];
         Acao(p, 100 + 5 * PassoConcluir, "Adicionar conectores",
              "Opcional: ligue qualquer conector MCP.",
-             delegate { Abrir("cmd.exe", "/c conectores.cmd", Assistentes()); });
+             delegate { Telas.Open(this, "conectores", Destino()); });
         Acao(p, 100 + 6 * PassoConcluir, "Abrir a pasta", "Guia, documentação e scripts.",
              delegate { Abrir("explorer.exe", "\"" + Destino() + "\"", null); });
         return p;
@@ -650,7 +657,7 @@ class Assistente : Form
 
     // Copies the embedded control panel next to the project and adds a Start menu
     // shortcut "Nyx". Returns a line for the log; never fails the installation.
-    static string InstallControlPanel(string destination)
+    public static string InstallControlPanel(string destination)
     {
         var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Nyx-Painel.exe");
         if (resource == null) return "Painel do Nyx: não incluído neste instalador.";
@@ -660,32 +667,59 @@ class Assistente : Form
             using (resource)
             using (var file = File.Create(exe))
                 resource.CopyTo(file);
-            var shortcut = Path.Combine(Environment.GetFolderPath(
+            // Start menu folder "Nyx" with one shortcut per task, plus "Nyx" on the desktop.
+            var folder = Path.Combine(Environment.GetFolderPath(
+                Environment.SpecialFolder.Programs), "Nyx");
+            Directory.CreateDirectory(folder);
+            var oldShortcut = Path.Combine(Environment.GetFolderPath(
                 Environment.SpecialFolder.Programs), "Nyx.lnk");
-            var shellType = Type.GetTypeFromProgID("WScript.Shell");
-            object shell = Activator.CreateInstance(shellType);
-            try
+            if (File.Exists(oldShortcut)) File.Delete(oldShortcut);   // replaced by the folder
+            string[][] items =
             {
-                object link = shellType.InvokeMember("CreateShortcut",
-                    BindingFlags.InvokeMethod, null, shell, new object[] { shortcut });
-                var linkType = link.GetType();
-                Action<string, object> set = (property, value) => linkType.InvokeMember(
-                    property, BindingFlags.SetProperty, null, link, new[] { value });
-                set("TargetPath", exe);
-                set("WorkingDirectory", destination);
-                set("Description", "Painel do Nyx");
-                set("IconLocation", exe + ",0");
-                linkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
-                Marshal.FinalReleaseComObject(link);
-            }
-            finally { Marshal.FinalReleaseComObject(shell); }
-            return "Painel do Nyx instalado: menu Iniciar > Nyx.";
+                new[] { "Painel do Nyx", "", "Configurações, mensagens, celular e início" },
+                new[] { "Iniciar o Nyx", "--tela iniciar", "Liga o assistente agora" },
+                new[] { "Conectar mensagens", "--tela mensagens", "WhatsApp, Teams, Facebook e Gmail" },
+                new[] { "Parear celular", "--tela celular", "Parear e espelhar um Android" },
+                new[] { "Criar senha falada", "--tela senha", "Senha para ações sensíveis" },
+                new[] { "Nome e tratamento", "--tela nome", "Como o Nyx se chama e te chama" },
+                new[] { "Adicionar conectores", "--tela conectores", "Conectores MCP extras" },
+            };
+            foreach (var item in items)
+                MakeShortcut(Path.Combine(folder, item[0] + ".lnk"), exe, item[1], destination,
+                             item[2]);
+            MakeShortcut(Path.Combine(Environment.GetFolderPath(
+                Environment.SpecialFolder.DesktopDirectory), "Nyx.lnk"), exe, "", destination,
+                "Painel do Nyx");
+            return "Painel do Nyx instalado. Atalhos: área de trabalho (Nyx) e menu Iniciar > Nyx.";
         }
         catch (Exception error)
         {
             return "Painel do Nyx não foi instalado (" + error.Message + "). "
                    + "Feche o painel, se estiver aberto, e instale de novo.";
         }
+    }
+
+    static void MakeShortcut(string file, string target, string arguments, string workingDir,
+                             string description)
+    {
+        var shellType = Type.GetTypeFromProgID("WScript.Shell");
+        object shell = Activator.CreateInstance(shellType);
+        try
+        {
+            object link = shellType.InvokeMember("CreateShortcut",
+                BindingFlags.InvokeMethod, null, shell, new object[] { file });
+            var linkType = link.GetType();
+            Action<string, object> set = (property, value) => linkType.InvokeMember(
+                property, BindingFlags.SetProperty, null, link, new[] { value });
+            set("TargetPath", target);
+            set("Arguments", arguments);
+            set("WorkingDirectory", workingDir);
+            set("Description", description);
+            set("IconLocation", target + ",0");
+            linkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+            Marshal.FinalReleaseComObject(link);
+        }
+        finally { Marshal.FinalReleaseComObject(shell); }
     }
 
     Task<int> Executar(Passo passo)

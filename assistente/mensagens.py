@@ -3,7 +3,7 @@
 Cada serviço roda num Chrome sem janela, com perfil próprio em %LOCALAPPDATA%\\Nyx\\mensageiros.
 Só entram as ferramentas dos serviços conectados neste computador, para não gastar tokens.
 O navegador abre quando a conversa começa (o WhatsApp já fica pronto) e fecha no fim dela.
-Conectar e desconectar: configurar-mensagens.cmd.
+Conectar e desconectar: Painel do Nyx (menu Iniciar > Conectar mensagens).
 """
 import asyncio
 import logging
@@ -112,7 +112,11 @@ class Mensagens:
             r = await m.enviar(contato, texto)
             if r.get("confirmado"):
                 return f"Enviado para {r['enviado_para']}."
-            return f"Enviado para {r['enviado_para']}, mas não vi a mensagem aparecer na conversa."
+            # Sem confirmação não pode soar como sucesso: o Claude diria "enviei".
+            raise ErroConector(
+                f"NÃO CONFIRMEI o envio para {r['enviado_para']}: a mensagem não apareceu "
+                "enviada na conversa. Diga ao usuário que não conseguiu confirmar que a "
+                "mensagem saiu e peça para conferir no aplicativo. Não diga que enviou.")
         raise ErroConector(f"Ação desconhecida: {acao}")
 
     def parar(self):

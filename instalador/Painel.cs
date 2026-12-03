@@ -33,6 +33,27 @@ static class PanelProgram
         string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
         for (int i = 0; i + 1 < args.Length; i++)
             if (args[i] == "--root") root = Path.GetFullPath(args[i + 1]).TrimEnd('\\');
+        // --tela <name>: opens one window straight away (Start menu shortcuts).
+        int screen = Array.IndexOf(args, "--tela");
+        if (screen >= 0 && screen + 1 < args.Length)
+        {
+            var wanted = args[screen + 1];
+            if (wanted == "iniciar")
+            {
+                var already = Telas.IsRunning();
+                var message = Telas.StartAssistant(root);
+                MessageBox.Show(message, "Nyx", MessageBoxButtons.OK,
+                                already ? MessageBoxIcon.Information : MessageBoxIcon.None);
+                return 0;
+            }
+            int shot = Array.IndexOf(args, "--capturar");
+            if (shot >= 0 && shot + 1 < args.Length)
+            {
+                var form = Telas.Create(wanted, root);
+                if (form != null) { Telas.Capture(form, args[shot + 1], 4); return 0; }
+            }
+            if (Telas.Open(null, wanted, root)) return 0;
+        }
         var window = new ControlPanel(root);
         int capture = Array.IndexOf(args, "--capturar");
         if (capture >= 0 && capture + 1 < args.Length)
@@ -63,7 +84,9 @@ class ControlPanel : Form
     readonly string assistantDir;
     readonly string dataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nyx");
-    Step account, password, messaging, start;
+    Step account, password, messaging, phone, start;
+    CheckBox autostart;
+    bool loadingAutostart;
     Label hint;
     bool refreshing;
     DateTime lastRefresh = DateTime.MinValue;
@@ -76,7 +99,7 @@ class ControlPanel : Form
         Theme.ApplyWindow(this, "Painel do Nyx");
 
         var sidebar = Theme.Sidebar();
-        var name = AssistantName();
+        var name = Telas.AssistantName();
         var title = Theme.Label(name, 20, 215, 180, 34, Theme.Text);
         title.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
         title.TextAlign = ContentAlignment.MiddleCenter;
@@ -87,29 +110,44 @@ class ControlPanel : Form
         sidebar.Controls.AddRange(new Control[] { title, hint, folder });
         Controls.Add(sidebar);
 
-        var page = new Panel { Bounds = new Rectangle(248, 20, 590, 475) };
+        var page = new Panel { Bounds = new Rectangle(248, 20, 590, 480) };
         page.Controls.Add(Theme.Title("Painel do " + name, 0, 0, 590));
         page.Controls.Add(Theme.Label("Faça os passos na ordem. Cada botão abre uma janela "
                                       + "própria, e o estado se atualiza quando você volta "
                                       + "para cá.", 0, 44, 580, 44, Theme.Muted));
 
-        account = AddStep(page, 100, "1. Entrar na conta", "Conecte o Claude Code à sua conta.",
+        account = AddStep(page, 92, "1. Entrar na conta", "Conecte o Claude Code à sua conta.",
             delegate { Launch("cmd.exe", "/k claude", root); });
-        password = AddStep(page, 164, "2. Criar senha",
-            "Senha falada para ações sensíveis. Digite só na janela.",
-            delegate { Launch("cmd.exe", "/c definir-senha.cmd", assistantDir); });
-        messaging = AddStep(page, 228, "3. Conectar mensagens",
+        password = AddStep(page, 144, "2. Criar senha",
+            "Senha falada para ações sensíveis.",
+            delegate { Telas.Open(this, "senha", root); });
+        messaging = AddStep(page, 196, "3. Conectar mensagens",
             "WhatsApp, Teams, Facebook e Gmail. Você faz o login.",
-            delegate { Launch(Pythonw(), "configurar_mensagens.pyw", assistantDir); });
-        start = AddStep(page, 292, "4. Iniciar agora", "Liga o assistente e fica esperando o "
+            delegate { Telas.Open(this, "mensagens", root); });
+        phone = AddStep(page, 248, "4. Parear celular",
+            "Controla um Android pela rede (scrcpy).",
+            delegate { Telas.Open(this, "celular", root); });
+        start = AddStep(page, 300, "5. Iniciar agora", "Liga o assistente e fica esperando o "
             + "chamado.", delegate { StartAssistant(); });
 
         page.Controls.Add(new Label { Bounds = new Rectangle(0, 350, 575, 1),
                                       BackColor = Color.FromArgb(48, 60, 88) });
-        AddExtra(page, 366, "Adicionar conectores", "Opcional: ligue qualquer conector MCP.",
-            delegate { Launch("cmd.exe", "/c conectores.cmd", assistantDir); });
-        AddExtra(page, 420, "Abrir a pasta", "Guia, documentação e scripts.",
-            delegate { Launch("explorer.exe", "\"" + root + "\"", null); });
+        var connectors = Theme.Button("Adicionar conectores", 0, 362, 190);
+        connectors.Click += delegate { Telas.Open(this, "conectores", root); };
+        var nameButton = Theme.Button("Nome e tratamento", 200, 362, 180);
+        nameButton.Click += delegate { Telas.Open(this, "nome", root); };
+        var folder2 = Theme.Button("Abrir a pasta", 390, 362, 185);
+        folder2.Click += delegate { Launch("explorer.exe", "\"" + root + "\"", null); };
+        autostart = Theme.Check("Iniciar o Nyx junto com o Windows", 0, 408, 420);
+        autostart.CheckedChanged += delegate
+        {
+            if (loadingAutostart) return;
+            try { Telas.SetStartsWithWindows(root, autostart.Checked); }
+            catch (Exception error) { MessageBox.Show(this, error.Message, Text); }
+        };
+        page.Controls.AddRange(new Control[] { connectors, nameButton, folder2, autostart });
+        page.Controls.Add(Theme.Label("Os atalhos do Nyx estão no menu Iniciar e na área de "
+            + "trabalho. Conectores extras: qualquer servidor MCP.", 0, 440, 575, 36, Theme.Muted));
         Controls.Add(page);
 
         var close = Theme.PrimaryButton("Fechar", 736, 508, 100);
@@ -147,7 +185,7 @@ class ControlPanel : Form
 
     struct State
     {
-        public bool LoggedIn, HasPassword, Running;
+        public bool LoggedIn, HasPassword, Running, Autostart;
         public List<string> Accounts;
     }
 
@@ -182,27 +220,9 @@ class ControlPanel : Form
             if (File.Exists(Path.Combine(profiles, service.Key + ".conectado")))
                 state.Accounts.Add(service.Value);
         if (File.Exists(Path.Combine(dataDir, "gmail.json"))) state.Accounts.Add("Gmail");
-        state.Running = IsRunning();
+        state.Running = Telas.IsRunning();
+        state.Autostart = Telas.StartsWithWindows();
         return state;
-    }
-
-    // True when a Python process is running this installation's nyx.py.
-    bool IsRunning()
-    {
-        try
-        {
-            using (var search = new ManagementObjectSearcher(
-                "SELECT CommandLine FROM Win32_Process WHERE Name = 'pythonw.exe' "
-                + "OR Name = 'python.exe'"))
-                foreach (ManagementObject process in search.Get())
-                {
-                    var line = process["CommandLine"] as string;
-                    if (line != null && line.IndexOf("nyx.py", StringComparison.OrdinalIgnoreCase) >= 0)
-                        return true;
-                }
-        }
-        catch (Exception) { }
-        return false;
     }
 
     void ShowState(State state)
@@ -211,9 +231,14 @@ class ControlPanel : Form
         Mark(password, state.HasPassword, "senha criada", "ainda sem senha");
         Mark(messaging, state.Accounts.Count > 0, string.Join(", ", state.Accounts),
              "nenhuma conta conectada (opcional)");
+        phone.Status.Text = "•  opcional: faça só se for usar o celular";
+        phone.Status.ForeColor = Theme.Muted;
         Mark(start, state.Running, "rodando", "parado");
-        start.Button.Text = state.Running ? "4. Já está rodando" : "4. Iniciar agora";
-        hint.Text = state.Running ? "Diga \"Olá " + AssistantName() + "\"."
+        start.Button.Text = state.Running ? "5. Já está rodando" : "5. Iniciar agora";
+        loadingAutostart = true;
+        autostart.Checked = state.Autostart;
+        loadingAutostart = false;
+        hint.Text = state.Running ? "Diga \"Olá " + Telas.AssistantName() + "\"."
                                   : "Clique em Iniciar agora para usar.";
     }
 
@@ -223,38 +248,16 @@ class ControlPanel : Form
         step.Status.ForeColor = done ? Theme.Success : Theme.Accent;
     }
 
-    string AssistantName()
-    {
-        try
-        {
-            var file = Path.Combine(dataDir, "config.json");
-            if (File.Exists(file))
-            {
-                var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
-                    File.ReadAllText(file));
-                object name;
-                if (data.TryGetValue("nome", out name) && name is string
-                    && ((string)name).Trim().Length > 0)
-                    return ((string)name).Trim();
-            }
-        }
-        catch (Exception) { }
-        return "Nyx";
-    }
-
     // ---------- actions ----------
 
     string Pythonw() { return Path.Combine(assistantDir, @"venv\Scripts\pythonw.exe"); }
 
     void StartAssistant()
     {
-        if (IsRunning())
-        {
-            MessageBox.Show(this, "O assistente já está rodando. Diga \"Olá " + AssistantName()
-                            + "\".", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        Launch(Pythonw(), "nyx.py", assistantDir);
+        var already = Telas.IsRunning();
+        var message = Telas.StartAssistant(root);
+        if (already)
+            MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         var timer = new Timer { Interval = 4000 };
         timer.Tick += delegate { timer.Dispose(); lastRefresh = DateTime.MinValue; RefreshSoon(); };
         timer.Start();

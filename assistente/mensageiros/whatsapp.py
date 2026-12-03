@@ -106,12 +106,23 @@ _JS_MARCAR_ULTIMA_MINHA = "() => {" + _JS_HELPERS + """
   if (minhas.length) minhas[minhas.length - 1].setAttribute('data-conector-visto', '1');
 }"""
 
+# Devolve null enquanto a mensagem nova não aparece; depois, o rótulo do relógio/tique dela
+# ("pending", "sent", "delivered", "read"... ou em português) para saber se saiu do computador.
 _JS_NOVA_MINHA_COM = "(trecho) => {" + _JS_HELPERS + """
   const minhas = [...document.querySelectorAll('#main [data-pre-plain-text]')]
     .filter(d => _deMim(d.closest('[data-testid="msg-container"]') || d));
   const u = minhas[minhas.length - 1];
-  return !!u && !u.hasAttribute('data-conector-visto') && _texto(u).includes(trecho);
+  if (!u || u.hasAttribute('data-conector-visto') || !_texto(u).includes(trecho)) return null;
+  const c = u.closest('[data-testid="msg-container"]') || u.parentElement || u;
+  const rotulos = [...c.querySelectorAll('[aria-label]')]
+    .map(e => e.getAttribute('aria-label').trim().toLowerCase())
+    .filter(r => /^(pending|sent|delivered|read|played|pendente|enviad|entregue|lid)/.test(r));
+  return {estado: rotulos[0] || ''};
 }"""
+
+PENDENTE = re.compile(r"^(pending|pendente)")
+SEL_BOTAO_ENVIAR = ("#main footer button[aria-label='Send'], #main footer button[aria-label='Enviar'], "
+                    "#main footer [data-icon='send'], #main footer [data-icon='wds-ic-send-filled']")
 
 
 class WhatsApp(Conector):
@@ -187,6 +198,21 @@ class WhatsApp(Conector):
             return {"conversa": escolhido, "mensagens": msgs,
                     "obs": "mensagens só de mídia (foto/áudio sem legenda) não aparecem"}
 
+    async def _confirmar_envio(self, page: Page, trecho: str) -> bool:
+        """True só se a mensagem apareceu na conversa e saiu do relógio de "pendente"."""
+        clicou = False
+        for passo in range(70):          # até ~21 s
+            estado = await page.evaluate(_JS_NOVA_MINHA_COM, trecho)
+            if estado is not None and not PENDENTE.match(estado["estado"]):
+                return True
+            if estado is None and passo >= 10 and not clicou:
+                clicou = True            # o Enter não enviou: tenta o botão de enviar
+                botao = page.locator(SEL_BOTAO_ENVIAR)
+                if await botao.count():
+                    await botao.last.click()
+            await page.wait_for_timeout(300)
+        return False
+
     async def enviar(self, nome: str, texto: str) -> dict:
         if not texto.strip():
             raise ErroConector("Texto vazio.")
@@ -195,11 +221,10 @@ class WhatsApp(Conector):
             page = await self._exigir_login()
             escolhido = await self._abrir(page, nome)
             await page.evaluate(_JS_MARCAR_ULTIMA_MINHA)
+            if not await page.locator(SEL_CAIXA_TEXTO).count():
+                raise ErroConector(
+                    f"Não dá para escrever em '{escolhido}': a conversa não tem caixa de texto "
+                    "(grupo só para administradores ou contato bloqueado). Nada foi enviado.")
             await self._digitar_e_enviar(page, SEL_CAIXA_TEXTO, texto)
             trecho = texto.strip().split("\n")[-1][:40]
-            try:  # sai assim que a nova mensagem aparecer na conversa
-                await page.wait_for_function(_JS_NOVA_MINHA_COM, arg=trecho, timeout=8000, polling=100)
-                confirmado = True
-            except Exception:
-                confirmado = False
-            return {"enviado_para": escolhido, "confirmado": confirmado}
+            return {"enviado_para": escolhido, "confirmado": await self._confirmar_envio(page, trecho)}

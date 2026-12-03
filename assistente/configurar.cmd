@@ -1,6 +1,9 @@
 @echo off
 chcp 65001 >nul
-set PYTHONIOENCODING=utf-8
-cd /d "%~dp0"
-venv\Scripts\python.exe configurar.py
-pause
+set "PAINEL=%~dp0..\Nyx-Painel.exe"
+if exist "%PAINEL%" (
+    start "" "%PAINEL%" --tela nome
+) else (
+    echo Nyx-Painel.exe nao encontrado. Rode o instalador do Nyx de novo.
+    pause
+)

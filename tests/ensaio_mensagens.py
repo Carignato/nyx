@@ -40,7 +40,7 @@ async def principal(pedido, pode_enviar):
     m = mensagens.Mensagens()
     servidor = m.servidor()
     if not servidor:
-        print("Nenhum serviço conectado: rode configurar-mensagens.cmd primeiro.")
+        print("Nenhum serviço conectado: conecte pelo Painel do Nyx primeiro.")
         return 1
 
     async def autorizar(entrada, id_uso, contexto):

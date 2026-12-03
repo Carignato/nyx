@@ -13,6 +13,7 @@ static class Theme
     public static readonly Color Accent = Color.FromArgb(242, 140, 40);
     public static readonly Color Success = Color.FromArgb(110, 214, 140);
     public static readonly Color Link = Color.FromArgb(120, 180, 255);
+    public static readonly Color Error = Color.FromArgb(235, 105, 105);
 
     public static Label Label(string text, int x, int y, int width, int height, Color? color = null)
     {
@@ -70,5 +71,42 @@ static class Theme
         if (resource != null) logo.Image = Image.FromStream(resource);
         sidebar.Controls.Add(logo);
         return sidebar;
+    }
+
+    // Text box in the dark style. Pass password = true to hide what is typed.
+    public static TextBox Input(int x, int y, int width, bool password = false)
+    {
+        return new TextBox { Bounds = new Rectangle(x, y, width, 26), BackColor = Panel,
+                             ForeColor = Text, BorderStyle = BorderStyle.FixedSingle,
+                             UseSystemPasswordChar = password };
+    }
+
+    public static ComboBox Combo(int x, int y, int width, params string[] items)
+    {
+        var combo = new ComboBox { Bounds = new Rectangle(x, y, width, 28),
+                                   DropDownStyle = ComboBoxStyle.DropDownList,
+                                   FlatStyle = FlatStyle.Flat, BackColor = Panel, ForeColor = Text };
+        combo.DrawMode = DrawMode.OwnerDrawFixed;
+        combo.ItemHeight = 20;
+        combo.DrawItem += delegate(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0) return;
+            bool selected = (e.State & DrawItemState.Selected) != 0
+                            && (e.State & DrawItemState.ComboBoxEdit) == 0;
+            using (var brush = new SolidBrush(selected ? Accent : Panel))
+                e.Graphics.FillRectangle(brush, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, combo.Items[e.Index].ToString(), e.Font,
+                                  e.Bounds, selected ? Background : Text,
+                                  TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+        };
+        combo.Items.AddRange(items);
+        if (items.Length > 0) combo.SelectedIndex = 0;
+        return combo;
+    }
+
+    public static CheckBox Check(string text, int x, int y, int width)
+    {
+        return new CheckBox { Text = text, Bounds = new Rectangle(x, y, width, 24),
+                              ForeColor = Text, FlatStyle = FlatStyle.Flat };
     }
 }

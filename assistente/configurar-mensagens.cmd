@@ -1,4 +1,9 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
-start "" venv\Scripts\pythonw.exe configurar_mensagens.pyw
+set "PAINEL=%~dp0..\Nyx-Painel.exe"
+if exist "%PAINEL%" (
+    start "" "%PAINEL%" --tela mensagens
+) else (
+    echo Nyx-Painel.exe nao encontrado. Rode o instalador do Nyx de novo.
+    pause
+)

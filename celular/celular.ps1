@@ -40,7 +40,7 @@ if (-not $endereco) {
 $resposta = & $adb connect $endereco
 Write-Host $resposta
 if ($resposta -notmatch '^(already )?connected to') {
-    Write-Host 'Nao conectou. Se for a primeira vez, rode parear-celular.cmd.'
+    Write-Host 'Nao conectou. Se for a primeira vez, use o Painel do Nyx > Parear celular.'
     exit 1
 }
 & $scrcpy --serial $endereco

@@ -33,7 +33,7 @@ class TravaPerfil:
             os.close(fd)
             raise PerfilEmUso(
                 f"O {self.servico} já está aberto por outro programa (uma conversa com o Nyx, "
-                f"o configurar-mensagens ou um terminal). Termine o outro e tente de novo."
+                f"o Painel do Nyx ou um terminal). Termine o outro e tente de novo."
             ) from None
         self._fd = fd
 

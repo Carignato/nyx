@@ -43,7 +43,9 @@ async def principal():
 
     conversa = c.Conversa(None, None, None, c.Interruptor())
     opcoes = conversa.opcoes()
-    assert {"nav", "ps", "steam", "web", "celular", "teste", "remoto"} == set(opcoes.mcp_servers)
+    # "mensagens" e "email" só existem se o serviço estiver conectado neste PC.
+    assert {"nav", "ps", "steam", "web", "celular", "teste", "remoto"} == (
+        set(opcoes.mcp_servers) - {"mensagens", "email"})
     # Um conector com "confirmar" pergunta antes de qualquer uso; sem confirmação, nega.
     ditas = []
     conversa.voz = type("Voz", (), {"falar": lambda s, t: ditas.append(t),

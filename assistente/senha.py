@@ -3,7 +3,7 @@
 Só o resumo criptográfico fica gravado, neste PC. A senha não vai para o Claude, para o
 serviço de voz nem para os registros. Ela não reconhece quem fala.
 
-Para cadastrar ou trocar: definir-senha.cmd (numa janela própria, nunca dentro de um chat).
+Para cadastrar ou trocar: Painel do Nyx > Criar senha (numa janela própria, nunca dentro de um chat).
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import getpass

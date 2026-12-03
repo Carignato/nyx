@@ -1,4 +1,4 @@
-"""Nome do assistente e como ele chama o usuário. Altere com configurar.cmd.
+"""Nome do assistente e como ele chama o usuário. Altere pelo Painel do Nyx (Nome e tratamento).
 
 Fica em %LOCALAPPDATA%\\Nyx\\config.json, fora do projeto.
 """

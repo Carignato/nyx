@@ -64,7 +64,9 @@ pela rede local.
 2. No celular, em **Sobre o telefone**, toque sete vezes no número da versão (em alguns
    aparelhos, "Versão do SO").
 3. Em **Opções do desenvolvedor**, ligue a **Depuração por Wi-Fi**.
-4. Toque em **Parear dispositivo com código** e rode `celular\parear-celular.cmd`.
+4. Toque em **Parear dispositivo com código** e abra **Nyx > Parear celular** no menu
+   Iniciar (ou o botão no Painel do Nyx). Clique em **Procurar na rede**, digite o código e
+   clique em **Parear**; depois, em **Conectar**.
 5. Em Xiaomi, se os toques forem recusados, ligue também **Depuração USB (Configurações de
    segurança)**.
 
@@ -79,8 +81,8 @@ O Nyx usa as versões web dos serviços num Chrome sem janela, com um perfil só
 (separado do navegador do assistente). Não há intermediários: nada passa por outro serviço
 além do próprio WhatsApp, Microsoft ou Facebook.
 
-1. Rode `assistente\configurar-mensagens.cmd` (ou o botão no fim do instalador). O Nyx pode
-   continuar ligado esperando o chamado; só não converse com ele enquanto usa a janela.
+1. Abra **Nyx > Conectar mensagens** no menu Iniciar (ou o botão no Painel do Nyx). O Nyx
+   pode continuar ligado esperando o chamado; só não converse com ele enquanto usa a janela.
 2. Clique em **Conectar** no serviço. Uma janela abre e você mesmo faz o login: QR code no
    WhatsApp (celular > Dispositivos conectados > Conectar dispositivo), conta Microsoft no
    Teams, e-mail e senha no Facebook. A senha não passa pelo Nyx nem pelo Claude.
@@ -104,7 +106,7 @@ Fala direto com os servidores do Gmail (IMAP para ler, SMTP para enviar), sem in
 e sem biblioteca extra. A conta é ligada com uma **senha de app** do Google.
 
 1. Na sua conta Google, ligue a verificação em duas etapas.
-2. Rode `assistente\configurar-mensagens.cmd`, clique em **Conectar** na linha do Gmail e
+2. Abra **Nyx > Conectar mensagens**, clique em **Conectar** na linha do Gmail e
    use o botão que abre a página de senhas de app. Crie uma com o nome Nyx.
 3. Cole o e-mail e a senha de app e clique em **Testar e salvar**.
 
@@ -126,9 +128,10 @@ Os três acima são só o começo: **você pode ligar qualquer conector no padr�
 [MCP](https://modelcontextprotocol.io)**, como agenda, e-mail, automação da casa ou banco
 de dados.
 
-1. Rode `assistente\conectores.cmd` (ou use o botão no fim do instalador). O arquivo abre
-   no Bloco de Notas.
-2. Coloque o conector dentro de `mcpServers`. Há exemplos no próprio arquivo.
+1. Abra **Nyx > Adicionar conectores** no menu Iniciar (ou o botão no Painel do Nyx).
+2. Dê um nome, escolha **Programa (comando)** ou **Endereço (URL)**, preencha e clique em
+   **Adicionar**. O botão **Abrir o arquivo (avançado)** edita o JSON direto (variáveis de
+   ambiente e cabeçalhos).
 
    ```json
    {
@@ -219,7 +222,7 @@ Escolha uma pasta definitiva antes: a inicialização automática grava o caminh
 # 1. Assistente (ambiente, modelos, nome do assistente e como chamar você)
 powershell -ExecutionPolicy Bypass -File scripts\instalar.ps1
 
-# 2. Senha falada (digite apenas nessa janela)
+# 2. Senha falada (digite apenas nessa janela): menu Iniciar > Nyx > Criar senha falada
 assistente\definir-senha.cmd
 
 # 3. Iniciar junto com o Windows (vale a partir do próximo logon)
@@ -229,11 +232,29 @@ assistente\venv\Scripts\python.exe assistente\nyx.py --instalar
 assistente\venv\Scripts\pythonw.exe assistente\nyx.py
 ```
 
+## Atalhos e painel
+
+O instalador cria o atalho **Nyx** na área de trabalho (abre o Painel do Nyx) e a pasta
+**Nyx** no menu Iniciar, com um atalho para cada tarefa:
+
+| Atalho | O que faz |
+|---|---|
+| Painel do Nyx | Todos os passos num só lugar, com o estado de cada um, e a opção de iniciar com o Windows |
+| Iniciar o Nyx | Liga o assistente agora (caso ele não inicie sozinho) |
+| Conectar mensagens | WhatsApp, Teams, Facebook e Gmail, com teste de envio que confere se a mensagem saiu |
+| Parear celular | Pareia e espelha um Android (scrcpy) |
+| Criar senha falada | Cadastra ou troca a senha e testa pela voz |
+| Nome e tratamento | Como o assistente se chama e como ele chama você |
+| Adicionar conectores | Liga conectores MCP extras |
+
+Todas as janelas seguem o visual do instalador. Os `.cmd` antigos continuam funcionando e
+só abrem a janela correspondente.
+
 ## Voz
 
 A voz padrão é feminina e brasileira, a Thalita da Microsoft (`pt-BR-ThalitaMultilingualNeural`).
 Para trocar, altere `VOZ` em `assistente\conversa.py` e em
-`assistente\configurar.py`, rode `assistente\configurar.cmd` e reinicie.
+`assistente\configurar.py`, abra **Nyx > Nome e tratamento** e reinicie.
 
 ### Voz local opcional (Kokoro)
 
@@ -255,7 +276,7 @@ modo e "volte para português" para sair.
 ## Nome e tratamento
 
 O nome padrão é **Nyx** e o tratamento padrão é "senhor". O instalador pergunta os dois.
-Para trocar depois, use `assistente\configurar.cmd` e reinicie o assistente.
+Para trocar depois, abra **Nyx > Nome e tratamento** no menu Iniciar e reinicie o assistente.
 
 - Digite `-` para não usar tratamento.
 - Um nome novo precisa existir no reconhecimento em português. Se não existir, o script
@@ -320,7 +341,7 @@ tokens.
 - "Nyx" não é uma palavra em português, então o chamado usa um som próximo. Em testes com
   vozes sintetizadas, "Olá Nyx" foi reconhecido em 10 de 15 tentativas, e houve 4 disparos
   falsos em 135 outras frases. Ainda não foi medido com voz humana. Se falhar muito,
-  escolha outro nome em `configurar.cmd`.
+  escolha outro nome em **Nyx > Nome e tratamento**.
 - O texto digitado no celular sai sem acentos, e telas com vídeo podem não ser lidas.
 - O patch do Firecrawl vale para o commit fixado em `firecrawl/setup.sh`.
 - O Obscura ignora o proxy por contexto do Playwright; por isso o Compose o inicia com

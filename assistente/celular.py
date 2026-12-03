@@ -1,7 +1,7 @@
 """Controla o celular Android pela rede com o adb que vem junto do scrcpy.
 
 Precisa da depuração por Wi-Fi ligada no celular e do pareamento já feito
-(celular\\parear-celular.cmd). Não desbloqueia a tela.
+(Painel do Nyx > Parear celular). Não desbloqueia a tela.
 """
 import asyncio
 import difflib

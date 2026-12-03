@@ -1,7 +1,7 @@
 """Gmail through Google's own servers (IMAP to read, SMTP to send), with no middleman.
 
 The account is linked with a Google "app password", typed by the user in
-configurar-mensagens. It is stored in %LOCALAPPDATA%\\Nyx\\gmail.json, encrypted by Windows
+the Nyx panel (Start menu > Nyx > Conectar mensagens). It is stored in %LOCALAPPDATA%\\Nyx\\gmail.json, encrypted by Windows
 (secret_store.py), and only this process decrypts it: it never goes to Claude, to the voice
 service or to the logs. conversa.py blocks any tool that touches that file.
 
@@ -104,10 +104,10 @@ def load_credentials(path=CREDENTIALS_FILE):
         data = json.loads(path.read_text(encoding="utf-8"))
         return data["email"], secret_store.unprotect(data["app_password"]).decode()
     except FileNotFoundError:
-        raise GmailError("O Gmail não está conectado. Use o configurar-mensagens.") from None
+        raise GmailError("O Gmail não está conectado. Use o Painel do Nyx (menu Iniciar > Conectar mensagens).") from None
     except Exception as error:
         raise GmailError("Não consegui abrir a senha do Gmail guardada neste PC. "
-                         "Conecte de novo pelo configurar-mensagens.") from error
+                         "Conecte de novo pelo Painel do Nyx (menu Iniciar > Conectar mensagens).") from error
 
 
 # --- text helpers -----------------------------------------------------------------------
@@ -191,7 +191,7 @@ class Gmail:
             connection.login(address, password)
         except imaplib.IMAP4.error as error:
             raise GmailError("O Gmail recusou a senha de app guardada. Ela pode ter sido "
-                             "revogada: conecte de novo pelo configurar-mensagens.") from error
+                             "revogada: conecte de novo pelo Painel do Nyx (menu Iniciar > Conectar mensagens).") from error
         self.mailbox = self.mailbox or self._all_mail_mailbox(connection)
         connection.select(self.mailbox, readonly=True)    # reading never marks as read
         self.connection = connection

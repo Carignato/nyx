@@ -82,7 +82,7 @@ class Conector:
         if est != "logado":
             raise ErroConector(
                 f"O {self.nome} não está conectado neste computador (estado: {est}). "
-                f"Conecte pelo configurar-mensagens, na pasta do assistente."
+                "Conecte pelo Painel do Nyx (menu Iniciar > Conectar mensagens)."
             )
         return page
 

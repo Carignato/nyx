@@ -24,6 +24,7 @@ try {
 $icone = Join-Path $raiz 'assets\logo.ico'
 $logo = Join-Path $raiz 'assets\logo.png'
 $tema = Join-Path $PSScriptRoot 'Theme.cs'
+$telas = Join-Path $PSScriptRoot 'Telas.cs'
 
 # Control panel first: the installer carries it and copies it next to the project.
 $painel = Join-Path $dist 'Nyx-Painel.exe'
@@ -31,7 +32,7 @@ $painel = Join-Path $dist 'Nyx-Painel.exe'
     "/out:$painel" "/win32icon:$icone" "/resource:$logo,logo.png" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     /reference:System.Management.dll /reference:System.Web.Extensions.dll `
-    (Join-Path $PSScriptRoot 'Painel.cs') $tema
+    (Join-Path $PSScriptRoot 'Painel.cs') $tema $telas
 if ($LASTEXITCODE) { throw 'A compilacao do painel falhou.' }
 
 $saida = Join-Path $dist 'Nyx-Instalador.exe'
@@ -40,7 +41,8 @@ $saida = Join-Path $dist 'Nyx-Instalador.exe'
     "/resource:$zip,projeto.zip" "/resource:$logo,logo.png" "/resource:$painel,Nyx-Painel.exe" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
-    (Join-Path $PSScriptRoot 'Instalador.cs') $tema
+    /reference:System.Management.dll /reference:System.Web.Extensions.dll `
+    (Join-Path $PSScriptRoot 'Instalador.cs') $tema $telas
 if ($LASTEXITCODE) { throw 'A compilacao falhou.' }
 Remove-Item $zip, $painel
 $hash = (Get-FileHash $saida -Algorithm SHA256).Hash.ToLower()

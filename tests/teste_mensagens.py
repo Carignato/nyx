@@ -61,6 +61,26 @@ async def principal():
     TravaPerfil(perfis / "whatsapp.lock", "whatsapp").adquirir()
     print("regras dos mensageiros certas")
 
+    # Envio sem confirmação nunca pode soar como sucesso (o Claude diria "enviei").
+    class Falso:
+        def __init__(self, confirmado):
+            self.confirmado = confirmado
+
+        async def enviar(self, contato, texto):
+            return {"enviado_para": contato, "confirmado": self.confirmado}
+
+    m = mensagens.Mensagens()
+    m._garantir = lambda: None
+    m.mensageiros = {"whatsapp": Falso(True)}
+    assert (await m.executar("whatsapp", "enviar", "Ana", "oi")).startswith("Enviado para Ana")
+    m.mensageiros = {"whatsapp": Falso(False)}
+    try:
+        await m.executar("whatsapp", "enviar", "Ana", "oi")
+        raise AssertionError("envio sem confirmação foi tratado como sucesso")
+    except ErroConector as erro:
+        assert "NÃO CONFIRMEI" in str(erro) and "Não diga que enviou" in str(erro)
+    print("envio sem confirmação vira erro")
+
     if sys.platform == "win32":
         import conversa as c
         assert c.atividade_de("mcp__mensagens__whatsapp", {"acao": "ler"}) == "lendo as mensagens"
