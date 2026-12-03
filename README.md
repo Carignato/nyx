@@ -235,6 +235,23 @@ A voz padrão é feminina e brasileira, a Thalita da Microsoft (`pt-BR-ThalitaMu
 Para trocar, altere `VOZ` em `assistente\conversa.py` e em
 `assistente\configurar.py`, rode `assistente\configurar.cmd` e reinicie.
 
+### Voz local opcional (Kokoro)
+
+Com os dois arquivos do modelo em `assistente\kokoro\`, a voz passa a ser gerada no próprio PC
+(CPU, sem rede, cerca de 400 MB de RAM). Sem eles, nada muda: continua a voz da Microsoft.
+Se a Kokoro falhar, a Microsoft assume na hora.
+
+```
+pip install kokoro-onnx
+# baixe kokoro-v1.0.onnx e voices-v1.0.bin (release model-files-v1.0 de thewh1teagle/kokoro-onnx)
+```
+
+### Inglês
+
+O Whisper detecta quando você fala inglês: a resposta sai em inglês, com voz de inglês, e o
+programa espera mais tempo antes de cortar a sua fala. Peça "fale só em inglês" para fixar o
+modo e "volte para português" para sair.
+
 ## Nome e tratamento
 
 O nome padrão é **Nyx** e o tratamento padrão é "senhor". O instalador pergunta os dois.

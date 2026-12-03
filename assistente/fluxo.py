@@ -63,51 +63,112 @@ async def gravar_em_contexto(frase, voz, velocidade, destino):
             saida.mux(pacote)
 
 
+ESPERA_TENTATIVA = 1.6             # s sem som até abrir uma tentativa extra
+
+
 class Fluxo:
     """Baixa uma fala e entrega o som já decodificado, pedaço por pedaço."""
 
     def __init__(self, texto, voz, velocidade):
         self.pedacos = queue.Queue()      # PCM 16 bits mono; None marca o fim
         self.chegou = asyncio.Event()     # há som para tocar, ou desistiu
+        self.som = asyncio.Event()        # o primeiro som chegou
         self.ok = False
+        self.dono = None                  # tentativa que está entregando o som
         self.tarefa = asyncio.create_task(self._baixar(texto, voz, velocidade))
 
     async def _baixar(self, texto, voz, velocidade):
+        """Serviço de voz às vezes trava ou falha por ~3 s. Normal: 1º som em 0,7 s.
+
+        Se o som não chega em ESPERA_TENTATIVA, abre outra tentativa em paralelo
+        (até 3); a primeira que entregar som vence e as outras são canceladas.
+        """
+        tentativas = {}
         try:
-            for tentativa in (1, 2):
+            for numero in (1, 2, 3):
+                tentativas[numero] = asyncio.create_task(
+                    self._tentar(texto, voz, velocidade, numero))
                 try:
-                    async with asyncio.timeout(30):
-                        await self._receber(texto, voz, velocidade)
-                    return
-                except Exception as erro:
-                    logging.warning("Falha na voz (tentativa %s): %r", tentativa, erro)
-                    if self.ok:           # já tocou um pedaço: repetir duplicaria a fala
-                        return
+                    await asyncio.wait_for(self.som.wait(), ESPERA_TENTATIVA)
+                    break
+                except asyncio.TimeoutError:
+                    logging.warning("Voz sem som em %.1f s: abrindo outra tentativa (%s)",
+                                    ESPERA_TENTATIVA, numero)
+            for numero, tarefa in tentativas.items():
+                if self.dono is not None and numero != self.dono:
+                    tarefa.cancel()
+            await asyncio.gather(*tentativas.values(), return_exceptions=True)
         finally:
+            for tarefa in tentativas.values():
+                tarefa.cancel()
             self.pedacos.put(None)
             self.chegou.set()
 
-    async def _receber(self, texto, voz, velocidade):
+    async def _tentar(self, texto, voz, velocidade, numero):
+        try:
+            async with asyncio.timeout(30):
+                await self._receber(texto, voz, velocidade, numero)
+        except asyncio.CancelledError:
+            raise
+        except Exception as erro:
+            logging.warning("Falha na voz (tentativa %s): %r", numero, erro)
+
+    async def _receber(self, texto, voz, velocidade, numero):
         import av
         import edge_tts
         decodificador = av.CodecContext.create("mp3", "r")
         conversor = av.AudioResampler(format="s16", layout="mono", rate=TAXA_VOZ)
 
         def entregar(dados):
+            if self.dono not in (None, numero):
+                return                    # outra tentativa chegou antes
             for pacote in decodificador.parse(dados):
                 for quadro in decodificador.decode(pacote):
                     for pronto in conversor.resample(quadro):
+                        self.dono = numero
                         self.pedacos.put(pronto.to_ndarray().tobytes())
                         self.ok = True
+                        self.som.set()
                         self.chegou.set()
 
         async for parte in edge_tts.Communicate(sem_cortar(texto), voz,
                                                  rate=velocidade).stream():
             if parte["type"] == "audio":
+                if self.dono not in (None, numero):
+                    return
                 entregar(parte["data"])
-        entregar(b"")                     # solta o último quadro retido
+        if self.dono in (None, numero):
+            entregar(b"")                 # solta o último quadro retido
         if not self.ok:
             raise RuntimeError("o serviço não mandou áudio")
+
+
+class FluxoKokoro:
+    """Mesma interface do Fluxo, com a voz local Kokoro (frase por frase)."""
+
+    def __init__(self, texto, lang):
+        self.pedacos = queue.Queue()
+        self.chegou = asyncio.Event()
+        self.som = asyncio.Event()
+        self.ok = False
+        self.dono = None
+        self.tarefa = asyncio.create_task(self._gerar(texto, lang))
+
+    async def _gerar(self, texto, lang):
+        import kokoro_voz
+        try:
+            async for pcm in kokoro_voz.pcm(texto, lang):
+                self.pedacos.put(pcm)
+                self.ok = True
+                self.som.set()
+                self.chegou.set()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.exception("Falha na voz Kokoro")
+        finally:
+            self.pedacos.put(None)
+            self.chegou.set()
 
 
 def tocar_fluxo(fluxo, parar):

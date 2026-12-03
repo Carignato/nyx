@@ -39,13 +39,52 @@ import tempos
 import web
 from tempos import marcar
 from terminal import Terminal
-from fluxo import AMBIGUAS, Fluxo, gravar_em_contexto, sem_cortar, tocar_fluxo
+import kokoro_voz
+from fluxo import (AMBIGUAS, Fluxo, FluxoKokoro, gravar_em_contexto, sem_cortar,
+                   tocar_fluxo)
 from nyx import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
 
 PASTA = Path(__file__).resolve().parent
 PASTA_WHISPER = PASTA / "whisper"
 VOZ = "pt-BR-ThalitaMultilingualNeural"
+VOZ_EN = "en-US-AvaMultilingualNeural"   # fala inglês de verdade, para o usuário imitar
+PALAVRAS_EN = set("the a an is are was were be to of and in on for with that this it you i my me we do does did not no yes can could would should have has had what how why when where who which your our they there here just like so but if or at by from as about will then than them too very really right now okay ok hello hi hey thanks thank please sorry want need let lets going gonna know think mean said say tell give get got make made good great nice well sure".split())
+PALAVRAS_PT = set("o a os as um uma de do da dos das em no na nos nas para por com que e é eu você voce meu minha me se não nao sim está esta são sao foi ser ter tem tenho como mais mas ou já ja isso isto esse essa aqui ali pra pro então entao muito bem obrigado oi olá ola tá ta né ne vai vou fazer faz pode quero preciso".split())
+
+
+def eh_ingles(texto):
+    """Texto em inglês (maioria das palavras reconhecidas)? Misto vai para a voz em português."""
+    palavras = re.findall(r"[a-zà-ú']+", texto.lower())
+    en = sum(p in PALAVRAS_EN for p in palavras)
+    pt = sum(p in PALAVRAS_PT for p in palavras)
+    return en >= 2 and en > pt * 1.5
+
+
+def voz_do(texto):
+    return VOZ_EN if eh_ingles(texto) else VOZ
+
+
+PEDE_INGLES = re.compile(
+    r"(only (in )?english|english only|in english only|speak (only )?english|talk (only )?in english|"
+    r"(fale|fala|falar|responda|responde|responder|converse|conversa|conversar|fale so|so fale|apenas|somente) .*ingles|"
+    r"(vamos|bora|quero|quer) (praticar|treinar|falar|conversar).*ingles|pratic\w+ (o )?ingles|practice english)")
+PEDE_PORTUGUES = re.compile(
+    r"(back to portuguese|speak portuguese|only portuguese|in portuguese now|"
+    r"(fale|fala|falar|volte|volta|voltar|responda|responde|converse) .*portugues|portugues (agora|de novo|normal))")
+ACENTOS_PT = re.compile(r"[ãõçáéíóúâêôà]", re.I)
+
+
+def tem_cara_de_portugues(frase):
+    palavras = re.findall(r"[a-zà-ú']+", frase.lower())
+    return bool(ACENTOS_PT.search(frase)) or sum(p in PALAVRAS_PT for p in palavras) >= 1
+
+
+def idioma_do(texto):
+    return "en-us" if eh_ingles(texto) else "pt-br"
 VELOCIDADE = "+8%"                # fala menos arrastada
+# Voz local Kokoro (opcional); sem os arquivos do modelo, usa a voz da Microsoft.
+KOKORO = kokoro_voz.disponivel()
+NOME_VOZ = f"kokoro-{kokoro_voz.VOZ}-{kokoro_voz.VELOCIDADE}" if KOKORO else f"{VOZ}{VELOCIDADE}"
 # Nível do pedido -> (modelo, esforço). Opus gasta mais: só quando o usuário pede.
 # A conversa abre em NORMAL: Haiku com esforço médio.
 NIVEIS = {"RAPIDO": ("haiku", "medium"), "NORMAL": ("haiku", "medium"),
@@ -75,7 +114,7 @@ SO_AJUSTE = set("""mude muda mudar troque troca trocar coloque coloca colocar bo
 APELIDOS = (
     ("haiku", re.compile(r"\b([hr]{0,2}a[iy] ?[ouiy]? ?[ck]u|[hr]?ai ?k[oa]i?|haico|"
                          r"high ?[ck]u|hi ?ku|reiku|heiku)\b")),
-    ("sonnet", re.compile(r"\b(sonn?ett?[eio]?|so ?net[ei]?|sonit[ei]?|sonato)\b")),
+    ("sonnet", re.compile(r"\b(sonn?ett?[eio]?|so ?net[ei]?|sonit[ei]?|sonato|solet[eio]?)\b")),
     ("opus", re.compile(r"\b(h?opu[sz]|opos|opis|o pus|oppus)\b")),
 )
 MODELOS = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
@@ -84,6 +123,7 @@ SO_MODELO = set("""haiku sonnet opus modelo modelos usando usa esta voce qual au
 LIMITE_CONTEXTO = 40000           # tokens; acima disso a sessão recomeça do zero
 BLOCO = 1600                      # 0,1 s
 FIM_DE_FALA = 5                   # blocos de silêncio (0,5 s); aumente se cortar sua fala
+FIM_DE_FALA_EN = 50               # em inglês você pensa a frase: espera 5 s antes de cortar
 ADIANTAR = 3                      # com este silêncio (0,3 s) a transcrição já começa
 ESPERA_CONVERSA = 120             # segundos sem fala até encerrar
 ESPERA_CONFIRMACAO = 15
@@ -146,7 +186,8 @@ PEDE_MODO_JOGO = re.compile(
     rf"( (ai|agora|por favor|{config.alternativas(config.NOMES)}))*")
 REGRAS_ATENDENTE = """Você atende o usuário por voz enquanto outro agente executa o pedido dele.
 Cada mensagem traz entre colchetes o pedido em andamento e o que o agente faz agora.
-Pergunta: responda em uma frase curta, em português do Brasil, sem markdown. Não invente
+Pergunta: responda em uma frase curta, no idioma do usuário (português do Brasil ou
+inglês), sem markdown. Não invente
 progresso além do que está nos colchetes.
 Pedido novo de ação, ou correção do pedido em andamento: responda só PEDIDO.
 Ruído, frase sem sentido ou conversa que não é com você: responda só IGNORAR."""
@@ -155,6 +196,9 @@ FORTES = {"pare", "chega", "stop", "silencio", "cancela", "cancele", "calado"}
 PALAVRAS_PARAR = FORTES | {"para", "parar", "cala"}
 APOIO_PARAR = (set("ai agora por favor ja de falar pode isso a boca".split())
                | {palavra for n in config.NOMES for palavra in n.split()})
+# Como o Whisper costuma escrever o nome dito por cima da voz ("para Nyx" vira "para mix").
+VARIANTES_NOME = ({palavra for n in config.NOMES for palavra in n.split()}
+                  | set("onyx onix mix vix mics nyks niques claudio claude cloud nick".split()))
 JANELA_PARAR = 2.0                # segundos de áudio analisados por vez
 FANTASMAS = ("amara org", "legendas pela comunidade", "inscreva se no canal")
 
@@ -179,6 +223,7 @@ def limpar_para_voz(texto):
 class Microfone:
     parcial = None                    # função que começa a transcrever antes do fim
     adiantado = None                  # Future dessa transcrição, se ainda vale
+    idioma = None                     # função que devolve "pt"/"en" da última fala transcrita
 
     def __init__(self):
         import sounddevice as sd
@@ -237,8 +282,16 @@ class Microfone:
                     self.adiantado = None       # você continuou: o adiantado não vale
                 elif silencio == ADIANTAR and self.parcial:
                     self.adiantado = self.parcial(b"".join(fala))
-                if silencio >= FIM_DE_FALA or len(fala) * BLOCO / TAXA >= 60:
-                    if silencio < FIM_DE_FALA:
+                limite = FIM_DE_FALA
+                if self.idioma and silencio >= FIM_DE_FALA and self.adiantado:
+                    try:    # a transcrição adiantada já diz se você está falando inglês
+                        self.adiantado.result(timeout=2)
+                    except Exception:
+                        pass
+                if self.idioma and self.idioma() == "en":
+                    limite = FIM_DE_FALA_EN
+                if silencio >= limite or len(fala) * BLOCO / TAXA >= 60:
+                    if silencio < limite:
                         self.adiantado = None
                     return b"".join(fala)
 
@@ -265,6 +318,7 @@ class Transcritor:
         self.pronto = threading.Event()
         self.trava = threading.Lock()
         self.modelo = None
+        self.idioma = "pt"            # idioma da última fala (pt ou en)
         self.fila_adiantada = ThreadPoolExecutor(max_workers=1)
         threading.Thread(target=self._carregar, daemon=True).start()
 
@@ -292,6 +346,17 @@ class Transcritor:
         finally:
             self.pronto.set()
 
+    def _idioma(self, audio):
+        """pt ou en. Fala curta ou duvidosa fica em português."""
+        try:
+            _, _, todas = self.modelo.detect_language(audio)
+            prob = dict(todas)
+            idioma = "en" if prob.get("en", 0) > 1.2 * prob.get("pt", 0) else "pt"
+        except Exception:
+            idioma = "pt"
+        self.idioma = idioma
+        return idioma
+
     def texto(self, pcm, rapido=False):
         import numpy as np
         self.pronto.wait()
@@ -302,7 +367,8 @@ class Transcritor:
                   {"beam_size": 5,
                    "hotwords": f"{config.NOME}, Haiku, Sonnet, Opus, tokens"})
         with self.trava:
-            trechos, _ = self.modelo.transcribe(audio, language="pt", vad_filter=True,
+            idioma = "pt" if rapido else self._idioma(audio)
+            trechos, _ = self.modelo.transcribe(audio, language=idioma, vad_filter=True,
                                                 condition_on_previous_text=False, **extras)
             texto = " ".join(t.text.strip() for t in trechos
                              if not (t.no_speech_prob > 0.6 and t.avg_logprob < -1)).strip()
@@ -322,10 +388,20 @@ class Voz:
         self.audios = asyncio.Queue(maxsize=1)
         self.geracao = 0              # muda quando mandam calar
         self.fim_da_fala = None
+        self.modo = None              # "en": só inglês, até o usuário pedir português
+        self.usuario_en = False       # a última fala do usuário foi em inglês
         self.dizendo = ""
         self.ditos = deque(maxlen=4)  # (fim, texto) das falas recém-tocadas
         self.tarefas = [asyncio.create_task(self._sintetizador()),
                         asyncio.create_task(self._tocador())]
+
+    def idioma_da_frase(self, frase):
+        """Idioma da voz para esta frase: inglês de verdade sai com fonemas ingleses."""
+        if self.modo == "en" or eh_ingles(frase):
+            return "en-us"
+        if self.usuario_en and not tem_cara_de_portugues(frase):
+            return "en-us"
+        return "pt-br"
 
     def falar(self, texto):
         texto = limpar_para_voz(texto)
@@ -351,6 +427,13 @@ class Voz:
     async def _gravar(self, texto, destino):
         import edge_tts
         parcial = destino.with_suffix(".parcial")
+        if KOKORO:
+            try:
+                await asyncio.to_thread(kokoro_voz.gravar_mp3, texto, idioma_do(texto), destino)
+                return destino
+            except Exception:
+                logging.exception("Falha ao gravar frase com a Kokoro")
+                return None
         for tentativa in (1, 2):
             try:
                 if normalizar(texto) in AMBIGUAS:
@@ -369,11 +452,13 @@ class Voz:
         """Caminho em disco se for uma frase pronta, senão None."""
         for frase in FRASES_PRONTAS:
             if normalizar(frase) == normalizar(texto):
-                return PASTA_FRASES / f"{VOZ}{VELOCIDADE}-{normalizar(frase).replace(' ', '-')}.mp3"
+                return PASTA_FRASES / f"{NOME_VOZ}-{normalizar(frase).replace(' ', '-')}.mp3"
         return None
 
     async def preparar(self):
         PASTA_FRASES.mkdir(exist_ok=True)
+        if KOKORO:
+            await asyncio.to_thread(kokoro_voz.carregar)
         await asyncio.gather(*(self._gravar(f, self._pronta(f)) for f in FRASES_PRONTAS
                                if not self._pronta(f).exists()))
 
@@ -391,10 +476,16 @@ class Voz:
                 if pronta and pronta.exists():
                     audio = pronta
                 else:
-                    fluxo = Fluxo(texto, VOZ, VELOCIDADE)
+                    fluxo = (FluxoKokoro(texto, self.idioma_da_frase) if KOKORO
+                             else Fluxo(texto, voz_do(texto), VELOCIDADE))
                     # Se mandarem calar, abandona a geração em vez de esperar o serviço.
                     while not fluxo.chegou.is_set() and itens[-1][0] == self.geracao:
                         await asyncio.sleep(0.02)
+                    if KOKORO and not fluxo.ok and itens[-1][0] == self.geracao:
+                        logging.warning("Kokoro sem som: usando a voz da Microsoft")
+                        fluxo = Fluxo(texto, voz_do(texto), VELOCIDADE)
+                        while not fluxo.chegou.is_set() and itens[-1][0] == self.geracao:
+                            await asyncio.sleep(0.02)
                     if fluxo.ok:
                         audio = fluxo
                     else:
@@ -452,11 +543,14 @@ def mandou_parar(ouvido, dito):
     ditas = set(normalizar(dito).split())
     if FORTES & set(palavras) - ditas:
         return True
+    for palavra in palavras:      # grudado: "paramix"
+        if palavra[:4] in ("para", "pare") and palavra[4:] in VARIANTES_NOME:
+            return True
     for posicao, palavra in enumerate(palavras):
         # "para" é comum demais: só vale sozinha ou seguida de "claude", "aí", "agora".
         if palavra in ("para", "parar") and (
                 len(palavras) == 1
-                or palavras[posicao + 1:posicao + 2] in [["ai"], ["agora"], *([n] for n in config.NOMES)]):
+                or palavras[posicao + 1:posicao + 2] in [["ai"], ["agora"], *([n] for n in VARIANTES_NOME)]):
             if not (len(palavras) == 1 and palavra in ditas):
                 return True
     return False
@@ -671,10 +765,10 @@ def pede_modo_jogo(texto):
     return bool(PEDE_MODO_JOGO.fullmatch(normalizar(texto)))
 
 
-def com_data(texto):
+def com_data(texto, nota=""):
     """Informa data e hora junto do pedido, para o Claude não precisar de ferramenta."""
     agora = datetime.now()
-    return (f"[Agora: {DIAS[agora.weekday()]}, {agora:%d/%m/%Y %H:%M}. "
+    return (f"[Agora: {DIAS[agora.weekday()]}, {agora:%d/%m/%Y %H:%M}. {nota}"
             f"Informação automática.]\n{texto}")
 
 
@@ -824,6 +918,20 @@ class Conversa:
 
     def uso_total(self):
         return somar_uso(self.uso_anterior, self.uso_sessao, self.uso_atendente)
+
+    def nota_de_voz(self, pedido=""):
+        """Avisa o Claude quando o usuário pede para falar só em inglês (e quando volta)."""
+        pedido = normalizar(pedido)
+        if re.match(r"(como|qual|o que|quem|quando|onde|por que|porque|que )", pedido):
+            pedido = ""          # pergunta sobre idiomas não troca o modo
+        if PEDE_PORTUGUES.search(pedido):
+            self.voz.modo = None
+        elif PEDE_INGLES.search(pedido):
+            self.voz.modo = "en"
+        self.voz.usuario_en = self.transcritor.idioma == "en"
+        if self.voz.modo == "en":
+            return "Modo inglês: responda somente em inglês simples e natural, até pedirem português. "
+        return ""
 
     def recado(self, pergunta):
         """O que o Claude não viu: respostas dadas pelo programa e o uso de tokens."""
@@ -1081,7 +1189,7 @@ class Conversa:
         self.negado = False
         await self.ajustar(cliente, pergunta)
         marcar("enviado")
-        await cliente.query(com_data(pergunta) + self.recado(pergunta))
+        await cliente.query(com_data(pergunta, self.nota_de_voz(pergunta)) + self.recado(pergunta))
         self.gerando = True
         self.interruptor.ligar()
         vigia = asyncio.create_task(self._vigiar(cliente))
@@ -1097,7 +1205,8 @@ class Conversa:
                     marcar("bloco", tipo=tipo)
                     # Vai agir no PC e ainda não disse nada: avisa que ouviu.
                     if tipo == "tool_use" and not falou:
-                        self.voz.falar("Um momento.")
+                        self.voz.falar("One moment." if self.transcritor.idioma == "en" or self.voz.modo == "en"
+                                       else "Um momento.")
                         falou = True
                 if evento.get("type") == "content_block_delta":
                     pendente += evento["delta"].get("text", "")
@@ -1354,6 +1463,7 @@ async def principal(saudar=None):
         mic = Microfone()
         transcritor = Transcritor()
         mic.parcial = transcritor.adiantar
+        mic.idioma = lambda: transcritor.idioma
         interruptor = Interruptor(mic, transcritor, voz)
         conversa = Conversa(voz, mic, transcritor, interruptor)
         conversa.saudar = saudar

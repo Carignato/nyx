@@ -16,6 +16,7 @@ __pycache__/
 assistente/model/
 assistente/whisper/
 assistente/frases/
+assistente/kokoro/
 assistente/*.mp3
 *.parcial
 

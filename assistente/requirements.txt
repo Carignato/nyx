@@ -7,6 +7,8 @@ truststore==0.10.5
 playwright==1.65.2
 sounddevice==0.5.6
 av==19.0.2
+# Voz local opcional: precisa dos arquivos do modelo em assistente/kokoro/ (veja o README)
+kokoro-onnx==0.6.1
 numpy==2.5.5
 
 # GPU NVIDIA (sem ela o Whisper usa a CPU com o modelo "small")
