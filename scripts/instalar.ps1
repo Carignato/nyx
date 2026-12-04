@@ -1,7 +1,8 @@
 # Prepara o assistente: ambiente Python, modelos de voz e a saudacao.
 # Uso: powershell -ExecutionPolicy Bypass -File scripts\instalar.ps1
-# O instalador grafico passa -Nome, -Tratamento ("-" = nenhum) e -ComoSoa.
-param([string]$Nome, [string]$Tratamento, [string]$ComoSoa)
+# O instalador grafico passa -Nome, -Tratamento ("-" = nenhum), -ComoSoa e -Voz
+# (kokoro, microsoft ou mista).
+param([string]$Nome, [string]$Tratamento, [string]$ComoSoa, [string]$Voz = 'kokoro')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ProgressPreference = 'SilentlyContinue'      # a barra deixa o download muito lento
@@ -37,12 +38,26 @@ foreach ($versao in 'large-v3-turbo', 'small') {
     Conferir "modelo Whisper $versao"
 }
 
+# Voz local Kokoro (cerca de 350 MB): so para as escolhas kokoro e mista.
+if ($Voz -in 'kokoro', 'mista') {
+    Write-Host 'Baixando a voz local Kokoro (cerca de 350 MB)...'
+    Push-Location $base
+    & $python -c "import system_certs, kokoro_voz; kokoro_voz.baixar()"
+    $codigo = $LASTEXITCODE
+    Pop-Location
+    if ($codigo) {
+        # Sem a Kokoro o assistente fala com a voz da Microsoft; da para baixar depois no Painel.
+        Write-Host 'Nao consegui baixar a Kokoro; usando a voz da Microsoft por enquanto.'
+        $Voz = 'microsoft'
+    }
+}
+
 # Nome do assistente, como chamar o usuario e a saudacao falada.
 Write-Host ''
 $env:PYTHONIOENCODING = 'utf-8'
 if ($Nome) {
     if ($Tratamento -eq '-') { $Tratamento = '' }
-    & $python (Join-Path $base 'configurar.py') "--nome=$Nome" "--tratamento=$Tratamento" "--variacoes=$ComoSoa"
+    & $python (Join-Path $base 'configurar.py') "--nome=$Nome" "--tratamento=$Tratamento" "--variacoes=$ComoSoa" "--voz=$Voz"
 } else {
     & $python (Join-Path $base 'configurar.py')
 }

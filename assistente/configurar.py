@@ -88,21 +88,33 @@ def perguntar(conhece):
         print(problema)
 
 
-def gravar(nome, tratamento, variacoes, chamados, arquivo=config.ARQUIVO):
+def gravar(nome, tratamento, variacoes, chamados, arquivo=config.ARQUIVO, voz=None):
+    """Grava a configuração. `voz` None mantém a escolha atual (kokoro, microsoft ou mista)."""
     arquivo.parent.mkdir(parents=True, exist_ok=True)
+    atual = config.carregar(arquivo)
+    escolha = (voz or atual.get("voz") or config.PADRAO["voz"]).strip().lower()
+    if escolha not in config.MOTORES_VOZ:
+        escolha = config.PADRAO["voz"]
     arquivo.write_text(json.dumps(
         {"nome": nome, "tratamento": tratamento, "variacoes": variacoes,
-         "chamados": chamados},
+         "chamados": chamados, "voz": escolha},
         ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-async def gerar_saudacao(tratamento):
-    """O texto da saudação é enviado ao serviço de voz da Microsoft."""
-    import edge_tts
+async def gerar_saudacao(tratamento, voz=None):
+    """Grava resposta.mp3. Com a voz Kokoro fica tudo no PC; com a Microsoft, o texto da
+    saudação é enviado ao serviço de voz dela."""
     vocativo = f" {tratamento}" if tratamento else ""
+    texto = f"Olá{vocativo}, o que deseja?"
+    destino = PASTA / "resposta.mp3"
+    import kokoro_voz
+    if (voz or config.carregar().get("voz")) == "kokoro" and kokoro_voz.disponivel():
+        await asyncio.to_thread(kokoro_voz.gravar_mp3, texto, "pt-br", destino)
+        return
+    import edge_tts
     parcial = PASTA / "resposta.parcial"
-    await edge_tts.Communicate(f"Olá{vocativo}, o que deseja?", VOZ).save(str(parcial))
-    parcial.replace(PASTA / "resposta.mp3")
+    await edge_tts.Communicate(texto, VOZ).save(str(parcial))
+    parcial.replace(destino)
 
 
 def principal(argumentos=None):
@@ -110,6 +122,7 @@ def principal(argumentos=None):
     opcoes.add_argument("--nome")
     opcoes.add_argument("--tratamento")
     opcoes.add_argument("--variacoes", default="")
+    opcoes.add_argument("--voz", choices=config.MOTORES_VOZ)
     pedido = opcoes.parse_args(argumentos)
     conhece = vocabulario()
     if conhece is None:
@@ -130,7 +143,7 @@ def principal(argumentos=None):
     chamados = [f.lower() for f in [nome, *variacoes] if conhecida(f, conhece)]
     if conhece is None and nome.lower() == config.PADRAO['nome'].lower():
         chamados = config.PADRAO['chamados']
-    gravar(nome, tratamento, variacoes, chamados)
+    gravar(nome, tratamento, variacoes, chamados, voz=pedido.voz)
     asyncio.run(gerar_saudacao(tratamento))
     print(f'\nSalvo. Chame com "Olá {nome}".')
     print("Se o assistente já estiver aberto, reinicie o Windows ou o processo nyx.py.")

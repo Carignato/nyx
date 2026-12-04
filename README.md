@@ -170,7 +170,8 @@ Para usar o Obscura e o Firecrawl também no Claude Code digitado:
 |---|---|
 | Áudio do microfone | Fica no PC |
 | Texto do pedido, telas, páginas e resultados de conectores | Anthropic |
-| Texto das respostas faladas | Microsoft (voz `edge-tts`) |
+| Texto das respostas faladas | Microsoft (voz `edge-tts`), só nas vozes Microsoft e mista; com a Kokoro fica no PC |
+| O que você conta na entrevista "Faça a Nyx te conhecer" | Arquivo `sobre_mim.md` no PC; o texto vai à Anthropic junto com as conversas |
 | Senha falada | Fica no PC |
 
 Conectores que você adicionar podem enviar dados a outros serviços.
@@ -244,7 +245,8 @@ O instalador cria o atalho **Nyx** na área de trabalho (abre o Painel do Nyx) e
 | Conectar mensagens | WhatsApp, Teams, Facebook e Gmail, com teste de envio que confere se a mensagem saiu |
 | Parear celular | Pareia e espelha um Android (scrcpy) |
 | Criar senha falada | Cadastra ou troca a senha e testa pela voz |
-| Nome e tratamento | Como o assistente se chama e como ele chama você |
+| Nome, tratamento e voz | Como o assistente se chama, como ele chama você e qual voz usa |
+| Faça a Nyx te conhecer | Entrevista opcional por voz: a Nyx pergunta sobre você e guarda as respostas |
 | Adicionar conectores | Liga conectores MCP extras |
 
 Todas as janelas seguem o visual do instalador. Os `.cmd` antigos continuam funcionando e
@@ -252,20 +254,34 @@ só abrem a janela correspondente.
 
 ## Voz
 
-A voz padrão é feminina e brasileira, a Thalita da Microsoft (`pt-BR-ThalitaMultilingualNeural`).
-Para trocar, altere `VOZ` em `assistente\conversa.py` e em
-`assistente\configurar.py`, abra **Nyx > Nome e tratamento** e reinicie.
+Há três vozes, escolhidas no instalador (página **Voz**) e trocáveis depois em
+**Painel do Nyx > Nome, tratamento e voz** ou falando ("troque para a voz da Microsoft",
+"usa a voz Kokoro", "quero a voz mista"):
+
+| Voz | Como é |
+|---|---|
+| Kokoro (padrão) | Local, sem internet. Português com leve sotaque americano |
+| Microsoft | Online, a Thalita (`pt-BR-ThalitaMultilingualNeural`). Mais natural em português |
+| Mista | Português na Microsoft e inglês na Kokoro |
+
+A escolha fica em `%LOCALAPPDATA%\Nyx\config.json` (`"voz"`).
 
 ### Voz local opcional (Kokoro)
 
-Com os dois arquivos do modelo em `assistente\kokoro\`, a voz passa a ser gerada no próprio PC
-(CPU, sem rede, cerca de 400 MB de RAM). Sem eles, nada muda: continua a voz da Microsoft.
-Se a Kokoro falhar, a Microsoft assume na hora.
+Com os dois arquivos do modelo em `assistente\kokoro\`, a voz é gerada no próprio PC
+(CPU, sem rede, cerca de 400 MB de RAM). O instalador baixa os arquivos (cerca de 350 MB)
+quando você escolhe Kokoro ou Mista; trocar para ela depois também baixa. Sem eles, o Nyx
+usa a voz da Microsoft. Se a Kokoro falhar, a Microsoft assume na hora.
 
-```
-pip install kokoro-onnx
-# baixe kokoro-v1.0.onnx e voices-v1.0.bin (release model-files-v1.0 de thewh1teagle/kokoro-onnx)
-```
+### Faça a Nyx te conhecer
+
+Botão opcional na última página do instalador e no Painel. A Nyx abre uma conversa por voz
+(em português, voz da Microsoft) e pergunta nome, como você quer ser chamado, trabalho,
+gostos, rotina e como prefere que ela fale. Diga "pular" para passar uma pergunta e "pare"
+para encerrar. Nessa conversa ela não tem terminal, navegador nem arquivos: só anota. As
+respostas ficam em `%LOCALAPPDATA%\Nyx\sobre_mim.md` e as conversas normais passam a usá-las.
+Apague o arquivo para ela esquecer tudo. Ela não pede nem anota senhas, documentos, cartões ou
+endereço.
 
 ### Inglês
 

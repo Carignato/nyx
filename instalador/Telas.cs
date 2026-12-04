@@ -60,6 +60,14 @@ static class Api
     // the command line.
     public static Task<Dictionary<string, object>> Call(string root, string[] args, object input)
     {
+        return Call(root, args, input, null);
+    }
+
+    // `onEvent` receives each stdout line that starts with "@" (without the "@"), while the
+    // command is still running; the window uses it to say "speak now".
+    public static Task<Dictionary<string, object>> Call(string root, string[] args, object input,
+                                                        Action<string> onEvent)
+    {
         return Task.Run(delegate
         {
             var python = Path.Combine(root, @"assistente\venv\Scripts\python.exe");
@@ -90,7 +98,17 @@ static class Api
                     if (input != null)
                         process.StandardInput.Write(new JavaScriptSerializer().Serialize(input));
                     process.StandardInput.Close();
-                    string output = process.StandardOutput.ReadToEnd();
+                    var all = new StringBuilder();
+                    string text;
+                    while ((text = process.StandardOutput.ReadLine()) != null)
+                    {
+                        if (text.StartsWith("@"))
+                        {
+                            if (onEvent != null) onEvent(text.Substring(1).Trim());
+                        }
+                        else all.AppendLine(text);
+                    }
+                    string output = all.ToString();
                     process.WaitForExit();
                     lock (running) running.Remove(process);
                     string last = "";
@@ -161,8 +179,9 @@ static class Telas
         return Path.Combine(root, @"assistente\venv\Scripts\pythonw.exe");
     }
 
-    // True when a Python process is running this installation's nyx.py.
-    public static bool IsRunning()
+    // True when a Python process is running this installation's nyx.py (or, with `marker`,
+    // any Python process whose command line contains it, e.g. "--conhecer").
+    public static bool IsRunning(string marker = "nyx.py")
     {
         try
         {
@@ -172,7 +191,7 @@ static class Telas
                 foreach (ManagementObject process in search.Get())
                 {
                     var line = process["CommandLine"] as string;
-                    if (line != null && line.IndexOf("nyx.py", StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (line != null && line.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0)
                         return true;
                 }
         }
@@ -195,6 +214,28 @@ static class Telas
         }
         catch (Exception error) { return error.Message; }
         return "Nyx iniciado. Em alguns segundos, diga \"Olá " + AssistantName() + "\".";
+    }
+
+    // "Faça a Nyx te conhecer": opens the voice interview (conversa.py --conhecer). Returns a
+    // sentence to show the user; `ok` tells whether it started.
+    public static string StartInterview(string root, out bool ok)
+    {
+        ok = false;
+        if (IsRunning("--conhecer"))
+            return AssistantName() + " já está conversando com você. Responda em voz alta.";
+        var python = Pythonw(root);
+        if (!File.Exists(python))
+            return "Não achei o assistente instalado em " + root + ". Rode o instalador de novo.";
+        try
+        {
+            Process.Start(new ProcessStartInfo(python, "conversa.py --conhecer")
+                          { UseShellExecute = false,
+                            WorkingDirectory = Path.Combine(root, "assistente") });
+        }
+        catch (Exception error) { return error.Message; }
+        ok = true;
+        return AssistantName() + " vai começar a falar em alguns segundos. Responda em voz "
+               + "alta; para parar, diga \"pare\".";
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -616,10 +657,21 @@ class PasswordForm : NyxDialog
     async void TestByVoice()
     {
         SetBusy(true);
-        Say(status, "Carregando o reconhecimento de voz... Quando ele ouvir, diga a senha "
-                     + "(até 8 segundos).", Theme.Accent);
-        var answer = await Api.Call(Root, new[] { "senha-testar" }, null);
+        var normalFont = status.Font;
+        Say(status, "⏳ Carregando o reconhecimento de voz... AINDA NÃO FALE. Espere o aviso "
+                     + "verde \"FALE AGORA\" (e um bipe).", Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "senha-testar" }, null, delegate(string ev)
+        {
+            if (ev != "gravando" || IsDisposed) return;
+            BeginInvoke(new Action(delegate
+            {
+                status.Font = new Font(normalFont.FontFamily, 13f, FontStyle.Bold);
+                Say(status, "🎤 FALE AGORA!\r\nDiga a senha em voz alta. Você tem 8 segundos.",
+                    Theme.Success);
+            }));
+        });
         if (IsDisposed) return;
+        status.Font = normalFont;
         SetBusy(false);
         if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
         var heard = Api.Text(answer, "ouvido");
@@ -751,13 +803,15 @@ class ConnectorsForm : NyxDialog
 class NameForm : NyxDialog
 {
     TextBox name, address, sounds;
+    ComboBox voice;
     Label status;
     Button save;
+    static readonly string[] VoiceIds = { "kokoro", "microsoft", "mista" };
 
     public NameForm(string root)
-        : base(root, "Nome e tratamento", "Nome e tratamento",
-               "Como o assistente se chama e como ele chama você. Depois de salvar, reinicie "
-               + "o Nyx.")
+        : base(root, "Nome, tratamento e voz", "Nome, tratamento e voz",
+               "Como o assistente se chama, como ele chama você e com que voz ele fala. Depois "
+               + "de salvar, reinicie o Nyx.")
     {
         Page.Controls.Add(Theme.Label("Nome do assistente:", 0, 112, 190, 24, Theme.Text));
         name = Theme.Input(200, 109, 300);
@@ -770,10 +824,16 @@ class NameForm : NyxDialog
         Page.Controls.Add(Theme.Label("Só se o nome não for reconhecido: escreva como ele soa em "
             + "português, com palavras comuns separadas por vírgula.", 200, 238, 370, 44,
             Theme.Muted));
-        save = Theme.PrimaryButton("Salvar", 0, 300, 140);
+        Page.Controls.Add(Theme.Label("Voz do assistente:", 0, 292, 190, 24, Theme.Text));
+        voice = Theme.Combo(200, 289, 300, "Kokoro (local, sem internet)",
+                            "Microsoft (online, mais natural)",
+                            "Mista (português Microsoft, inglês Kokoro)");
+        Page.Controls.Add(Theme.Label("Kokoro baixa cerca de 350 MB na primeira vez.", 200, 322,
+                                      370, 20, Theme.Muted));
+        save = Theme.PrimaryButton("Salvar", 0, 360, 140);
         save.Click += delegate { Save(); };
-        status = Theme.Label("", 0, 350, 575, 80, Theme.Muted);
-        Page.Controls.AddRange(new Control[] { name, address, sounds, save, status });
+        status = Theme.Label("", 0, 405, 575, 70, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { name, address, sounds, voice, save, status });
         Finish();
         Shown += async delegate
         {
@@ -782,6 +842,8 @@ class NameForm : NyxDialog
             name.Text = Api.Text(answer, "nome");
             address.Text = Api.Text(answer, "tratamento");
             sounds.Text = Api.Text(answer, "variacoes");
+            int index = Array.IndexOf(VoiceIds, Api.Text(answer, "voz"));
+            voice.SelectedIndex = index < 0 ? 0 : index;
         };
     }
 
@@ -790,9 +852,12 @@ class NameForm : NyxDialog
         var input = new Dictionary<string, object> {
             { "nome", name.Text.Trim() },
             { "tratamento", address.Text.Trim().Length == 0 ? "-" : address.Text.Trim() },
-            { "variacoes", sounds.Text.Trim() } };
+            { "variacoes", sounds.Text.Trim() },
+            { "voz", VoiceIds[Math.Max(0, voice.SelectedIndex)] } };
         save.Enabled = false;
-        Say(status, "Salvando e gerando a saudação...", Theme.Accent);
+        Say(status, "Salvando e gerando a saudação... Se a Kokoro ainda não estiver neste PC, "
+                     + "ela é baixada agora (cerca de 350 MB): pode levar alguns minutos.",
+            Theme.Accent);
         var answer = await Api.Call(Root, new[] { "config-gravar" }, input);
         if (IsDisposed) return;
         save.Enabled = true;

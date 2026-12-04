@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Painel do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 static class PanelProgram
 {
@@ -130,15 +130,26 @@ class ControlPanel : Form
         start = AddStep(page, 300, "5. Iniciar agora", "Liga o assistente e fica esperando o "
             + "chamado.", delegate { StartAssistant(); });
 
-        page.Controls.Add(new Label { Bounds = new Rectangle(0, 350, 575, 1),
+        page.Controls.Add(new Label { Bounds = new Rectangle(0, 340, 575, 1),
                                       BackColor = Color.FromArgb(48, 60, 88) });
-        var connectors = Theme.Button("Adicionar conectores", 0, 362, 190);
+        var connectors = Theme.Button("Adicionar conectores", 0, 350, 180);
         connectors.Click += delegate { Telas.Open(this, "conectores", root); };
-        var nameButton = Theme.Button("Nome e tratamento", 200, 362, 180);
+        var nameButton = Theme.Button("Nome, tratamento e voz", 190, 350, 205);
         nameButton.Click += delegate { Telas.Open(this, "nome", root); };
-        var folder2 = Theme.Button("Abrir a pasta", 390, 362, 185);
+        var folder2 = Theme.Button("Abrir a pasta", 405, 350, 170);
         folder2.Click += delegate { Launch("explorer.exe", "\"" + root + "\"", null); };
-        autostart = Theme.Check("Iniciar o Nyx junto com o Windows", 0, 408, 420);
+        var getToKnow = Theme.Button("Faça a Nyx te conhecer", 0, 390, 250);
+        var getToKnowHint = Theme.Label("Opcional: ela pergunta sobre você por voz.", 260, 397,
+                                        315, 24, Theme.Muted);
+        getToKnow.Click += delegate
+        {
+            bool ok;
+            var message = Telas.StartInterview(root, out ok);
+            MessageBox.Show(this, message, Text, MessageBoxButtons.OK,
+                            ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        };
+        page.Controls.AddRange(new Control[] { getToKnow, getToKnowHint });
+        autostart = Theme.Check("Iniciar o Nyx junto com o Windows", 0, 432, 420);
         autostart.CheckedChanged += delegate
         {
             if (loadingAutostart) return;
@@ -146,8 +157,8 @@ class ControlPanel : Form
             catch (Exception error) { MessageBox.Show(this, error.Message, Text); }
         };
         page.Controls.AddRange(new Control[] { connectors, nameButton, folder2, autostart });
-        page.Controls.Add(Theme.Label("Os atalhos do Nyx estão no menu Iniciar e na área de "
-            + "trabalho. Conectores extras: qualquer servidor MCP.", 0, 440, 575, 36, Theme.Muted));
+        page.Controls.Add(Theme.Label("Dica: digite \"nyx\" no menu Iniciar do Windows para abrir este painel.", 0, 460, 575, 36,
+            Theme.Muted));
         Controls.Add(page);
 
         var close = Theme.PrimaryButton("Fechar", 736, 508, 100);

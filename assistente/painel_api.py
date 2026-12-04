@@ -141,6 +141,13 @@ def cmd_senha_testar():
     import conversa
     mic, transcritor = conversa.Microfone(), conversa.Transcritor()
     transcritor.pronto.wait()
+    # O painel mostra "FALE AGORA" ao ler esta linha; o bipe avisa também por som.
+    print("@gravando", flush=True)
+    try:
+        import winsound
+        winsound.Beep(880, 180)
+    except Exception:
+        pass
     pcm = mic.gravar(8)
     if pcm is None:
         return {"ouvido": "", "confere": False}
@@ -206,8 +213,10 @@ def cmd_conectores_remover(nome):
 # --- nome e tratamento ----------------------------------------------------------------
 def cmd_config_ler():
     atual = config.carregar()
+    import kokoro_voz
     return {"nome": atual["nome"], "tratamento": atual["tratamento"],
-            "variacoes": ", ".join(atual["variacoes"])}
+            "variacoes": ", ".join(atual["variacoes"]), "voz": config.VOZ_MOTOR,
+            "kokoro_baixada": kokoro_voz.disponivel()}
 
 
 def cmd_config_gravar(dados):
@@ -227,10 +236,21 @@ def cmd_config_gravar(dados):
     chamados = [f.lower() for f in [nome, *variacoes] if configurar.conhecida(f, conhece)]
     if conhece is None and nome.lower() == config.PADRAO["nome"].lower():
         chamados = config.PADRAO["chamados"]
-    configurar.gravar(nome, tratamento, variacoes, chamados)
+    voz = str(dados.get("voz", "")).strip().lower() or None
+    if voz is not None and voz not in config.MOTORES_VOZ:
+        raise ErroConector("Voz desconhecida. Use kokoro, microsoft ou mista.")
     aviso = ""
+    if voz in ("kokoro", "mista"):
+        import kokoro_voz
+        try:
+            kokoro_voz.baixar()     # cerca de 350 MB, só na primeira vez
+        except Exception as erro:
+            raise ErroConector("Não consegui baixar a voz local Kokoro "
+                               f"({erro.__class__.__name__}). Veja a internet e tente de novo. "
+                               "Nada foi alterado.")
+    configurar.gravar(nome, tratamento, variacoes, chamados, voz=voz)
     try:
-        asyncio.run(configurar.gerar_saudacao(tratamento))
+        asyncio.run(configurar.gerar_saudacao(tratamento, voz))
     except Exception as erro:       # sem rede: o nome já foi salvo
         aviso = f"Salvo, mas não consegui gerar a saudação falada ({erro.__class__.__name__})."
     return {"aviso": aviso}

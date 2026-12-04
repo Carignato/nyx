@@ -40,6 +40,7 @@ import web
 from tempos import marcar
 from terminal import Terminal
 import kokoro_voz
+import perfil
 from fluxo import (AMBIGUAS, Fluxo, FluxoKokoro, gravar_em_contexto, sem_cortar,
                    tocar_fluxo)
 from nyx import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
@@ -82,9 +83,48 @@ def tem_cara_de_portugues(frase):
 def idioma_do(texto):
     return "en-us" if eh_ingles(texto) else "pt-br"
 VELOCIDADE = "+8%"                # fala menos arrastada
-# Voz local Kokoro (opcional); sem os arquivos do modelo, usa a voz da Microsoft.
-KOKORO = kokoro_voz.disponivel()
-NOME_VOZ = f"kokoro-{kokoro_voz.VOZ}-{kokoro_voz.VELOCIDADE}" if KOKORO else f"{VOZ}{VELOCIDADE}"
+# Motor da voz (config.json, "voz"): kokoro, microsoft ou mista (português na Microsoft e
+# inglês na Kokoro). Sem os arquivos do modelo local, tudo sai na voz da Microsoft.
+def aplicar_motor(motor):
+    """Define o motor da voz. Pode ser chamada de novo quando o usuário pede outra voz."""
+    global MOTOR, KOKORO_PRONTA, KOKORO, KOKORO_CARREGAR, NOME_VOZ
+    MOTOR = motor
+    KOKORO_PRONTA = kokoro_voz.disponivel()
+    KOKORO = KOKORO_PRONTA and MOTOR == "kokoro"        # frases prontas e fala toda local
+    KOKORO_CARREGAR = KOKORO_PRONTA and MOTOR in ("kokoro", "mista")
+    NOME_VOZ = (f"kokoro-{kokoro_voz.VOZ}-{kokoro_voz.VELOCIDADE}" if KOKORO
+                else f"{VOZ}{VELOCIDADE}")
+
+
+aplicar_motor(config.VOZ_MOTOR)
+CONHECER = "--conhecer" in sys.argv      # entrevista "faça a Nyx te conhecer"
+if CONHECER:
+    aplicar_motor("microsoft")           # as perguntas saem na voz da Microsoft
+FIM_ENTREVISTA = config.com_tratamento(
+    "Tudo bem, paramos por aqui. Obrigada por me contar. Quando quiser continuar, abra o "
+    "Faça a Nyx te conhecer no Painel do Nyx")
+FRASE_MOTOR = {"kokoro": "Pronto, agora falo com a voz local Kokoro.",
+               "microsoft": "Pronto, agora falo com a voz da Microsoft.",
+               "mista": "Pronto, voz mista: português na Microsoft e inglês na Kokoro."}
+
+
+def pedido_de_voz(texto):
+    """"Troque para a voz da Microsoft": devolve kokoro, microsoft, mista ou None."""
+    t = normalizar(texto)
+    if len(t.split()) > 16 or re.match(r"(como|qual|o que|quem|quando|onde|por que|porque|que )", t):
+        return None
+    if not re.search(r"\b(tro[cq]\w*|mud\w*|us[ae]\w*|volt\w*|coloc\w*|pon[hg]\w*|quero|passa\w*|"
+                     r"escolh\w*|prefiro|ativ\w*|bota\w*|fal[ae]\w*)\b", t):
+        return None
+    voz = re.search(r"\bvoz\b", t)
+    if voz and re.search(r"\b(mist[ao]|misturad[ao])\b", t):
+        return "mista"
+    if re.search(r"\bmicro ?soft\w*|\bthalita\b", t) or (voz and re.search(r"\b(online|nuvem)\b", t)):
+        return "microsoft"
+    if re.search(r"\b(k|c)o(k|c)o ?r[oua]\b", t) or (
+            voz and re.search(r"\b(local|offline|kok\w*|coc\w*)\b", t)):
+        return "kokoro"
+    return None
 # Nível do pedido -> (modelo, esforço). Opus gasta mais: só quando o usuário pede.
 # A conversa abre em NORMAL: Haiku com esforço médio.
 NIVEIS = {"RAPIDO": ("haiku", "medium"), "NORMAL": ("haiku", "medium"),
@@ -457,7 +497,7 @@ class Voz:
 
     async def preparar(self):
         PASTA_FRASES.mkdir(exist_ok=True)
-        if KOKORO:
+        if KOKORO_CARREGAR:
             await asyncio.to_thread(kokoro_voz.carregar)
         await asyncio.gather(*(self._gravar(f, self._pronta(f)) for f in FRASES_PRONTAS
                                if not self._pronta(f).exists()))
@@ -476,12 +516,14 @@ class Voz:
                 if pronta and pronta.exists():
                     audio = pronta
                 else:
-                    fluxo = (FluxoKokoro(texto, self.idioma_da_frase) if KOKORO
+                    # Mista: só o que sai em inglês usa a Kokoro.
+                    local = KOKORO or (KOKORO_CARREGAR and self.idioma_da_frase(texto) == "en-us")
+                    fluxo = (FluxoKokoro(texto, self.idioma_da_frase) if local
                              else Fluxo(texto, voz_do(texto), VELOCIDADE))
                     # Se mandarem calar, abandona a geração em vez de esperar o serviço.
                     while not fluxo.chegou.is_set() and itens[-1][0] == self.geracao:
                         await asyncio.sleep(0.02)
-                    if KOKORO and not fluxo.ok and itens[-1][0] == self.geracao:
+                    if local and not fluxo.ok and itens[-1][0] == self.geracao:
                         logging.warning("Kokoro sem som: usando a voz da Microsoft")
                         fluxo = Fluxo(texto, voz_do(texto), VELOCIDADE)
                         while not fluxo.chegou.is_set() and itens[-1][0] == self.geracao:
@@ -537,6 +579,11 @@ def e_ordem_de_parar(texto):
             and bool(set(palavras) & PALAVRAS_PARAR))
 
 
+def e_pare(texto):
+    """Só "pare" ou "parar" encerram a entrevista; "chega" e "para" o Whisper entende mal."""
+    return bool({"pare", "parar"} & set(normalizar(texto).split()))
+
+
 def mandou_parar(ouvido, dito):
     """Procura a ordem no que o microfone captou enquanto a voz dizia `dito`."""
     palavras = normalizar(ouvido).split()
@@ -572,6 +619,7 @@ class Interruptor:
         self.recentes = deque(maxlen=int(JANELA_PARAR * TAXA / BLOCO))
         self.ativo = threading.Event()
         self.disparou = threading.Event()
+        self.ouvido_parar = ""        # última fala que mandou parar (a entrevista só encerra com "pare")
         self.reiniciar = False
         if mic:
             mic.copia = self.fila
@@ -599,7 +647,10 @@ class Interruptor:
             texto = json.loads(self.rec.Result())["text"]
         else:
             texto = json.loads(self.rec.PartialResult())["partial"]
-        return bool(PARAR.search(texto))
+        achou = bool(PARAR.search(texto))
+        if achou:
+            self.ouvido_parar = texto
+        return achou
 
     def _vigiar(self):
         tecla = ctypes.windll.user32.GetAsyncKeyState
@@ -627,6 +678,7 @@ class Interruptor:
         ouvido = self.transcritor.texto(pcm, rapido=True)
         if ouvido and mandou_parar(ouvido, dito):
             logging.info("Ouvi %r por cima da fala", ouvido)
+            self.ouvido_parar = ouvido
             return True
         if ouvido:                      # para descobrir por que um "pare" não pegou
             logging.info("Por cima ouvi %r (não é ordem de parar)", ouvido)
@@ -1119,6 +1171,23 @@ class Conversa:
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
         self.navegador = Navegador()
         self.celular = Celular()
+        if CONHECER:
+            # Entrevista: sem terminal, navegador nem arquivos; só a ferramenta de anotar.
+            return ClaudeAgentOptions(
+                model=NIVEIS["NORMAL"][0],
+                effort=NIVEIS["NORMAL"][1],
+                cwd=str(Path.home()),
+                system_prompt=(PASTA / "conhecer_regras.md").read_text(encoding="utf-8")
+                              .replace("{IDENTIDADE}", config.identidade())
+                              .replace("{SOBRE_MIM}", perfil.para_a_conversa()),
+                tools=[], skills=[], setting_sources=[], strict_mcp_config=True,
+                mcp_servers={"perfil": perfil.servidor()},
+                allowed_tools=["mcp__perfil__anotar"],
+                extra_args={"no-session-persistence": None},
+                env={"ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"},
+                permission_mode="default",
+                include_partial_messages=True,
+            )
         extras, self.confirmar, _ = conectores.carregar()
         mensagens = self.mensagens.servidor()
         if mensagens:
@@ -1133,7 +1202,8 @@ class Conversa:
             # Instruções próprias no lugar das do Claude Code, e só as ferramentas usadas.
             system_prompt=(PASTA / "voz_regras.md").read_text(encoding="utf-8")
                           .replace("{PASTA}", str(PASTA))
-                          .replace("{IDENTIDADE}", config.identidade()),
+                          .replace("{IDENTIDADE}", config.identidade())
+                          .replace("{SOBRE_MIM}", perfil.para_a_conversa()),
             tools=["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"],
             skills=[],
             # A conversa não é gravada em disco: encerrou, sumiu.
@@ -1322,6 +1392,39 @@ class Conversa:
         elif normalizar(resposta) != "ignorar":
             self.voz.falar(resposta)
 
+    async def trocar_voz(self, motor):
+        """Troca kokoro/microsoft/mista na hora e guarda a escolha. Devolve a frase a dizer."""
+        if motor == MOTOR:
+            return "Já estou nessa voz."
+        if motor in ("kokoro", "mista") and not kokoro_voz.disponivel():
+            self.voz.falar("A voz local ainda não está neste computador. Vou baixar, são uns "
+                           "trezentos e cinquenta megas. Já volto.")
+            await self.voz.terminar()
+            try:
+                await asyncio.to_thread(kokoro_voz.baixar)
+            except Exception:
+                logging.exception("Não baixei a Kokoro")
+                return "Não consegui baixar a voz local. Continuo com a voz atual."
+        antes = MOTOR
+        try:
+            aplicar_motor(motor)
+            if KOKORO_CARREGAR:
+                await asyncio.to_thread(kokoro_voz.carregar)
+            config.gravar_voz(motor)
+            await self.voz.preparar()                  # frases prontas na voz nova
+        except Exception:
+            logging.exception("Não troquei a voz")
+            aplicar_motor(antes)
+            config.gravar_voz(antes)
+            return "Não consegui trocar a voz. Continuo com a atual."
+        try:
+            import configurar
+            await configurar.gerar_saudacao(config.TRATAMENTO, motor)   # resposta.mp3 do chamado
+        except Exception:
+            logging.warning("Saudação do chamado não regravada", exc_info=True)
+        logging.info("Voz trocada para %s", motor)
+        return FRASE_MOTOR[motor]
+
     def resposta_sem_claude(self, texto):
         if pergunta_de_tokens(texto):
             return frase_de_tokens(self.uso_total(), "modelo" in normalizar(texto))
@@ -1386,20 +1489,30 @@ class Conversa:
         # Conecta enquanto a saudação toca.
         saudacao = asyncio.create_task(asyncio.to_thread(
             self.saudar or (lambda: tocar(RESPOSTA))))
-        aquecer = asyncio.create_task(self.terminal.executar("$null"))
-        aquecer_mensagens = asyncio.create_task(self.mensagens.aquecer())
+        # Na entrevista não há terminal nem mensagens: nada para aquecer.
+        aquecer = asyncio.create_task(asyncio.sleep(0) if CONHECER
+                                      else self.terminal.executar("$null"))
+        aquecer_mensagens = asyncio.create_task(asyncio.sleep(0) if CONHECER
+                                                else self.mensagens.aquecer())
         cliente = await self._nova_sessao()
         try:
             await saudacao
             await asyncio.sleep(0.3)
-            if not await self.pedir_senha():
+            if not CONHECER and not await self.pedir_senha():
                 return
             marcar("pronto_para_ouvir")
+            if CONHECER:
+                self.iniciar(cliente, "Comece a entrevista agora.")
             ultima_fala = time.time()
             while True:
                 if self.tarefa and self.tarefa.done():
                     cliente = await self.concluir(cliente)
                     ultima_fala = time.time()
+                if (CONHECER and not self.ocupado() and self.interruptor.disparou.is_set()
+                        and e_pare(self.interruptor.ouvido_parar)):
+                    # "pare" por cima da fala: na entrevista isso encerra de vez.
+                    self.voz.falar(FIM_ENTREVISTA)
+                    break
                 if self.ocupado():
                     texto = await self.ouvir(None, ocupado=True)
                 else:
@@ -1419,12 +1532,18 @@ class Conversa:
                         break
                     continue
                 if e_ordem_de_parar(texto):
+                    if CONHECER and e_pare(texto):      # "pare" ou "parar" encerra a entrevista
+                        self.voz.falar(FIM_ENTREVISTA)
+                        break
                     logging.info("Ordem de parar sem nada em andamento")
                     continue
                 if normalizar(texto) in DESPEDIDAS:
                     self.voz.falar(DESPEDIDA)
                     break
-                if pede_modo_jogo(texto):
+                motor = pedido_de_voz(texto)
+                if motor:
+                    local = await self.trocar_voz(motor)
+                elif pede_modo_jogo(texto):
                     local = await asyncio.to_thread(modo_jogo.ativar)
                 else:
                     local = self.resposta_sem_claude(texto)
@@ -1485,6 +1604,9 @@ if __name__ == "__main__":
         import sounddevice
         sounddevice._terminate()      # relê os dispositivos: podem ter mudado na espera
         sounddevice._initialize()
+    if CONHECER:                      # aberto pelo botão "Faça a Nyx te conhecer"
+        precarregar()
+        saudar = lambda: None         # sem a saudação do chamado: a entrevista abre falando
     tempos.ativo = True
     marcar("conversa")
     logging.basicConfig(filename=PASTA / "conversa.log", filemode="w", level=logging.INFO,
