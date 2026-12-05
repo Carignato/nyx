@@ -1,6 +1,6 @@
-"""How the assistant addresses the user and which voice it speaks with. The assistant's name is always Nyx.
+"""How the assistant addresses the user. The assistant's name is always Nyx.
 
-The form of address and the voice are changed in the Painel do Nyx (Tratamento e voz).
+The form of address is changed in the Painel do Nyx (Tratamento).
 
 Stored in %LOCALAPPDATA%\\Nyx\\config.json, outside the project.
 """
@@ -14,11 +14,7 @@ from pathlib import Path
 ARQUIVO = Path(os.environ.get("NYX_CONFIG")
                or Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "config.json")
 # "Nyx" does not exist in the Portuguese recognizer: the wake call uses a word that sounds close.
-PADRAO = {"nome": "Nyx", "tratamento": "senhor", "variacoes": ["nique"], "chamados": ["nique"],
-          "voz": "kokoro"}
-# Engine of the spoken voice: kokoro (local), microsoft (online) or mista (Portuguese on Microsoft,
-# English on Kokoro).
-MOTORES_VOZ = ("kokoro", "microsoft", "mista")
+PADRAO = {"nome": "Nyx", "tratamento": "senhor", "variacoes": ["nique"], "chamados": ["nique"]}
 # Spellings the transcription tends to write for the same name.
 GRAFIAS = {"nyx": {"nix", "niks", "nics", "nicks"}, "claude": {"cloud"}}
 # Decoy words: give the recognizer another option for similar sounds and avoid false triggers.
@@ -54,16 +50,6 @@ def _limpas(formas):
     return list(dict.fromkeys(f.strip().lower() for f in formas if f.strip()))
 
 
-def gravar_voz(motor, arquivo=ARQUIVO):
-    """Changes only the voice (kokoro, microsoft or mista) and keeps the rest of the configuration."""
-    if motor not in MOTORES_VOZ:
-        raise ValueError(motor)
-    dados = carregar(arquivo)
-    dados["voz"] = motor
-    arquivo.parent.mkdir(parents=True, exist_ok=True)
-    arquivo.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
 _dados = carregar()
 NOME = _dados["nome"].strip()
 TRATAMENTO = _dados["tratamento"].strip()      # empty: no form of address
@@ -72,9 +58,6 @@ CHAMADOS = _limpas(_dados["chamados"] or [NOME, *_dados["variacoes"]])
 # The same forms as they appear in the transcribed text, already without accents.
 NOMES = sorted({sem_acento(f) for f in [NOME, *_dados["variacoes"], *CHAMADOS]}
                | GRAFIAS.get(NOME.lower(), set()))
-VOZ_MOTOR = str(_dados.get("voz", PADRAO["voz"])).strip().lower()
-if VOZ_MOTOR not in MOTORES_VOZ:
-    VOZ_MOTOR = PADRAO["voz"]
 ISCAS = [i for i in ISCAS_NYX if i not in CHAMADOS] if NOME.lower() == "nyx" else []
 
 

@@ -803,14 +803,12 @@ class ConnectorsForm : NyxDialog
 class NameForm : NyxDialog
 {
     TextBox name, address;
-    ComboBox voice;
     Label status;
     Button save;
-    static readonly string[] VoiceIds = { "kokoro", "microsoft", "mista" };
 
     public NameForm(string root)
-        : base(root, "Tratamento e voz", "Tratamento e voz",
-               "Como o assistente te chama e com que voz ele fala. O nome dele é sempre Nyx. "
+        : base(root, "Tratamento", "Tratamento",
+               "Como o assistente te chama. O nome dele é sempre Nyx. "
                + "Depois de salvar, reinicie o Nyx.")
     {
         Page.Controls.Add(Theme.Label("Nome do assistente:", 0, 112, 190, 24, Theme.Text));
@@ -822,35 +820,26 @@ class NameForm : NyxDialog
         address = Theme.Input(200, 149, 300);
         Page.Controls.Add(Theme.Label("(deixe vazio para nenhum tratamento)", 200, 178, 370, 20,
                                       Theme.Muted));
-        Page.Controls.Add(Theme.Label("Voz do assistente:", 0, 222, 190, 24, Theme.Text));
-        voice = Theme.Combo(200, 219, 300, "Kokoro (local, sem internet)",
-                            "Microsoft (online, mais natural)",
-                            "Mista (português Microsoft, inglês Kokoro)");
-        Page.Controls.Add(Theme.Label("Kokoro baixa cerca de 350 MB na primeira vez.", 200, 252,
-                                      370, 20, Theme.Muted));
-        save = Theme.PrimaryButton("Salvar", 0, 300, 140);
+        save = Theme.PrimaryButton("Salvar", 0, 230, 140);
         save.Click += delegate { Save(); };
-        status = Theme.Label("", 0, 345, 575, 70, Theme.Muted);
-        Page.Controls.AddRange(new Control[] { name, address, voice, save, status });
+        status = Theme.Label("", 0, 275, 575, 70, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { name, address, save, status });
         Finish();
         Shown += async delegate
         {
             var answer = await Api.Call(Root, new[] { "config-ler" }, null);
             if (IsDisposed || Api.Failed(answer)) return;
             address.Text = Api.Text(answer, "tratamento");
-            int index = Array.IndexOf(VoiceIds, Api.Text(answer, "voz"));
-            voice.SelectedIndex = index < 0 ? 0 : index;
         };
     }
 
     async void Save()
     {
         var input = new Dictionary<string, object> {
-            { "tratamento", address.Text.Trim().Length == 0 ? "-" : address.Text.Trim() },
-            { "voz", VoiceIds[Math.Max(0, voice.SelectedIndex)] } };
+            { "tratamento", address.Text.Trim().Length == 0 ? "-" : address.Text.Trim() } };
         save.Enabled = false;
-        Say(status, "Salvando e gerando a saudação... Se a Kokoro ainda não estiver neste PC, "
-                     + "ela é baixada agora (cerca de 350 MB): pode levar alguns minutos.",
+        Say(status, "Salvando e gerando a saudação... Se as vozes locais ainda não estiverem neste PC, "
+                     + "elas são baixadas agora (cerca de 350 MB): pode levar alguns minutos.",
             Theme.Accent);
         var answer = await Api.Call(Root, new[] { "config-gravar" }, input);
         if (IsDisposed) return;

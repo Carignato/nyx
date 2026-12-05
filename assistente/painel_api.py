@@ -210,12 +210,10 @@ def cmd_conectores_remover(nome):
     return cmd_conectores_listar()
 
 
-# --- form of address and voice (the name is fixed) ----------------------------------------------------
+# --- form of address (the name is fixed) -------------------------------------------------------------
 def cmd_config_ler():
     atual = config.carregar()
-    import kokoro_voz
-    return {"nome": atual["nome"], "tratamento": atual["tratamento"],
-            "voz": config.VOZ_MOTOR, "kokoro_baixada": kokoro_voz.disponivel()}
+    return {"nome": atual["nome"], "tratamento": atual["tratamento"]}
 
 
 def cmd_config_gravar(dados):
@@ -225,22 +223,11 @@ def cmd_config_gravar(dados):
     problema = configurar.validar_tratamento(tratamento)     # the name does not change: it is always Nyx
     if problema:
         raise ErroConector(problema)
-    voz = str(dados.get("voz", "")).strip().lower() or None
-    if voz is not None and voz not in config.MOTORES_VOZ:
-        raise ErroConector("Voz desconhecida. Use kokoro, microsoft ou mista.")
+    configurar.gravar(tratamento)
     aviso = ""
-    if voz in ("kokoro", "mista"):
-        import kokoro_voz
-        try:
-            kokoro_voz.baixar()     # about 350 MB, only the first time
-        except Exception as erro:
-            raise ErroConector("Não consegui baixar a voz local Kokoro "
-                               f"({erro.__class__.__name__}). Veja a internet e tente de novo. "
-                               "Nada foi alterado.")
-    configurar.gravar(tratamento, voz=voz)
     try:
-        asyncio.run(configurar.gerar_saudacao(tratamento, voz))
-    except Exception as erro:       # no network: the name was already saved
+        asyncio.run(configurar.gerar_saudacao(tratamento))
+    except Exception as erro:       # voice files missing and no network: the form of address was saved
         aviso = f"Salvo, mas não consegui gerar a saudação falada ({erro.__class__.__name__})."
     return {"aviso": aviso}
 

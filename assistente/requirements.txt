@@ -1,13 +1,12 @@
 claude-agent-sdk==0.2.189
 faster-whisper==1.2.1
 vosk==0.3.45
-edge-tts==7.3.1
 # Use the Windows certificate store (needed behind corporate HTTPS proxies)
 truststore==0.10.5
 playwright==1.65.2
 sounddevice==0.5.6
 av==19.0.2
-# Voz local opcional: precisa dos arquivos do modelo em assistente/kokoro/ (veja o README)
+# Vozes locais: Kokoro (português e inglês), cujos arquivos o instalador baixa
 kokoro-onnx==0.6.1
 numpy==2.5.5
 

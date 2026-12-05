@@ -1,6 +1,7 @@
-"""Local Kokoro voice (af_bella): runs on the CPU, with no network and no VRAM. 24 kHz, mono.
+"""Local Kokoro voice (af_bella), used for Brazilian Portuguese and for English: it runs on the CPU, with no
+network and no VRAM. 24 kHz, mono.
 
-The model files live in `kokoro\\`. Without them, the program goes back to the Microsoft voice.
+The model files live in `kokoro\`.
 """
 import logging
 import re
@@ -12,8 +13,8 @@ import numpy as np
 PASTA = Path(__file__).resolve().parent / "kokoro"
 MODELO = PASTA / "kokoro-v1.0.onnx"
 VOZES = PASTA / "voices-v1.0.bin"
-VOZ = "af_bella"
-VELOCIDADE = 1.08                 # +8%, as it was in the Microsoft voice
+VOZES_POR_IDIOMA = {"pt-br": "af_bella", "en-us": "af_bella"}   # the same feminine voice speaks both
+VELOCIDADE = 1.08                 # +8%: less drawn-out speech
 TAXA = 24000
 
 _modelo = None
@@ -54,9 +55,9 @@ def carregar():
             from kokoro_onnx import Kokoro
             modelo = Kokoro(str(MODELO), str(VOZES))
             # The voices file (zip) does not accept reads from several threads: reads the voice now.
-            modelo.voices = {VOZ: np.array(modelo.voices[VOZ])}
+            modelo.voices = {v: np.array(modelo.voices[v]) for v in VOZES_POR_IDIOMA.values()}
             _modelo = modelo
-            logging.info("Voz Kokoro carregada (%s)", VOZ)
+            logging.info("Vozes Kokoro carregadas (%s)", ", ".join(VOZES_POR_IDIOMA.values()))
     return _modelo
 
 
@@ -73,7 +74,8 @@ async def pcm(texto, lang):
         if not re.search(r"\w", frase):
             continue
         idioma = lang(frase) if callable(lang) else lang
-        async for audio, _ in modelo.create_stream(frase, voice=VOZ, speed=VELOCIDADE, lang=idioma):
+        async for audio, _ in modelo.create_stream(frase, voice=VOZES_POR_IDIOMA[idioma],
+                                                   speed=VELOCIDADE, lang=idioma):
             yield _int16(audio).tobytes()
 
 
@@ -81,7 +83,7 @@ def gravar_mp3(texto, lang, destino):
     """Writes the whole utterance to MP3 (ready-made phrases and greeting)."""
     import av
     with _uso:
-        audio, _ = carregar().create(texto, voice=VOZ, speed=VELOCIDADE, lang=lang)
+        audio, _ = carregar().create(texto, voice=VOZES_POR_IDIOMA[lang], speed=VELOCIDADE, lang=lang)
     amostras = _int16(audio)
     parcial = Path(destino).with_suffix(".parcial")
     with av.open(str(parcial), "w", format="mp3") as saida:

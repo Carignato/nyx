@@ -6,7 +6,7 @@ conversa.py, opened after the wake call, uses the network (see the top of that f
   python nyx.py --instalar   starts with Windows
   python nyx.py --remover    removes it from startup
 
-The reply (resposta.mp3) was generated once with the Microsoft voice:
+The reply (resposta.mp3) was generated once with the local Kokoro voice:
   configurar.cmd (which also sets how the assistant addresses you)
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)

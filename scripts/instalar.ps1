@@ -1,8 +1,7 @@
-# Prepara o assistente: ambiente Python, modelos de voz e a saudacao.
+# Prepara o assistente: ambiente Python, modelos e vozes locais e a saudacao.
 # Uso: powershell -ExecutionPolicy Bypass -File scripts\instalar.ps1
 # The graphical installer passes -Nome (always Nyx), -Tratamento ("-" = none), -ComoSoa (ignored) and
-# -Voz (kokoro, microsoft ou mista).
-param([string]$Nome, [string]$Tratamento, [string]$ComoSoa, [string]$Voz = 'kokoro')
+param([string]$Nome, [string]$Tratamento, [string]$ComoSoa)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ProgressPreference = 'SilentlyContinue'      # the progress bar makes the download very slow
@@ -38,26 +37,20 @@ foreach ($versao in 'large-v3-turbo', 'small') {
     Conferir "modelo Whisper $versao"
 }
 
-# Local Kokoro voice (about 350 MB): only for the kokoro and mista choices.
-if ($Voz -in 'kokoro', 'mista') {
-    Write-Host 'Baixando a voz local Kokoro (cerca de 350 MB)...'
-    Push-Location $base
-    & $python -c "import system_certs, kokoro_voz; kokoro_voz.baixar()"
-    $codigo = $LASTEXITCODE
-    Pop-Location
-    if ($codigo) {
-        # Without Kokoro the assistant speaks with the Microsoft voice; it can be downloaded later in the Painel.
-        Write-Host 'Nao consegui baixar a Kokoro; usando a voz da Microsoft por enquanto.'
-        $Voz = 'microsoft'
-    }
-}
+# Local voices: Kokoro for Portuguese and English (about 350 MB).
+Write-Host 'Baixando as vozes locais (cerca de 350 MB)...'
+Push-Location $base
+& $python -c "import system_certs, voz; voz.baixar()"
+$codigo = $LASTEXITCODE
+Pop-Location
+if ($codigo) { throw 'Falhou: baixar as vozes locais (veja a internet e rode de novo)' }
 
 # Nome do assistente, como chamar o usuario e a saudacao falada.
 Write-Host ''
 $env:PYTHONIOENCODING = 'utf-8'
 if ($Nome) {
     if ($Tratamento -eq '-') { $Tratamento = '' }
-    & $python (Join-Path $base 'configurar.py') "--nome=$Nome" "--tratamento=$Tratamento" "--variacoes=$ComoSoa" "--voz=$Voz"
+    & $python (Join-Path $base 'configurar.py') "--nome=$Nome" "--tratamento=$Tratamento" "--variacoes=$ComoSoa"
 } else {
     & $python (Join-Path $base 'configurar.py')
 }

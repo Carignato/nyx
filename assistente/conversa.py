@@ -1,7 +1,7 @@
 """Conversation mode: your speech becomes text on the PC, goes to Claude, and the answer is spoken.
 
-Network used: the text goes to Claude (Anthropic) and the answers go to
-Microsoft (Thalita voice). The microphone audio never leaves the PC.
+Network used: only the text goes to Claude (Anthropic). The voices (Kokoro, in Portuguese and in
+English) run on the PC, and the microphone audio never leaves it.
 It is opened by nyx.py and ends by itself, freeing the memory.
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
@@ -40,16 +40,13 @@ import tempos
 import web
 from tempos import marcar
 from terminal import Terminal
-import kokoro_voz
+import voz as vozes
 import perfil
-from fluxo import (AMBIGUAS, Fluxo, FluxoKokoro, gravar_em_contexto, sem_cortar,
-                   tocar_fluxo)
+from fluxo import FluxoLocal, tocar_fluxo
 from nyx import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
 
 PASTA = Path(__file__).resolve().parent
 PASTA_WHISPER = PASTA / "whisper"
-VOZ = "pt-BR-ThalitaMultilingualNeural"
-VOZ_EN = "en-US-AvaMultilingualNeural"   # speaks real English, for the user to imitate
 PALAVRAS_EN = set("the a an is are was were be to of and in on for with that this it you i my me we do does did not no yes can could would should have has had what how why when where who which your our they there here just like so but if or at by from as about will then than them too very really right now okay ok hello hi hey thanks thank please sorry want need let lets going gonna know think mean said say tell give get got make made good great nice well sure".split())
 PALAVRAS_PT = set("o a os as um uma de do da dos das em no na nos nas para por com que e é eu você voce meu minha me se não nao sim está esta são sao foi ser ter tem tenho como mais mas ou já ja isso isto esse essa aqui ali pra pro então entao muito bem obrigado oi olá ola tá ta né ne vai vou fazer faz pode quero preciso".split())
 
@@ -60,10 +57,6 @@ def eh_ingles(texto):
     en = sum(p in PALAVRAS_EN for p in palavras)
     pt = sum(p in PALAVRAS_PT for p in palavras)
     return en >= 2 and en > pt * 1.5
-
-
-def voz_do(texto):
-    return VOZ_EN if eh_ingles(texto) else VOZ
 
 
 PEDE_INGLES = re.compile(
@@ -83,49 +76,11 @@ def tem_cara_de_portugues(frase):
 
 def idioma_do(texto):
     return "en-us" if eh_ingles(texto) else "pt-br"
-VELOCIDADE = "+8%"                # less drawn-out speech
-# Voice engine (config.json, "voz"): kokoro, microsoft or mista (Portuguese on Microsoft and
-# English on Kokoro). Without the local model files, everything comes out in the Microsoft voice.
-def aplicar_motor(motor):
-    """Sets the voice engine. May be called again when the user asks for another voice."""
-    global MOTOR, KOKORO_PRONTA, KOKORO, KOKORO_CARREGAR, NOME_VOZ
-    MOTOR = motor
-    KOKORO_PRONTA = kokoro_voz.disponivel()
-    KOKORO = KOKORO_PRONTA and MOTOR == "kokoro"        # ready-made phrases and fully local speech
-    KOKORO_CARREGAR = KOKORO_PRONTA and MOTOR in ("kokoro", "mista")
-    NOME_VOZ = (f"kokoro-{kokoro_voz.VOZ}-{kokoro_voz.VELOCIDADE}" if KOKORO
-                else f"{VOZ}{VELOCIDADE}")
-
-
-aplicar_motor(config.VOZ_MOTOR)
+NOME_VOZ = vozes.nome()      # ready-made phrases are cached per voice
 CONHECER = "--conhecer" in sys.argv      # "Faça a Nyx te conhecer" interview
-if CONHECER:
-    aplicar_motor("microsoft")           # as perguntas saem na voz da Microsoft
 FIM_ENTREVISTA = config.com_tratamento(
     "Tudo bem, paramos por aqui. Obrigada por me contar. Quando quiser continuar, abra o "
     "Faça a Nyx te conhecer no Painel do Nyx")
-FRASE_MOTOR = {"kokoro": "Pronto, agora falo com a voz local Kokoro.",
-               "microsoft": "Pronto, agora falo com a voz da Microsoft.",
-               "mista": "Pronto, voz mista: português na Microsoft e inglês na Kokoro."}
-
-
-def pedido_de_voz(texto):
-    """"Troque para a voz da Microsoft": returns kokoro, microsoft, mista or None."""
-    t = normalizar(texto)
-    if len(t.split()) > 16 or re.match(r"(como|qual|o que|quem|quando|onde|por que|porque|que )", t):
-        return None
-    if not re.search(r"\b(tro[cq]\w*|mud\w*|us[ae]\w*|volt\w*|coloc\w*|pon[hg]\w*|quero|passa\w*|"
-                     r"escolh\w*|prefiro|ativ\w*|bota\w*|fal[ae]\w*)\b", t):
-        return None
-    voz = re.search(r"\bvoz\b", t)
-    if voz and re.search(r"\b(mist[ao]|misturad[ao])\b", t):
-        return "mista"
-    if re.search(r"\bmicro ?soft\w*|\bthalita\b", t) or (voz and re.search(r"\b(online|nuvem)\b", t)):
-        return "microsoft"
-    if re.search(r"\b(k|c)o(k|c)o ?r[oua]\b", t) or (
-            voz and re.search(r"\b(local|offline|kok\w*|coc\w*)\b", t)):
-        return "kokoro"
-    return None
 # Request level -> (model, effort). Opus costs more: only when the user asks.
 # The conversation opens at NORMAL: Haiku with medium effort.
 NIVEIS = {"RAPIDO": ("haiku", "medium"), "NORMAL": ("haiku", "medium"),
@@ -210,7 +165,7 @@ DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-
 # Short phrases are kept on disk and play without waiting for the voice service.
 DESPEDIDA = config.com_tratamento("Até mais")
 EM_ESPERA = config.com_tratamento("Vou voltar a ficar em espera")
-FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta.", "Liberado.", "Pronto.","Um momento.", "Está autorizado.", "Não vou fazer.",
+FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta, tente falar novamente após o bipe.", "Liberado.", "Pronto.","Um momento.", "Está autorizado.", "Não vou fazer.",
                   DESPEDIDA, EM_ESPERA,
                   "De nada.", "Esforço baixo.", "Esforço médio.", "Esforço alto.",
                   "Esforço extra alto.", "Esforço máximo.", "Esforço automático.",
@@ -484,28 +439,12 @@ class Voz:
         self.geracao += 1
 
     async def _gravar(self, texto, destino):
-        import edge_tts
-        parcial = destino.with_suffix(".parcial")
-        if KOKORO:
-            try:
-                await asyncio.to_thread(kokoro_voz.gravar_mp3, texto, idioma_do(texto), destino)
-                return destino
-            except Exception:
-                logging.exception("Falha ao gravar frase com a Kokoro")
-                return None
-        for tentativa in (1, 2):
-            try:
-                if normalizar(texto) in AMBIGUAS:
-                    gravacao = gravar_em_contexto(texto, VOZ, VELOCIDADE, parcial)
-                else:
-                    gravacao = edge_tts.Communicate(
-                        sem_cortar(texto), VOZ, rate=VELOCIDADE).save(str(parcial))
-                await asyncio.wait_for(gravacao, 30)
-                parcial.replace(destino)
-                return destino
-            except Exception as erro:
-                logging.warning("Falha na voz (tentativa %s): %r", tentativa, erro)
-        return None
+        try:
+            await asyncio.to_thread(vozes.gravar_mp3, texto, idioma_do(texto), destino)
+            return destino
+        except Exception:
+            logging.exception("Falha ao gravar frase pronta")
+            return None
 
     def _pronta(self, texto):
         """Path on disk if it is a ready-made phrase, otherwise None."""
@@ -516,8 +455,13 @@ class Voz:
 
     async def preparar(self):
         PASTA_FRASES.mkdir(exist_ok=True)
-        if KOKORO_CARREGAR:
-            await asyncio.to_thread(kokoro_voz.carregar)
+        if not vozes.disponivel():
+            logging.warning("Vozes locais ausentes: baixando")
+            await asyncio.to_thread(vozes.baixar)
+        await asyncio.to_thread(vozes.carregar)
+        for antigo in PASTA_FRASES.glob("*.mp3"):               # phrases of voices that no longer exist
+            if not antigo.name.startswith(NOME_VOZ + "-"):
+                antigo.unlink(missing_ok=True)
         await asyncio.gather(*(self._gravar(f, self._pronta(f)) for f in FRASES_PRONTAS
                                if not self._pronta(f).exists()))
 
@@ -528,25 +472,17 @@ class Voz:
             while not self.textos.empty() and sum(len(t) for _, t in itens) < 250:
                 itens.append(self.textos.get_nowait())
             texto = " ".join(t for g, t in itens if g == self.geracao)
-            audio = None              # ready-made phrase file, or Fluxo
+            audio = None              # ready-made phrase file, or FluxoLocal
             inicio = time.time()
             if texto:
                 pronta = self._pronta(texto)
                 if pronta and pronta.exists():
                     audio = pronta
                 else:
-                    # Mixed: only what comes out in English uses Kokoro.
-                    local = KOKORO or (KOKORO_CARREGAR and self.idioma_da_frase(texto) == "en-us")
-                    fluxo = (FluxoKokoro(texto, self.idioma_da_frase) if local
-                             else Fluxo(texto, voz_do(texto), VELOCIDADE))
-                    # If told to be quiet, abandons the generation instead of waiting for the service.
+                    fluxo = FluxoLocal(texto, self.idioma_da_frase)
+                    # If told to be quiet, abandons the generation instead of waiting for the voice.
                     while not fluxo.chegou.is_set() and itens[-1][0] == self.geracao:
                         await asyncio.sleep(0.02)
-                    if local and not fluxo.ok and itens[-1][0] == self.geracao:
-                        logging.warning("Kokoro sem som: usando a voz da Microsoft")
-                        fluxo = Fluxo(texto, voz_do(texto), VELOCIDADE)
-                        while not fluxo.chegou.is_set() and itens[-1][0] == self.geracao:
-                            await asyncio.sleep(0.02)
                     if fluxo.ok:
                         audio = fluxo
                     else:
@@ -581,7 +517,7 @@ class Voz:
                     else:
                         winsound.Beep(300, 400)
             finally:
-                if isinstance(audio, Fluxo):
+                if isinstance(audio, FluxoLocal):
                     audio.tarefa.cancel()
                 for _ in range(quantos):
                     self.textos.task_done()
@@ -1413,39 +1349,6 @@ class Conversa:
         elif normalizar(resposta) != "ignorar":
             self.voz.falar(resposta)
 
-    async def trocar_voz(self, motor):
-        """Troca kokoro/microsoft/mista na hora e guarda a escolha. Devolve a frase a dizer."""
-        if motor == MOTOR:
-            return "Já estou nessa voz."
-        if motor in ("kokoro", "mista") and not kokoro_voz.disponivel():
-            self.voz.falar("A voz local ainda não está neste computador. Vou baixar, são uns "
-                           "trezentos e cinquenta megas. Já volto.")
-            await self.voz.terminar()
-            try:
-                await asyncio.to_thread(kokoro_voz.baixar)
-            except Exception:
-                logging.exception("Não baixei a Kokoro")
-                return "Não consegui baixar a voz local. Continuo com a voz atual."
-        antes = MOTOR
-        try:
-            aplicar_motor(motor)
-            if KOKORO_CARREGAR:
-                await asyncio.to_thread(kokoro_voz.carregar)
-            config.gravar_voz(motor)
-            await self.voz.preparar()                  # ready-made phrases in the new voice
-        except Exception:
-            logging.exception("Não troquei a voz")
-            aplicar_motor(antes)
-            config.gravar_voz(antes)
-            return "Não consegui trocar a voz. Continuo com a atual."
-        try:
-            import configurar
-            await configurar.gerar_saudacao(config.TRATAMENTO, motor)   # resposta.mp3 do chamado
-        except Exception:
-            logging.warning("Saudação do chamado não regravada", exc_info=True)
-        logging.info("Voz trocada para %s", motor)
-        return FRASE_MOTOR[motor]
-
     def resposta_sem_claude(self, texto):
         if pergunta_de_tokens(texto):
             return frase_de_tokens(self.uso_total(), "modelo" in normalizar(texto))
@@ -1485,6 +1388,7 @@ class Conversa:
         if not senha.configurada():
             return True
         aviso = "Diga a senha."
+        await asyncio.to_thread(self.transcritor.pronto.wait)    # ask only when it can be checked at once
         for _ in range(TENTATIVAS_SENHA):
             self.voz.falar(aviso)
             await self.voz.terminar()
@@ -1500,7 +1404,7 @@ class Conversa:
                 await self.voz.terminar()
                 return True
             logging.info("Senha recusada")
-            aviso = "Senha incorreta."
+            aviso = "Senha incorreta, tente falar novamente após o bipe."
         self.voz.falar(EM_ESPERA)
         await self.voz.terminar()
         return False
@@ -1511,10 +1415,15 @@ class Conversa:
         saudacao = asyncio.create_task(asyncio.to_thread(
             self.saudar or (lambda: tocar(RESPOSTA))))
         # In the interview there is no terminal or messaging: nothing to warm up.
+        # Whisper loads first: the terminal and the messaging browser would compete with it for the CPU and
+        # the disk, and the password cannot be checked until Whisper is ready.
+        async def depois_do_whisper(coro):
+            await asyncio.to_thread(self.transcritor.pronto.wait)
+            await coro
         aquecer = asyncio.create_task(asyncio.sleep(0) if CONHECER
-                                      else self.terminal.executar("$null"))
+                                      else depois_do_whisper(self.terminal.executar("$null")))
         aquecer_mensagens = asyncio.create_task(asyncio.sleep(0) if CONHECER
-                                                else self.mensagens.aquecer())
+                                                else depois_do_whisper(self.mensagens.aquecer()))
         cliente = await self._nova_sessao()
         try:
             await saudacao
@@ -1561,10 +1470,7 @@ class Conversa:
                 if e_despedida(texto):
                     self.voz.falar(DESPEDIDA)
                     break
-                motor = pedido_de_voz(texto)
-                if motor:
-                    local = await self.trocar_voz(motor)
-                elif pede_modo_jogo(texto):
+                if pede_modo_jogo(texto):
                     estado.definir("trabalhando", "jogo")     # gamepad on the face
                     local = await asyncio.to_thread(modo_jogo.ativar)
                 else:
@@ -1594,7 +1500,7 @@ class Conversa:
 def precarregar():
     """Loads libraries before the wake call. Does not open the microphone or use the graphics card."""
     preparar_dlls()
-    import av, claude_agent_sdk, edge_tts, faster_whisper, numpy, sounddevice  # noqa: F401
+    import av, claude_agent_sdk, faster_whisper, numpy, sounddevice  # noqa: F401
     modelo_vosk()
 
 

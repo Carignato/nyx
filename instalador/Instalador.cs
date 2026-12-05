@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Instalador do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
 
 static class Programa
 {
@@ -69,7 +69,7 @@ class Assistente : Form
     static readonly Color Suave = Theme.Muted;
     static readonly Color Laranja = Theme.Accent;
     static readonly string[] Titulos = { "Boas-vindas", "Requisitos", "Personalizar",
-                                         "Voz", "Conectores", "Instalação", "Concluir" };
+                                         "Conectores", "Instalação", "Concluir" };
 
     readonly List<Panel> paginas = new List<Panel>();
     readonly List<Label> etapas = new List<Label>();
@@ -79,7 +79,6 @@ class Assistente : Form
     Process emExecucao;
 
     TextBox pasta, nome, tratamento, comoSoa, registro;
-    RadioButton vozKokoro, vozMicrosoft, vozMista;
     CheckBox aceito, obscura, celular, mensagens, firecrawl, mcps, iniciar;
     Label situacaoPython, situacaoClaude, situacaoChrome, situacaoWinget, situacaoFirecrawl,
           situacaoInstalacao, explicaCelular, explicaMensagens, explicaInicio, explicaConhecer;
@@ -97,7 +96,6 @@ class Assistente : Form
         paginas.Add(PaginaBoasVindas());
         paginas.Add(PaginaRequisitos());
         paginas.Add(PaginaPersonalizar());
-        paginas.Add(PaginaVoz());
         paginas.Add(PaginaComponentes());
         paginas.Add(PaginaInstalacao());
         paginas.Add(PaginaConcluir());
@@ -178,14 +176,12 @@ class Assistente : Form
             "Este instalador vai:\r\n\r\n"
             + "   •  conferir e instalar os programas necessários;\r\n"
             + "   •  perguntar como chamar você (o assistente se chama sempre Nyx);\r\n"
-            + "   •  baixar os modelos de voz (cerca de 2 GB, mais as bibliotecas);\r\n"
-            + "   •  deixar você escolher a voz falada: local (Kokoro), Microsoft ou mista;\r\n"
+            + "   •  baixar os modelos e as vozes locais (cerca de 3 GB, mais as bibliotecas);\r\n"
             + "   •  guiar o login, a senha falada, o celular e as mensagens.\r\n\r\n"
             + "Antes de continuar:\r\n\r\n"
             + "   •  o assistente executa comandos no seu computador;\r\n"
             + "   •  o texto dos pedidos e as telas lidas vão para a Anthropic;\r\n"
-            + "   •  nas vozes Microsoft e mista, o texto das respostas faladas vai para a "
-            + "Microsoft\r\n      (a voz Kokoro roda só no seu PC);\r\n"
+            + "   •  as vozes (Kokoro, em português e em inglês) rodam só no seu PC;\r\n"
             + "   •  é preciso uma conta com acesso ao Claude Code.", 0, 92, 580, 290));
         aceito = Caixa("Li e quero continuar", 390, false);
         aceito.CheckedChanged += delegate { Atualizar(); };
@@ -265,40 +261,6 @@ class Assistente : Form
                            "senhor", 300);
         comoSoa = new TextBox();                    // no longer asked: not added to the page
         return p;
-    }
-
-    Panel PaginaVoz()
-    {
-        var p = Pagina("Voz", "Escolha como o assistente fala. Você pode trocar quando quiser, "
-                       + "no Painel do Nyx (Tratamento e voz).");
-        vozKokoro = Radio("Kokoro (local) — recomendada", 100, true);
-        p.Controls.Add(vozKokoro);
-        p.Controls.Add(Rotulo("Roda no seu PC: sem internet e sem enviar o texto a ninguém. Baixa "
-            + "mais cerca de 350 MB. O português tem um leve sotaque americano.",
-            24, 128, 550, 44, Suave));
-        vozMicrosoft = Radio("Microsoft (online)", 190, false);
-        p.Controls.Add(vozMicrosoft);
-        p.Controls.Add(Rotulo("Português mais natural, mas precisa de internet e envia o texto das "
-            + "respostas faladas para a Microsoft.", 24, 218, 550, 44, Suave));
-        vozMista = Radio("Mista", 280, false);
-        p.Controls.Add(vozMista);
-        p.Controls.Add(Rotulo("Português na voz da Microsoft e inglês na Kokoro (local). Baixa a "
-            + "Kokoro também.", 24, 308, 550, 44, Suave));
-        p.Controls.Add(Rotulo("Se a Kokoro não estiver instalada ou falhar, o Nyx usa a voz da "
-            + "Microsoft sozinho.", 0, 380, 575, 44, Laranja));
-        return p;
-    }
-
-    RadioButton Radio(string texto, int y, bool marcado)
-    {
-        return new RadioButton { Text = texto, Bounds = new Rectangle(0, y, 575, 26),
-                                 Checked = marcado, ForeColor = Texto,
-                                 Font = new Font("Segoe UI", 10.5f, FontStyle.Bold) };
-    }
-
-    string VozEscolhida
-    {
-        get { return vozMicrosoft.Checked ? "microsoft" : vozMista.Checked ? "mista" : "kokoro"; }
     }
 
     Panel PaginaComponentes()
@@ -478,20 +440,20 @@ class Assistente : Form
     {
         if (avancar == null) return;
         // Escondido em vez de desativado: o texto desativado some no fundo escuro.
-        voltar.Visible = atual > 0 && atual < 6 && !instalando && !instalado;
-        avancar.Text = atual == 5 && !instalado ? "Instalar"
-                       : atual == 6 ? "Fechar" : "Avançar";
+        voltar.Visible = atual > 0 && atual < 5 && !instalando && !instalado;
+        avancar.Text = atual == 4 && !instalado ? "Instalar"
+                       : atual == 5 ? "Fechar" : "Avançar";
         avancar.Enabled = !instalando
             && (atual != 0 || aceito.Checked)
             && (atual != 1 || (temPython && temClaude));
-        cancelar.Visible = atual < 6;
+        cancelar.Visible = atual < 5;
     }
 
     async void Avancar()
     {
         if (atual == 2 && !ValidarCampos()) return;
-        if (atual == 5 && !instalado) { await Instalar(); return; }
-        if (atual == 6) { Close(); return; }
+        if (atual == 4 && !instalado) { await Instalar(); return; }
+        if (atual == 5) { Close(); return; }
         Mostrar(atual + 1);
     }
 
@@ -645,7 +607,7 @@ class Assistente : Form
             Argumentos = script(@"scripts\instalar.ps1",
                 " -Nome \"Nyx\" -Tratamento \""
                 + (tratamento.Text.Trim().Length == 0 ? "-" : tratamento.Text.Trim())
-                + "\" -Voz \"" + VozEscolhida + "\"") });
+                + "\"") });
         if (obscura.Checked)
             lista.Add(new Passo { Nome = "Obscura", Programa = "powershell.exe",
                 Argumentos = script(@"scripts\instalar-obscura.ps1", "") });
@@ -769,7 +731,7 @@ class Assistente : Form
                 new[] { "Conectar mensagens", "--tela mensagens", "WhatsApp, Teams, Facebook e Gmail" },
                 new[] { "Parear celular", "--tela celular", "Parear e espelhar um Android" },
                 new[] { "Criar senha falada", "--tela senha", "Senha para ações sensíveis" },
-                new[] { "Tratamento e voz", "--tela nome", "Como o Nyx te chama e com que voz fala" },
+                new[] { "Tratamento", "--tela nome", "Como o Nyx te chama" },
                 new[] { "Adicionar conectores", "--tela conectores", "Conectores MCP extras" },
             };
             foreach (var item in items)
@@ -906,7 +868,7 @@ class Assistente : Form
         obscura.Checked = celular.Checked = mensagens.Checked = firecrawl.Checked = false;
         mcps.Checked = iniciar.Checked = false;
         if (!ValidarCampos()) return false;
-        Mostrar(5);
+        Mostrar(4);
         var tarefa = Instalar();
         while (!tarefa.IsCompleted)
         {

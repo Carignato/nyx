@@ -12,7 +12,7 @@ O instalador cria o atalho **Nyx** na área de trabalho (abre o Painel do Nyx) e
 | Conectar mensagens | WhatsApp, Teams, Facebook e Gmail, com teste de envio que confere se a mensagem saiu |
 | Parear celular | Pareia e espelha um Android (scrcpy) |
 | Criar senha falada | Cadastra ou troca a senha e testa pela voz |
-| Tratamento e voz | Como o assistente chama você e qual voz usa (o nome dele é sempre Nyx) |
+| Tratamento | Como o assistente chama você (o nome dele é sempre Nyx) |
 | Faça a Nyx te conhecer | Entrevista opcional por voz: a Nyx pergunta sobre você e guarda as respostas |
 | Adicionar conectores | Liga conectores MCP extras |
 
@@ -21,29 +21,22 @@ só abrem a janela correspondente.
 
 ## Voz
 
-Há três vozes, escolhidas no instalador (página **Voz**) e trocáveis depois em
-**Painel do Nyx > Tratamento e voz** ou falando ("troque para a voz da Microsoft",
-"usa a voz Kokoro", "quero a voz mista"):
+O Nyx usa duas vozes locais, sem internet e sem enviar o texto a ninguém. Não há escolha de voz:
 
-| Voz | Como é |
+| Idioma | Voz |
 |---|---|
-| Kokoro (padrão) | Local, sem internet. Português com leve sotaque americano |
-| Microsoft | Online, a Thalita (`pt-BR-ThalitaMultilingualNeural`). Mais natural em português |
-| Mista | Português na Microsoft e inglês na Kokoro |
+| Português | Kokoro, voz feminina `af_bella` (sotaque um pouco estrangeiro, mas rápida) |
+| Inglês | Kokoro, voz feminina `af_bella` |
 
-A escolha fica em `%LOCALAPPDATA%\Nyx\config.json` (`"voz"`).
-
-### Voz local opcional (Kokoro)
-
-Com os dois arquivos do modelo em `assistente\kokoro\`, a voz é gerada no próprio PC
-(CPU, sem rede, cerca de 400 MB de RAM). O instalador baixa os arquivos (cerca de 350 MB)
-quando você escolhe Kokoro ou Mista; trocar para ela depois também baixa. Sem eles, o Nyx
-usa a voz da Microsoft. Se a Kokoro falhar, a Microsoft assume na hora.
+Os dois idiomas usam o mesmo modelo (cerca de 350 MB), em `assistente\kokoro\`; o instalador baixa
+tudo, e o assistente baixa o que faltar ao abrir. Cada frase vai para a voz do seu idioma. Nomes de
+marcas e palavras em inglês comuns (Google, WhatsApp, e-mail...) são reescritos em `voz.py` do jeito que
+um brasileiro fala; para acrescentar mais uma, basta uma linha na tabela `PRONUNCIAS`.
 
 ### Faça a Nyx te conhecer
 
 Botão opcional na última página do instalador e no Painel. A Nyx abre uma conversa por voz
-(em português, voz da Microsoft) e pergunta nome, como você quer ser chamado, trabalho,
+(em português) e pergunta nome, como você quer ser chamado, trabalho,
 gostos, rotina e como prefere que ela fale. Diga "pular" para passar uma pergunta e "pare"
 para encerrar. Nessa conversa ela não tem terminal, navegador nem arquivos: só anota. As
 respostas ficam em `%LOCALAPPDATA%\Nyx\sobre_mim.md` e as conversas normais passam a usá-las.
@@ -60,7 +53,7 @@ modo e "volte para português" para sair.
 
 O nome do assistente é sempre **Nyx**: ele é fixo e não pode ser trocado. O tratamento
 padrão é "senhor". O instalador pergunta como você quer ser chamado. Para trocar depois,
-abra **Nyx > Tratamento e voz** no menu Iniciar e reinicie o assistente.
+abra **Nyx > Tratamento** no menu Iniciar e reinicie o assistente.
 
 - Digite `-` para não usar tratamento.
 

@@ -49,13 +49,13 @@ A imagem no topo traz a lista maior de comandos.
 
 ## Vozes
 
-- **Kokoro** (padrão): roda no seu PC, sem internet. Tem sotaque ao falar português, mas é muito mais
-  rápida, porque não depende de conexão.
-- **Microsoft**: soa mais natural em português, mas depende da conexão com a Microsoft e fica mais
-  lenta quando a internet oscila.
-- **Mista**: português na Microsoft e inglês na Kokoro.
+As duas vozes rodam no seu PC, sem internet e sem enviar o texto a ninguém:
 
-Troque em **Painel do Nyx > Tratamento e voz** ou falando ("troque para a voz da Microsoft").
+- **Português do Brasil**: a voz feminina `af_bella` do Kokoro. Tem um pouco de sotaque estrangeiro, mas é muito mais
+  rápida que as vozes online (como a da Microsoft, que dependem da sua conexão).
+- **Inglês**: a mesma voz.
+
+O instalador baixa o modelo (cerca de 350 MB).
 
 ## Privacidade
 
@@ -63,7 +63,7 @@ Troque em **Painel do Nyx > Tratamento e voz** ou falando ("troque para a voz da
 |---|---|
 | Áudio do microfone | Fica no PC |
 | Texto do pedido, telas, páginas e resultados de conectores | Anthropic |
-| Texto das respostas faladas | Microsoft, só nas vozes Microsoft e mista; com a Kokoro fica no PC |
+| Voz falada | Fica no PC: as vozes são locais |
 | O que você conta na entrevista "Faça a Nyx te conhecer" | `sobre_mim.md` no PC; o texto vai à Anthropic junto com as conversas |
 | Senha falada | Fica no PC |
 
