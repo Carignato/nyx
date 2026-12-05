@@ -1,7 +1,7 @@
-"""Confere as mensagens (WhatsApp, Teams, Facebook). Não gasta tokens nem envia nada.
+"""Checks the messages (WhatsApp, Teams, Facebook). Spends no tokens and sends nothing.
 
-Sem login, testa as regras. Com o WhatsApp conectado e NYX_TESTE_CONTATO definido, também
-lê as últimas mensagens dessa conversa (só leitura). Não esteja numa conversa com o Nyx.
+Without a login, tests the rules. With WhatsApp connected and NYX_TESTE_CONTATO set, it also
+reads the latest messages of that conversation (read only). Do not be in a conversation with Nyx.
 """
 import asyncio
 import os
@@ -11,7 +11,7 @@ from pathlib import Path
 
 ASSISTENTE = Path(__file__).resolve().parent.parent / "assistente"
 sys.path.insert(0, str(ASSISTENTE))
-REAL = os.environ.get("NYX_MENSAGEIROS")          # pasta real, só para o teste ao vivo
+REAL = os.environ.get("NYX_MENSAGEIROS")          # real folder, only for the live test
 os.environ["NYX_MENSAGEIROS"] = tempfile.mkdtemp()
 
 from mensageiros import ErroConector, PerfilEmUso, pasta_dados  # noqa: E402
@@ -21,7 +21,7 @@ import mensagens  # noqa: E402
 
 
 async def principal():
-    # Escolha do contato: exato, parcial único, ambíguo, inexistente.
+    # Contact choice: exact, single partial, ambiguous, nonexistent.
     assert escolher("joao", ["João Silva", "Maria"]) == "João Silva"
     assert escolher("maria", ["Maria", "Maria Clara"]) == "Maria"
     for alvo in ("mar", "xyz"):
@@ -31,25 +31,25 @@ async def principal():
         except ErroConector:
             pass
 
-    # Nomes das ferramentas e frase da confirmação.
+    # Tool names and confirmation phrase.
     assert mensagens.servico_da_ferramenta("mcp__mensagens__whatsapp") == "whatsapp"
     assert mensagens.servico_da_ferramenta("mcp__outro__whatsapp") is None
     frase = mensagens.descrever_envio("mcp__mensagens__whatsapp",
                                       {"contato": "Ana", "texto": "oi " * 200})
     assert frase.startswith("mandar no WhatsApp para Ana: oi") and len(frase) < 260, frase
 
-    # Só entram os serviços conectados (marca gravada pelo login).
+    # Only connected services are added (mark written by the login).
     m = mensagens.Mensagens()
     assert m.conectados() == [] and m.servidor() is None
     perfis = pasta_dados() / "perfis"
     perfis.mkdir(parents=True)
-    (perfis / "teams").mkdir()                       # login que não terminou: não conta
+    (perfis / "teams").mkdir()                       # login that did not finish: does not count
     (perfis / "whatsapp.conectado").touch()
     assert m.conectados() == ["whatsapp"]
     assert [f.name for f in m.ferramentas()] == ["whatsapp"]
     assert m.servidor()["name"] == "mensagens"
 
-    # Duas sessões no mesmo perfil: a segunda é recusada.
+    # Two sessions on the same profile: the second is refused.
     a = TravaPerfil(perfis / "whatsapp.lock", "whatsapp")
     a.adquirir()
     try:
@@ -61,7 +61,7 @@ async def principal():
     TravaPerfil(perfis / "whatsapp.lock", "whatsapp").adquirir()
     print("regras dos mensageiros certas")
 
-    # Envio sem confirmação nunca pode soar como sucesso (o Claude diria "enviei").
+    # Sending without confirmation must never sound like success (Claude would say "enviei").
     class Falso:
         def __init__(self, confirmado):
             self.confirmado = confirmado

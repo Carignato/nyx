@@ -1,4 +1,4 @@
-"""Registra o horário de cada etapa em tempos.jsonl (acumula entre conversas)."""
+"""Records the time of each step in tempos.jsonl (accumulates across conversations)."""
 import json
 import time
 from pathlib import Path
@@ -6,14 +6,14 @@ from pathlib import Path
 import estado
 
 ARQUIVO = Path(__file__).resolve().parent / "tempos.jsonl"
-ativo = False             # ligado só na conversa real, não nos testes
+ativo = False             # on only in the real conversation, not in tests
 
 
 def marcar(evento, **dados):
     if not ativo:
         return
     try:
-        estado.conversa.evento(evento)      # a carinha na tela segue os mesmos eventos
+        estado.conversa.evento(evento, dados)      # a carinha na tela segue os mesmos eventos
     except Exception:
         pass
     try:
@@ -21,4 +21,4 @@ def marcar(evento, **dados):
             saida.write(json.dumps({"t": round(time.time(), 3), "e": evento, **dados},
                                    ensure_ascii=False, default=str) + "\n")
     except OSError:
-        pass              # medir nunca pode derrubar a conversa
+        pass              # measuring must never take the conversation down

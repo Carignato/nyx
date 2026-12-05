@@ -1,5 +1,5 @@
 // Instalador passo a passo do Nyx (.NET Framework 4.x, C# 5).
-// Compile com instalador\build.ps1. Os arquivos do projeto vão dentro do .exe.
+// Build with instalador\build.ps1. The project files go inside the .exe.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Instalador do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
 
 static class Programa
 {
@@ -41,11 +41,11 @@ static class Programa
         var janela = new Assistente();
         if (args.Length == 2 && args[0] == "--capturar")
         {
-            janela.Capturar(args[1]);      // só desenha as telas; não instala nada
+            janela.Capturar(args[1]);      // only draws the screens; installs nothing
             return 0;
         }
         if (args.Length == 4 && args[0] == "--ensaio")
-            // Para testes: instala só o assistente, sem componentes nem início automático.
+            // For tests: installs only the assistant, with no components or autostart.
             return janela.Ensaiar(args[1], args[2], args[3]) ? 0 : 1;
         Application.Run(janela);
         return 0;
@@ -177,7 +177,7 @@ class Assistente : Form
         p.Controls.Add(Rotulo(
             "Este instalador vai:\r\n\r\n"
             + "   •  conferir e instalar os programas necessários;\r\n"
-            + "   •  perguntar o nome do assistente e como chamar você;\r\n"
+            + "   •  perguntar como chamar você (o assistente se chama sempre Nyx);\r\n"
             + "   •  baixar os modelos de voz (cerca de 2 GB, mais as bibliotecas);\r\n"
             + "   •  deixar você escolher a voz falada: local (Kokoro), Microsoft ou mista;\r\n"
             + "   •  guiar o login, a senha falada, o celular e as mensagens.\r\n\r\n"
@@ -236,7 +236,7 @@ class Assistente : Form
         botao.Visible = false;
         botao.Click += delegate
         {
-            // Janela própria: a pessoa vê o progresso e responde ao winget.
+            // Own window: the person sees the progress and answers winget.
             Abrir("cmd.exe", "/k winget install --id " + pacote + " --exact", null);
         };
         p.Controls.Add(botao);
@@ -245,7 +245,7 @@ class Assistente : Form
 
     Panel PaginaPersonalizar()
     {
-        var p = Pagina("Personalizar", "Você pode mudar tudo depois no "
+        var p = Pagina("Personalizar", "Você pode mudar o resto depois no "
                        + "Painel do Nyx (menu Iniciar ou área de trabalho).");
         pasta = Campo(p, "Pasta de instalação", 95, Path.Combine(Environment.GetFolderPath(
             Environment.SpecialFolder.LocalApplicationData), "Programs", "Nyx"), 460);
@@ -257,22 +257,20 @@ class Assistente : Form
                     pasta.Text = Path.Combine(dialogo.SelectedPath, "Nyx");
         };
         p.Controls.Add(escolher);
-        nome = Campo(p, "Nome do assistente (você vai chamar com \"Olá <nome>\")", 170,
+        nome = Campo(p, "Nome do assistente (fixo: você vai chamar com \"Olá Nyx\")", 170,
                      "Nyx", 300);
+        nome.ReadOnly = true;                       // the name is always Nyx
+        nome.TabStop = false;
         tratamento = Campo(p, "Como você quer ser chamado (deixe vazio para nenhum)", 235,
                            "senhor", 300);
-        comoSoa = Campo(p, "Como o nome soa em português (só se ele não for reconhecido)",
-                        300, "", 300);
-        p.Controls.Add(Rotulo("Exemplo: nomes estrangeiros podem não ser reconhecidos. "
-            + "Escreva palavras comuns parecidas, separadas por vírgula.", 0, 355, 560, 44,
-            Suave));
+        comoSoa = new TextBox();                    // no longer asked: not added to the page
         return p;
     }
 
     Panel PaginaVoz()
     {
         var p = Pagina("Voz", "Escolha como o assistente fala. Você pode trocar quando quiser, "
-                       + "no Painel do Nyx (Nome, tratamento e voz).");
+                       + "no Painel do Nyx (Tratamento e voz).");
         vozKokoro = Radio("Kokoro (local) — recomendada", 100, true);
         p.Controls.Add(vozKokoro);
         p.Controls.Add(Rotulo("Roda no seu PC: sem internet e sem enviar o texto a ninguém. Baixa "
@@ -309,7 +307,7 @@ class Assistente : Form
                        + "Marque os que quiser; o assistente de voz é sempre instalado.");
         obscura = Caixa("Conector Obscura: lê páginas da web (recomendado)", 100, true);
         celular = Caixa("Conector Celular (scrcpy): controla um Android pela rede", 135, false);
-        // Não baixa nada: usa o Chrome e o Playwright que o assistente já tem.
+        // Downloads nothing: uses the Chrome and Playwright the assistant already has.
         mensagens = Caixa("Conector Mensagens: WhatsApp, Teams, Facebook e Gmail",
                           170, false);
         firecrawl = Caixa("Conector Firecrawl: pesquisa na web (avançado)", 205, false);
@@ -375,7 +373,7 @@ class Assistente : Form
         return p;
     }
 
-    // Abre a entrevista por voz: a assistente fala e pergunta sobre o usuário.
+    // Opens the voice interview: the assistant speaks and asks about the user.
     void ConhecerAgora()
     {
         bool ok;
@@ -385,7 +383,7 @@ class Assistente : Form
         explicaConhecer.Text = (ok ? "✓ " : "✗ ") + mensagem;
     }
 
-    // Liga o assistente e só mostra "iniciado" (verde) depois de ver o processo rodando.
+    // Starts the assistant and only shows "iniciado" (green) after seeing the process running.
     void IniciarAgora()
     {
         var chamado = "Olá " + nome.Text.Trim();
@@ -422,10 +420,10 @@ class Assistente : Form
         relogio.Start();
     }
 
-    // Distância entre os botões da página Concluir: 8 botões de 34 px cabem no painel de 475.
+    // Spacing between the buttons of the Finish page: 8 buttons of 34 px fit in the 475 panel.
     const int PassoConcluir = 46;
 
-    // Passo opcional: aparece só se marcado; os seguintes sobem e a numeração não tem buraco.
+    // Optional step: appears only if checked; the following ones move up so the numbering has no gap.
     static void Posicionar(Button botao, Label explica, bool visivel, string titulo,
                            ref int topo, ref int numero)
     {
@@ -448,7 +446,7 @@ class Assistente : Form
         return botao;
     }
 
-    // ---------- navegação ----------
+    // ---------- navigation ----------
 
     void Mostrar(int numero)
     {
@@ -500,12 +498,8 @@ class Assistente : Form
     bool ValidarCampos()
     {
         string problema = null;
-        if (!Regex.IsMatch(nome.Text.Trim(), @"^\p{L}{3,15}( \p{L}{2,15})?$"))
-            problema = "Nome: use uma ou duas palavras, só com letras (mínimo de 3).";
-        else if (!Regex.IsMatch(tratamento.Text.Trim(), @"^(\p{L}+( \p{L}+){0,3})?$"))
+        if (!Regex.IsMatch(tratamento.Text.Trim(), @"^(\p{L}+( \p{L}+){0,3})?$"))
             problema = "Tratamento: use só letras, em até quatro palavras.";
-        else if (!Regex.IsMatch(comoSoa.Text.Trim(), @"^[\p{L} ,]*$"))
-            problema = "\"Como soa\": use só letras e vírgulas.";
         else problema = ProblemaDaPasta();
         if (problema == null) return true;
         MessageBox.Show(this, problema, Text, MessageBoxButtons.OK,
@@ -521,7 +515,7 @@ class Assistente : Form
             if (!Path.IsPathRooted(pasta.Text.Trim())) return "Informe o caminho completo.";
             if (destino.IndexOfAny(new[] { '"', '%', '&' }) >= 0)
                 return "A pasta não pode ter aspas, % ou &.";
-            // Só atualiza uma instalação anterior; nunca escreve por cima de outra coisa.
+            // Only updates a previous installation; never writes over something else.
             if (Directory.Exists(destino)
                 && Directory.GetFileSystemEntries(destino).Length > 0
                 && !File.Exists(Path.Combine(destino, @"assistente\nyx.py")))
@@ -538,7 +532,7 @@ class Assistente : Form
 
     static void AtualizarPath()
     {
-        // Programas instalados agora só aparecem no PATH gravado no registro.
+        // Programs installed just now only show up in the PATH saved in the registry.
         var maquina = Environment.GetEnvironmentVariable("Path",
                                                          EnvironmentVariableTarget.Machine);
         var usuario = Environment.GetEnvironmentVariable("Path",
@@ -638,7 +632,7 @@ class Assistente : Form
         if (!ok) firecrawl.Checked = false;
     }
 
-    // ---------- instalação ----------
+    // ---------- installation ----------
 
     List<Passo> Passos()
     {
@@ -649,9 +643,9 @@ class Assistente : Form
         var lista = new List<Passo>();
         lista.Add(new Passo { Nome = "Assistente de voz e modelos", Programa = "powershell.exe",
             Argumentos = script(@"scripts\instalar.ps1",
-                " -Nome \"" + nome.Text.Trim() + "\" -Tratamento \""
+                " -Nome \"Nyx\" -Tratamento \""
                 + (tratamento.Text.Trim().Length == 0 ? "-" : tratamento.Text.Trim())
-                + "\" -ComoSoa \"" + comoSoa.Text.Trim() + "\" -Voz \"" + VozEscolhida + "\"") });
+                + "\" -Voz \"" + VozEscolhida + "\"") });
         if (obscura.Checked)
             lista.Add(new Passo { Nome = "Obscura", Programa = "powershell.exe",
                 Argumentos = script(@"scripts\instalar-obscura.ps1", "") });
@@ -775,7 +769,7 @@ class Assistente : Form
                 new[] { "Conectar mensagens", "--tela mensagens", "WhatsApp, Teams, Facebook e Gmail" },
                 new[] { "Parear celular", "--tela celular", "Parear e espelhar um Android" },
                 new[] { "Criar senha falada", "--tela senha", "Senha para ações sensíveis" },
-                new[] { "Nome e tratamento", "--tela nome", "Como o Nyx se chama e te chama" },
+                new[] { "Tratamento e voz", "--tela nome", "Como o Nyx te chama e com que voz fala" },
                 new[] { "Adicionar conectores", "--tela conectores", "Conectores MCP extras" },
             };
             foreach (var item in items)
@@ -841,7 +835,7 @@ class Assistente : Form
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 RedirectStandardInput = true,
-                // O wsl.exe escreve em UTF-8 quando WSL_UTF8 está definido.
+                // wsl.exe writes UTF-8 when WSL_UTF8 is set.
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
@@ -853,7 +847,7 @@ class Assistente : Form
                 processo.ErrorDataReceived += (s, e) => Anotar(e.Data);
                 processo.Start();
                 emExecucao = processo;
-                processo.StandardInput.Close();    // nenhum passo pode ficar esperando tecla
+                processo.StandardInput.Close();    // no step may sit waiting for a key
                 processo.BeginOutputReadLine();
                 processo.BeginErrorReadLine();
                 processo.WaitForExit();
@@ -887,7 +881,7 @@ class Assistente : Form
         if (!instalando) return;
         var resposta = MessageBox.Show(this, "A instalação está em andamento. Interromper?",
                                        Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        e.Cancel = true;          // a janela fecha depois, quando o passo terminar
+        e.Cancel = true;          // the window closes later, when the step finishes
         if (resposta != DialogResult.Yes) return;
         cancelado = true;
         var processo = emExecucao;
@@ -919,7 +913,7 @@ class Assistente : Form
             Application.DoEvents();
             System.Threading.Thread.Sleep(50);
         }
-        Application.DoEvents();          // grava as últimas linhas do registro
+        Application.DoEvents();          // writes the last lines of the log
         File.WriteAllText(Path.Combine(Destino(), "instalacao.log"), registro.Text,
                           Encoding.UTF8);
         bool certo = instalado;

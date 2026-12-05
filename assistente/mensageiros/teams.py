@@ -1,8 +1,8 @@
 """Microsoft Teams (web, v2).
 
-ATENÇÃO: os seletores da parte logada (data-tid=...) foram escritos sem uma conta logada.
-Se algo falhar, use conector_snapshot("teams") e ajuste as constantes abaixo.
-Abrir chat por e-mail usa o deep link oficial /l/chat/0/0?users=<email>, que é o caminho mais estável.
+WARNING: the selectors for the logged-in part (data-tid=...) were written without a logged-in account.
+If something fails, use conector_snapshot("teams") and adjust the constants below.
+Opening a chat by e-mail uses the official deep link /l/chat/0/0?users=<email>, the most stable path.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # o Playwright só é carregado quando um serviço é usado
+if TYPE_CHECKING:  # Playwright is only loaded when a service is used
     from playwright.async_api import Page
 
 from .base import Conector, ErroConector, escolher
@@ -71,7 +71,7 @@ class Teams(Conector):
                 await usar_web.wait_for(timeout=6000)
                 await usar_web.click()
             except Exception:
-                pass  # sem tela intermediária
+                pass  # no intermediate screen
             await page.locator(SEL_CAIXA_TEXTO).last.wait_for(timeout=30_000)
             return alvo
         await self._ir_para_chat(page)

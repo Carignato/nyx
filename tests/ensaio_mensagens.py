@@ -1,15 +1,15 @@
-"""Ensaio sem voz: o Claude, com o mesmo modelo, regras e ferramentas do Nyx, recebe um pedido
-como se fosse a fala transcrita e usa as ferramentas de mensagens. Mostra cada ferramenta
-chamada, o pedido de confirmação que seria falado e a resposta final.
+"""Rehearsal without voice: Claude, with the same model, rules and tools as Nyx, receives a request
+as if it were the transcribed speech and uses the messaging tools. Shows each tool
+called, the confirmation request that would be spoken and the final answer.
 
-GASTA TOKENS. Não esteja numa conversa com o Nyx (a sessão do WhatsApp é a mesma).
+SPENDS TOKENS. Do not be in a conversation with Nyx (the WhatsApp session is the same).
 
-    python tests\\ensaio_mensagens.py "Lê as últimas mensagens do grupo o no WhatsApp"
+    python tests\\ensaio_mensagens.py "Le as ultimas mensagens do grupo o no WhatsApp"
     set NYX_TESTE_CONTATO=o
     python tests\\ensaio_mensagens.py --enviar "Manda no WhatsApp para o grupo o: teste da Nyx"
 
-Envio: sem --enviar, toda confirmação é negada (como se você dissesse "não"). Com --enviar,
-só é aprovado o envio para o contato de NYX_TESTE_CONTATO; qualquer outro é negado.
+Sending: without --enviar, every confirmation is denied (as if you said "nao"). With --enviar,
+only sending to the contact in NYX_TESTE_CONTATO is approved; any other is denied.
 """
 import asyncio
 import os
@@ -44,7 +44,7 @@ async def principal(pedido, pode_enviar):
         return 1
 
     async def autorizar(entrada, id_uso, contexto):
-        """Mesma regra do conversa.py: ler é livre; enviar pede confirmação."""
+        """Same rule as conversa.py: reading is free; sending asks for confirmation."""
         ferramenta, dados = entrada["tool_name"], entrada.get("tool_input", {})
         print(f"\n>> ferramenta: {ferramenta} {dados}")
         if not mensagens.servico_da_ferramenta(ferramenta):
@@ -77,7 +77,7 @@ async def principal(pedido, pode_enviar):
         hooks={"PreToolUse": [HookMatcher(hooks=[autorizar], timeout=180)]},
     )
     inicio = time.time()
-    aquecer = asyncio.create_task(m.aquecer())      # como em Conversa.rodar()
+    aquecer = asyncio.create_task(m.aquecer())      # as in Conversa.rodar()
     cliente = ClaudeSDKClient(opcoes)
     await cliente.connect()
     try:
@@ -94,7 +94,7 @@ async def principal(pedido, pode_enviar):
                 falado += [b.text for b in msg.content if isinstance(b, TextBlock)]
                 for b in msg.content:
                     if isinstance(b, ToolUseBlock):
-                        pass                          # o hook já mostrou
+                        pass                          # the hook already showed it
             elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
                 for b in msg.content:
                     if isinstance(b, ToolResultBlock):

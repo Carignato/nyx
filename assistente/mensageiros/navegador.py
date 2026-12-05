@@ -1,9 +1,9 @@
-"""Chrome headless (Playwright) com um perfil persistente por serviço de mensagens.
+"""Headless Chrome (Playwright) with one persistent profile per messaging service.
 
-Separado do perfil do navegador do Nyx (perfil-chrome): o WhatsApp, o Teams e o Facebook
-rodam sem janela e não disputam abas com a ferramenta navegador.
-O perfil (cookies, IndexedDB, sessão do WhatsApp) fica em %LOCALAPPDATA%\\Nyx\\mensageiros.
-Ele É a credencial: quem copiar essa pasta entra nas contas.
+Separate from the Nyx browser profile (perfil-chrome): WhatsApp, Teams and Facebook
+run without a window and do not compete for tabs with the browser tool.
+The profile (cookies, IndexedDB, WhatsApp session) lives in %LOCALAPPDATA%\\Nyx\\mensageiros.
+It IS the credential: whoever copies that folder gets into the accounts.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # o Playwright só é carregado quando um serviço é usado
+if TYPE_CHECKING:  # Playwright is only loaded when a service is used
     from playwright.async_api import BrowserContext, Page, Playwright
 
 from .trava import TravaPerfil
@@ -29,7 +29,7 @@ _PLATAFORMA_UA = {
 
 
 def pasta_dados() -> Path:
-    """Onde ficam os perfis. Pode ser trocada com a variável NYX_MENSAGEIROS."""
+    """Where the profiles live. Can be changed with the NYX_MENSAGEIROS variable."""
     if env := os.environ.get("NYX_MENSAGEIROS"):
         return Path(env)
     if sys.platform == "win32":
@@ -39,13 +39,13 @@ def pasta_dados() -> Path:
 
 
 def headless_padrao() -> bool:
-    """NYX_MENSAGEIROS_JANELA=1 deixa a janela do navegador visível (útil para depurar)."""
+    """NYX_MENSAGEIROS_JANELA=1 keeps the browser window visible (useful for debugging)."""
     return os.environ.get("NYX_MENSAGEIROS_JANELA", "0") != "1"
 
 
 def canal() -> str | None:
-    """No Windows usa o Chrome instalado (o Nyx já exige), sem baixar outro navegador.
-    NYX_MENSAGEIROS_CANAL troca: "chromium" usa o do Playwright (playwright install chromium)."""
+    """On Windows uses the installed Chrome (Nyx already requires it), without downloading another browser.
+    NYX_MENSAGEIROS_CANAL switches: "chromium" uses Playwright's (playwright install chromium)."""
     valor = os.environ.get("NYX_MENSAGEIROS_CANAL") or ("chrome" if sys.platform == "win32" else "chromium")
     return None if valor == "chromium" else valor
 
@@ -64,9 +64,9 @@ class Navegador:
             from playwright.async_api import async_playwright
             self._pw = await async_playwright().start()
         if self._ua is None:
-            # O Chromium headless se anuncia como "HeadlessChrome", e o WhatsApp Web
-            # não mostra o QR code nesse caso (visto em teste em 2026-12-02).
-            # Montamos um user-agent de Chrome normal com a mesma versão principal.
+            # Headless Chromium announces itself as "HeadlessChrome", and WhatsApp Web
+            # does not show the QR code in that case (seen in a test on 2026-12-02).
+            # We build a normal Chrome user-agent with the same major version.
             b = await self._pw.chromium.launch(headless=True, channel=canal())
             major = b.version.split(".")[0]
             await b.close()
@@ -90,7 +90,7 @@ class Navegador:
             assert self._pw is not None
             if servico not in self._travas:
                 trava = TravaPerfil(pasta_dados() / "perfis" / f"{servico}.lock", servico)
-                trava.adquirir()  # PerfilEmUso se outro processo estiver com a sessão
+                trava.adquirir()  # PerfilEmUso if another process holds the session
                 self._travas[servico] = trava
             try:
                 ctx = await self._pw.chromium.launch_persistent_context(
@@ -105,7 +105,7 @@ class Navegador:
             except Exception:
                 self._soltar_trava(servico)
                 raise
-            # Se o usuário fechar a janela na mão, esquecemos o contexto e soltamos a trava.
+            # If the user closes the window by hand, we forget the context and release the lock.
             ctx.on("close", lambda *_: self._ao_fechar(servico, ctx))
             self._ctx[servico] = ctx
             self._headless[servico] = headless
@@ -134,7 +134,7 @@ class Navegador:
         if ctx is not None:
             try:
                 await ctx.close()
-            except Exception:  # já fechado
+            except Exception:  # already closed
                 pass
         self._soltar_trava(servico)
 

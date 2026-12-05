@@ -1,6 +1,6 @@
-"""Voz local Kokoro (af_bella): roda na CPU, sem rede e sem VRAM. 24 kHz, mono.
+"""Local Kokoro voice (af_bella): runs on the CPU, with no network and no VRAM. 24 kHz, mono.
 
-Os arquivos do modelo ficam em `kokoro\\`. Sem eles, o programa volta para a voz da Microsoft.
+The model files live in `kokoro\\`. Without them, the program goes back to the Microsoft voice.
 """
 import logging
 import re
@@ -13,12 +13,12 @@ PASTA = Path(__file__).resolve().parent / "kokoro"
 MODELO = PASTA / "kokoro-v1.0.onnx"
 VOZES = PASTA / "voices-v1.0.bin"
 VOZ = "af_bella"
-VELOCIDADE = 1.08                 # +8%, como era na voz da Microsoft
+VELOCIDADE = 1.08                 # +8%, as it was in the Microsoft voice
 TAXA = 24000
 
 _modelo = None
 _trava = threading.Lock()
-_uso = threading.Lock()         # o fonemizador (espeak) não aceita duas threads
+_uso = threading.Lock()         # the phonemizer (espeak) does not accept two threads
 logging.getLogger("phonemizer").setLevel(logging.ERROR)
 
 
@@ -30,7 +30,7 @@ URL_BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-
 
 
 def baixar():
-    """Baixa o modelo e as vozes (cerca de 350 MB) se ainda não estiverem em kokoro/."""
+    """Downloads the model and the voices (about 350 MB) if they are not yet in kokoro/."""
     import urllib.request
     PASTA.mkdir(exist_ok=True)
     for arquivo in (VOZES, MODELO):
@@ -47,13 +47,13 @@ def baixar():
 
 
 def carregar():
-    """Carrega o modelo uma vez (cerca de 2 s e 400 MB de RAM)."""
+    """Loads the model once (about 2 s and 400 MB of RAM)."""
     global _modelo
     with _trava:
         if _modelo is None:
             from kokoro_onnx import Kokoro
             modelo = Kokoro(str(MODELO), str(VOZES))
-            # O arquivo de vozes (zip) não aceita leitura de várias threads: lê a voz agora.
+            # The voices file (zip) does not accept reads from several threads: reads the voice now.
             modelo.voices = {VOZ: np.array(modelo.voices[VOZ])}
             _modelo = modelo
             logging.info("Voz Kokoro carregada (%s)", VOZ)
@@ -65,10 +65,10 @@ def _int16(audio):
 
 
 async def pcm(texto, lang):
-    """Entrega o som (PCM 16 bits) frase por frase, assim que cada uma fica pronta."""
+    """Delivers the sound (16-bit PCM) sentence by sentence, as soon as each one is ready."""
     import asyncio
     modelo = await asyncio.to_thread(carregar)
-    # Uma frase por vez: a primeira fica pronta logo, sem esperar o texto inteiro.
+    # One sentence at a time: the first is ready right away, without waiting for the whole text.
     for frase in re.split(r"(?<=[.!?])\s+", texto.strip()):
         if not re.search(r"\w", frase):
             continue
@@ -78,7 +78,7 @@ async def pcm(texto, lang):
 
 
 def gravar_mp3(texto, lang, destino):
-    """Grava a fala inteira em MP3 (frases prontas e saudação)."""
+    """Writes the whole utterance to MP3 (ready-made phrases and greeting)."""
     import av
     with _uso:
         audio, _ = carregar().create(texto, voice=VOZ, speed=VELOCIDADE, lang=lang)

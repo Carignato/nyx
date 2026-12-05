@@ -77,9 +77,9 @@ class Cena
     static readonly RectangleF Painel = new RectangleF(8, 8, 144, 176);
     const float RaioPainel = 30f;
     public static readonly string[] Estados =
-        { "dormindo", "acordando", "ouvindo", "pensando", "trabalhando", "falando", "erro" };
+        { "dormindo", "acordando", "ouvindo", "pensando", "trabalhando", "falando", "erro", "pausada" };
     static readonly string[] Nomes =
-        { "Dormindo", "Acordando", "Ouvindo", "Pensando", "Trabalhando", "Falando", "Sem microfone" };
+        { "Dormindo", "Acordando", "Ouvindo", "Pensando", "Trabalhando", "Falando", "Sem microfone", "Pausada" };
 
     // Nyx palette (same values as Theme.cs and the logo).
     static readonly Color Marinho = Color.FromArgb(16, 22, 36);
@@ -96,11 +96,12 @@ class Cena
         Color.FromArgb(242, 140, 40),     // trabalhando: Nyx orange
         Color.FromArgb(255, 238, 214),    // falando: warm white
         Color.FromArgb(235, 105, 105),    // erro: Theme.Error
+        Color.FromArgb(150, 160, 182),    // pausada: Theme.Muted
     };
     // How alive the circuits look in each state.
     // How strongly the tint colors the navy background (the cream of "falando" would turn it grey).
-    static readonly float[] Mistura = { 0.18f, 0.30f, 0.26f, 0.26f, 0.26f, 0.10f, 0.26f };
-    static readonly float[] Vida = { 0.25f, 1f, 0.7f, 0.85f, 1f, 0.9f, 0.6f };
+    static readonly float[] Mistura = { 0.18f, 0.30f, 0.26f, 0.26f, 0.26f, 0.10f, 0.26f, 0.08f };
+    static readonly float[] Vida = { 0.25f, 1f, 0.7f, 0.85f, 1f, 0.9f, 0.6f, 0.12f };
     static readonly PointF[][] Trilhas =
     {
         new[] { new PointF(8, 40), new PointF(30, 40), new PointF(44, 54), new PointF(44, 72) },
@@ -115,9 +116,29 @@ class Cena
     public static readonly string[] NomesOlho =
         { "", "Redondo", "Ambar", "Pontinhos", "Humano", "Brilhante", "LED" };
     public int Estado;                       // index in Estados
+    // Mouse interaction, fed by the window.
+    public bool Passando;                    // the pointer is over her
+    public bool Carregada;                   // being dragged
+    public bool Mirando;                     // the pointer moved lately: the eyes follow it
+    public float MiraX, MiraY;               // -1..1 direction of the pointer
+    float animo, inclina, alvoInclina;
+    double carinhoDesde = -10;
+    public string Nome { get { return Estados[Estado]; } }
+    // What she is doing while working ("trabalhando navegador"): see Icone().
+    public static readonly string[] Atividades =
+        { "navegador", "web", "whatsapp", "teams", "facebook", "email", "celular", "steam", "jogo",
+          "terminal", "arquivos", "busca", "engrenagem" };
+    public string Atividade = "";
+    string mostrada = "";                   // icon being drawn (kept while it fades out)
+    float icone;                             // 0..1 how much of the icon is showing (smoothed)
+    bool queria;
+    double seguraAte;                        // the icon stays at least until then
+    bool Dorme { get { return Estado == 0 || Estado == 7; } }
+    public void Carinho() { carinhoDesde = t; }
+    public void Inclinar(float graus) { alvoInclina = graus; }
     double t, tEstado;                       // total time and time in this state (s)
     float[] tom = new float[3];              // current tint (smoothed)
-    float[] peso = new float[7];             // how much each state's weather shows (cross-fade)
+    float[] peso = new float[8];             // how much each state's weather shows (cross-fade)
     float vida = 0.25f;                      // how alive the circuits look (smoothed)
     float voz;                               // 0..1 how open the mouth is while talking
     float abertura = 0f;                     // eyelids: 0 closed, 1 open
@@ -134,8 +155,12 @@ class Cena
 
     public void Definir(string nome)
     {
-        int i = Array.IndexOf(Estados, nome);
-        if (i < 0 || i == Estado) return;
+        var partes = nome.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        int i = partes.Length == 0 ? -1 : Array.IndexOf(Estados, partes[0]);
+        if (i < 0) return;
+        Atividade = partes.Length > 1 ? partes[1] : "";
+        if (Atividade != "" && Atividade != mostrada) mostrada = Atividade;
+        if (i == Estado) return;
         Estado = i;
         tEstado = 0;
     }
@@ -151,16 +176,25 @@ class Cena
         for (int i = 0; i < peso.Length; i++)
             peso[i] += ((i == Estado ? 1f : 0f) - peso[i]) * k;
         vida += (Vida[Estado] - vida) * k;
-        float abre = Estado == 0 ? 0f : (Estado == 4 ? 0.6f : 1f);
+        bool quer = Atividade != "" && (Estado == 3 || Estado == 4 || Estado == 5);
+        if (quer && !queria) seguraAte = t + 1.6;                        // quick tools still get seen
+        queria = quer;
+        float alvoIcone = quer || t < seguraAte ? 1f : 0f;
+        icone += (alvoIcone - icone) * (float)(1 - Math.Exp(-dt * (alvoIcone > icone ? 11 : 5)));
+        animo += ((Passando ? 1f : 0f) - animo) * k;
+        inclina += (alvoInclina - inclina) * (float)(1 - Math.Exp(-dt * 10));
+        float abre = Dorme ? 0f : (Estado == 4 ? 0.6f : 1f);
         abertura += (abre - abertura) * (float)(1 - Math.Exp(-dt * (abre > abertura ? 14 : 7)));
 
         float falar = Estado == 5 ? (float)Math.Abs(Math.Sin(t * 11) * Math.Sin(t * 4.7 + 1)) : 0f;
         voz += (falar - voz) * (float)(1 - Math.Exp(-dt * 20));
 
         // Where the eyes look.
-        if (Estado == 3) { alvoX = 0.9f; alvoY = -0.9f; }
+        if (Carregada) { alvoX = 0f; alvoY = 0f; }
+        else if (Mirando && (Estado == 1 || Estado == 2 || Estado == 5)) { alvoX = MiraX; alvoY = MiraY; }
+        else if (Estado == 3) { alvoX = 0.9f; alvoY = -0.9f; }
         else if (Estado == 4) { alvoX = 0f; alvoY = 0.9f; }
-        else if (Estado == 0 || Estado == 6) { alvoX = 0f; alvoY = 0f; }
+        else if (Dorme || Estado == 6) { alvoX = 0f; alvoY = 0f; }
         else if (t > proximoOlhar)
         {
             alvoX = (float)(acaso.NextDouble() * 2 - 1) * 0.8f;
@@ -171,7 +205,7 @@ class Cena
         olhaX += (alvoX - olhaX) * m;
         olhaY += (alvoY - olhaY) * m;
 
-        if (Estado != 0 && piscadaDesde < 0 && t > proximoPiscar) piscadaDesde = t;
+        if (!Dorme && piscadaDesde < 0 && t > proximoPiscar) piscadaDesde = t;
         if (piscadaDesde >= 0 && t - piscadaDesde > 0.18)
         {
             piscadaDesde = -1;
@@ -249,7 +283,7 @@ class Cena
                 g.FillPath(textura, caminho);
             }
             // The logo's orange outline; it dims while she sleeps.
-            using (var lapis = new Pen(Color.FromArgb(Alfa(235 - 110 * peso[0], 1f), Laranja), 2.2f))
+            using (var lapis = new Pen(Color.FromArgb(Alfa(235 - 110 * (peso[0] + peso[7]), 1f), Laranja), 2.2f))
                 g.DrawPath(lapis, caminho);
         }
     }
@@ -392,11 +426,16 @@ class Cena
     // The leopard, floating, with a glow behind it and a shadow on the ground.
     void Onca(Graphics g)
     {
-        float flutua = (float)Math.Sin(t * (Estado == 0 ? 0.9 : 1.5)) * (Estado == 0 ? 1.6f : 2.6f);
+        double cq = t - carinhoDesde;                                     // seconds since the last pat
+        bool carinho = cq < 1.8;
+        float flutua = (float)Math.Sin(t * (Dorme ? 0.9 : 1.5)) * (Dorme ? 1.6f : 2.6f);
         float pulo = 0;
         if (Estado == 1) pulo = (float)(Math.Abs(Math.Sin(tEstado * 9)) * 12 * Math.Exp(-tEstado * 2.2));
+        if (carinho && !Dorme) pulo += (float)(Math.Abs(Math.Sin(cq * 10)) * 7 * Math.Exp(-cq * 1.6));
+        if (Carregada) pulo += 3;
         float tremor = Estado == 6 ? (float)Math.Sin(t * 40) * 2f : 0;
-        float respira = (float)Math.Sin(t * (Estado == 0 ? 1.8 : 3.2)) * (Estado == 0 ? 0.035f : 0.018f);
+        if (carinho && Dorme) tremor += (float)(Math.Sin(cq * 55) * 2.2 * Math.Exp(-cq * 3));
+        float respira = (float)Math.Sin(t * (Dorme ? 1.8 : 3.2)) * (Dorme ? 0.035f : 0.018f);
         float cx = 80 + tremor, cy = 86 + flutua - pulo;
         var tinta = Painel2;                                              // eyes, nose, mouth: Nyx navy
 
@@ -415,8 +454,9 @@ class Cena
             g.FillEllipse(sombra, 80 - 28 * chao, 138, 56 * chao, 7);
 
         var guardado = g.Save();
-        float e = 0.8f * (1 + respira);
-        g.TranslateTransform(cx, cy); g.ScaleTransform(e, e); g.TranslateTransform(-cx, -cy);
+        float e = 0.8f * (1 + respira) * (1 + 0.045f * animo);
+        float giro = inclina + (carinho && !Dorme ? (float)(Math.Sin(cq * 9) * 5 * Math.Exp(-cq * 2)) : 0f);
+        g.TranslateTransform(cx, cy); g.RotateTransform(giro); g.ScaleTransform(e, e); g.TranslateTransform(-cx, -cy);
 
         // Ears.
         for (int lado = -1; lado <= 1; lado += 2)
@@ -458,12 +498,14 @@ class Cena
         // Eyes: amber iris and a slit pupil.
         float piscar = 1f;
         if (piscadaDesde >= 0) piscar = 1f - (float)Math.Sin((t - piscadaDesde) / 0.18 * Math.PI);
-        float aberto = abertura * piscar;
+        float aberto = Carregada ? Math.Max(abertura, 0.95f) : abertura * piscar;
         for (int lado = -1; lado <= 1; lado += 2)
         {
             float ex = cx + lado * 23, ey = cy - 10;
             float ox = olhaX * 4, oy = olhaY * 3;
-            float altura = 23 * aberto + (Estado == 1 ? 4 * (float)Math.Exp(-tEstado * 3) : 0);
+            float altura = 23 * aberto + (Estado == 1 ? 4 * (float)Math.Exp(-tEstado * 3) : 0) + (Carregada ? 4 : 0);
+            bool feliz = carinho && !Dorme && Estado != 6;                // happy ^ ^ eyes while being petted
+            bool espia = carinho && Dorme && lado < 0 && cq < 1.3;        // asleep: one eye peeks open
             if (Estado == 6)                                              // X eyes
             {
                 using (var lapis = new Pen(tinta, 4.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -471,6 +513,15 @@ class Cena
                     g.DrawLine(lapis, ex - 7, ey - 7, ex + 7, ey + 7);
                     g.DrawLine(lapis, ex - 7, ey + 7, ex + 7, ey - 7);
                 }
+            }
+            else if (feliz)
+            {
+                using (var lapis = new Pen(tinta, 4.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    g.DrawArc(lapis, ex - 9, ey - 3, 18, 13, 200, 140);
+            }
+            else if (espia)
+            {
+                Olho(g, ex, ey, 11, tinta);
             }
             else if (aberto < 0.18f)                                      // closed: a little curve
             {
@@ -486,7 +537,7 @@ class Cena
             float interna = Estado == 4 ? 3f : (Estado == 6 ? -3f : 0f);
             float externa = Estado == 4 ? -1.5f : (Estado == 6 ? 1.5f : -1f);
             if (Estado == 3 && lado > 0) { by -= 3; }
-            if (Estado != 0)
+            if (!Dorme || espia)
                 using (var lapis = new Pen(Color.FromArgb(150, 70, 34, 16), 3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     g.DrawLine(lapis, ex - lado * 9, by + interna, ex + lado * 8, by + externa);
         }
@@ -501,6 +552,16 @@ class Cena
         }
         Boca(g, cx, cy, tinta);
         g.Restore(guardado);
+    }
+
+    static void Coracao(Graphics g, float x, float y, float s, Color c)
+    {
+        using (var pincel = new SolidBrush(c))
+        {
+            g.FillEllipse(pincel, x - s, y - s * 0.9f, s, s);
+            g.FillEllipse(pincel, x, y - s * 0.9f, s, s);
+            g.FillPolygon(pincel, new[] { new PointF(x - s * 0.96f, y - s * 0.25f), new PointF(x + s * 0.96f, y - s * 0.25f), new PointF(x, y + s * 1.05f) });
+        }
     }
 
     static SolidBrush Branco(int a) { return new SolidBrush(Color.FromArgb(a, 255, 255, 255)); }
@@ -562,6 +623,18 @@ class Cena
         using (var lapis = new Pen(tinta, 2.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
         using (var pincel = new SolidBrush(tinta))
         {
+            bool carinho = t - carinhoDesde < 1.8;
+            if (Carregada || (carinho && Dorme))                        // "oh!"
+            {
+                g.FillEllipse(pincel, cx - 5, cy + 22, 10, 13);
+                return;
+            }
+            if (carinho && Estado != 5 && Estado != 6)                  // big happy smile
+            {
+                g.DrawLine(lapis, cx, cy + 18, cx, cy + 22);
+                g.DrawArc(lapis, cx - 14, cy + 17, 28, 18, 10, 160);
+                return;
+            }
             switch (Estado)
             {
                 case 1:   // surprised: a little "o"
@@ -600,8 +673,33 @@ class Cena
     void Extras(Graphics g)
     {
         float cx = 80, cy = 86;
+        double cq = t - carinhoDesde;
+        if (cq < 1.8 && !Dorme)                                           // hearts rise after a pat
+            for (int i = 0; i < 4; i++)
+            {
+                double p = (cq - i * 0.12) / 1.3;
+                if (p < 0 || p > 1) continue;
+                float x = cx + (i - 1.5f) * 15 + (float)Math.Sin(p * 6 + i) * 4, y = cy - 36 - (float)p * 34;
+                Coracao(g, x, y, 4.2f + (i % 2) * 1.4f, Color.FromArgb((int)(255 * (1 - p * p)), 255, 126, 130));
+            }
+        if (cq < 1.5 && Dorme)                                            // grumpy: "?"
+            using (var fonte = new Font("Segoe UI", 15f, FontStyle.Bold, GraphicsUnit.Point))
+            using (var pincel = new SolidBrush(Color.FromArgb((int)(255 * (1 - cq / 1.5)), Creme)))
+                g.DrawString("?", fonte, pincel, cx + 18, cy - 62 - (float)cq * 6);
         switch (Estado)
         {
+            case 7:   // paused: a microphone crossed out
+                using (var pincel = new SolidBrush(Color.FromArgb(225, Creme)))
+                using (var corpo = Retangulo(new RectangleF(cx - 4.5f, 12, 9, 15), 4.5f))
+                    g.FillPath(pincel, corpo);
+                using (var lapis = new Pen(Color.FromArgb(225, Creme), 2.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.DrawArc(lapis, cx - 8, 15, 16, 15, 10, 160);
+                    g.DrawLine(lapis, cx, 30, cx, 34);
+                }
+                using (var lapis = new Pen(Color.FromArgb(245, Laranja), 3.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    g.DrawLine(lapis, cx - 11, 11, cx + 11, 36);
+                break;
             case 0:
                 using (var fonte = new Font("Segoe UI", 11f, FontStyle.Bold, GraphicsUnit.Point))
                     for (int i = 0; i < 3; i++)
@@ -626,6 +724,7 @@ class Cena
                 }
                 break;
             case 4:
+                if (Atividade == "")
                 using (var lapis = new Pen(Color.FromArgb(240, Creme), 3.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 {
                     g.DrawArc(lapis, cx - 9, 14, 18, 18, (float)(t * 330 % 360), 110);
@@ -644,6 +743,325 @@ class Cena
                     }
                 break;
         }
+        if (icone > 0.02f) Icone(g);
+    }
+
+    // ---- What she is doing: a small animated icon above the face while she works ----
+    float alIcone = 1f;                      // global opacity of the icon being drawn
+
+    Color Cor(Color c, int alfa)
+    {
+        return Color.FromArgb(Math.Max(0, Math.Min(255, (int)(alfa * alIcone))), c.R, c.G, c.B);
+    }
+
+    static Pen Traco(Color c, float w)
+    {
+        return new Pen(c, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+    }
+
+    static void Disco(Graphics g, Color c, float x, float y, float r)
+    {
+        using (var p = new SolidBrush(c)) g.FillEllipse(p, x - r, y - r, r * 2, r * 2);
+    }
+
+    static void Bloco(Graphics g, Color c, float x, float y, float w, float h, float raio)
+    {
+        using (var p = new SolidBrush(c))
+        using (var caminho = Retangulo(new RectangleF(x, y, w, h), raio))
+            g.FillPath(p, caminho);
+    }
+
+    void Icone(Graphics g)
+    {
+        float e = icone;
+        float s = e >= 1f ? 1f : (float)(0.45 + 0.55 * e + 0.2 * Math.Sin(e * Math.PI));      // pops in
+        alIcone = Math.Min(1f, e * 1.6f);
+        var antes = g.Save();
+        g.TranslateTransform(80, 31);
+        g.ScaleTransform(s * 1.15f, s * 1.15f);
+        using (var caminho = Retangulo(new RectangleF(-21, -17, 42, 34), 9))
+        {
+            using (var fundo = new SolidBrush(Cor(Marinho, 240))) g.FillPath(fundo, caminho);
+            using (var lapis = new Pen(Cor(Tom(255), 210), 1.4f)) g.DrawPath(lapis, caminho);
+        }
+        using (var bico = new SolidBrush(Cor(Marinho, 240)))               // speech-bubble tail toward the face
+            g.FillPolygon(bico, new[] { new PointF(-4, 16), new PointF(4, 16), new PointF(0, 21.5f) });
+        switch (mostrada)
+        {
+            case "navegador": IcNavegador(g); break;
+            case "web": IcWeb(g); break;
+            case "whatsapp": IcWhatsapp(g); break;
+            case "teams": IcTeams(g); break;
+            case "facebook": IcMessenger(g); break;
+            case "email": IcEmail(g); break;
+            case "celular": IcCelular(g); break;
+            case "steam": case "jogo": IcJogo(g); break;
+            case "terminal": IcTerminal(g); break;
+            case "arquivos": IcArquivo(g, false); break;
+            case "busca": IcArquivo(g, true); break;
+            default: IcEngrenagem(g); break;
+        }
+        g.Restore(antes);
+    }
+
+    // Browser window: loading bar, a cursor wandering and clicking.
+    void IcNavegador(Graphics g)
+    {
+        Bloco(g, Cor(Creme, 245), -14, -11, 28, 22, 3.5f);
+        Bloco(g, Cor(Laranja, 255), -14, -11, 28, 6, 3f);
+        using (var p = new SolidBrush(Cor(Laranja, 255))) g.FillRectangle(p, -14, -8, 28, 3);
+        for (int i = 0; i < 3; i++) Disco(g, Cor(Creme, 235), -10.5f + i * 2.6f, -8, 0.9f);
+        Bloco(g, Cor(Creme, 235), -2, -9.3f, 13, 2.6f, 1.3f);
+        Bloco(g, Cor(Marinho, 50), -11, -2.6f, 22, 1.8f, 0.9f);
+        Bloco(g, Cor(Laranja, 255), -11, -2.6f, 22 * (float)((t * 0.7) % 1.0), 1.8f, 0.9f);
+        Bloco(g, Cor(Marinho, 70), -11, 1, 9, 7, 1.5f);
+        Bloco(g, Cor(Marinho, 55), 0, 1, 11, 2.2f, 1.1f);
+        Bloco(g, Cor(Marinho, 55), 0, 4.6f, 8, 2.2f, 1.1f);
+        float cx = (float)(Math.Sin(t * 1.7) * 7), cy = (float)(3 + Math.Cos(t * 2.3) * 3);
+        double c = (t * 0.85) % 1.0;
+        if (c < 0.4)
+            using (var anel = Traco(Cor(Laranja, (int)(230 * (1 - c / 0.4))), 1.2f))
+                g.DrawEllipse(anel, cx - (float)c * 18, cy - (float)c * 18, (float)c * 36, (float)c * 36);
+        var seta = new[] { new PointF(cx, cy), new PointF(cx, cy + 8), new PointF(cx + 2, cy + 6.2f),
+                           new PointF(cx + 3.6f, cy + 9.4f), new PointF(cx + 5, cy + 8.6f),
+                           new PointF(cx + 3.4f, cy + 5.4f), new PointF(cx + 6, cy + 5.2f) };
+        using (var p = new SolidBrush(Cor(Marinho, 255))) g.FillPolygon(p, seta);
+        using (var l = Traco(Cor(Creme, 255), 0.8f)) g.DrawPolygon(l, seta);
+    }
+
+    // Spinning globe with a magnifier.
+    void IcWeb(Graphics g)
+    {
+        float r = 10;
+        var antes = g.Save();
+        g.TranslateTransform(-3, -1);
+        Disco(g, Cor(Color.FromArgb(52, 104, 190), 255), 0, 0, r);
+        using (var l = Traco(Cor(Creme, 215), 1.1f))
+        {
+            g.DrawEllipse(l, -r, -r, r * 2, r * 2);
+            g.DrawLine(l, -r, 0, r, 0);
+            g.DrawLine(l, -8.4f, -5.4f, 8.4f, -5.4f);
+            g.DrawLine(l, -8.4f, 5.4f, 8.4f, 5.4f);
+            for (int k = 0; k < 2; k++)
+            {
+                float w = r * (float)Math.Abs(Math.Cos(t * 1.2 + k * Math.PI / 2));
+                g.DrawEllipse(l, -w, -r, w * 2, r * 2);
+            }
+        }
+        g.Restore(antes);
+        float mx = 9 + (float)Math.Sin(t * 2) * 1.6f, my = 6 + (float)Math.Cos(t * 2) * 1.6f;
+        using (var cabo = Traco(Cor(Laranja, 255), 2.6f)) g.DrawLine(cabo, mx + 3.4f, my + 3.4f, mx + 7.2f, my + 7.2f);
+        Disco(g, Cor(Creme, 70), mx, my, 4.8f);
+        using (var aro = Traco(Cor(Laranja, 255), 2f)) g.DrawEllipse(aro, mx - 4.8f, my - 4.8f, 9.6f, 9.6f);
+    }
+
+    // Incoming/outgoing message bars next to a messenger logo.
+    void Barras(Graphics g, Color cor)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            float v = (float)Math.Max(0, Math.Sin(t * 3 - i * 1.15));
+            Bloco(g, Cor(cor, (int)(60 + 195 * v)), 9, -8 + i * 6.2f, i == 1 ? 7 : 10, 3.6f, 1.8f);
+        }
+    }
+
+    void IcWhatsapp(Graphics g)
+    {
+        var verde = Color.FromArgb(37, 211, 102);
+        double p = (t * 0.9) % 1.0;
+        using (var anel = Traco(Cor(verde, (int)(150 * (1 - p))), 1.4f))
+            g.DrawEllipse(anel, -5 - 11 - (float)p * 5, -11 - (float)p * 5, 22 + (float)p * 10, 22 + (float)p * 10);
+        var antes = g.Save();
+        g.TranslateTransform(-5, 0);
+        Disco(g, Cor(verde, 255), 0, 0, 11.3f);
+        using (var cauda = new SolidBrush(Cor(verde, 255)))
+            g.FillPolygon(cauda, new[] { new PointF(-9, 5), new PointF(-12.5f, 13), new PointF(-3, 10) });
+        using (var fone = Traco(Cor(Color.White, 255), 3f))
+            g.DrawBezier(fone, -4.6f, -5.4f, -5.6f, 0.8f, 0.6f, 5.8f, 5.6f, 4.8f);
+        Disco(g, Cor(Color.White, 255), -4.8f, -5.8f, 1.7f);
+        Disco(g, Cor(Color.White, 255), 5.8f, 5f, 1.7f);
+        g.Restore(antes);
+        Barras(g, verde);
+    }
+
+    void IcTeams(Graphics g)
+    {
+        var roxo = Color.FromArgb(98, 100, 167);
+        var antes = g.Save();
+        g.TranslateTransform(-5, 0);
+        Disco(g, Cor(Color.FromArgb(124, 131, 235), 255), 6, -8, 3.6f);
+        Bloco(g, Cor(roxo, 255), -11, -9, 22, 22, 5);
+        using (var fonte = new Font("Segoe UI", 12f, FontStyle.Bold, GraphicsUnit.Point))
+        using (var formato = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+        using (var pincel = new SolidBrush(Cor(Color.White, 255)))
+            g.DrawString("T", fonte, pincel, new RectangleF(-11, -9, 22, 22), formato);
+        g.Restore(antes);
+        Barras(g, Color.FromArgb(150, 156, 255));
+    }
+
+    void IcMessenger(Graphics g)
+    {
+        var azul = Color.FromArgb(0, 132, 255);
+        double p = (t * 0.9) % 1.0;
+        using (var anel = Traco(Cor(azul, (int)(150 * (1 - p))), 1.4f))
+            g.DrawEllipse(anel, -16 - (float)p * 5, -11 - (float)p * 5, 22 + (float)p * 10, 22 + (float)p * 10);
+        var antes = g.Save();
+        g.TranslateTransform(-5, 0);
+        Disco(g, Cor(azul, 255), 0, 0, 11.3f);
+        using (var cauda = new SolidBrush(Cor(azul, 255)))
+            g.FillPolygon(cauda, new[] { new PointF(-9, 5), new PointF(-12.5f, 13), new PointF(-3, 10) });
+        using (var raio = new SolidBrush(Cor(Color.White, 255)))
+            g.FillPolygon(raio, new[] { new PointF(-6.5f, 3.4f), new PointF(-1, -3.2f), new PointF(1.4f, -0.4f),
+                                        new PointF(6.5f, -3.4f), new PointF(1, 3.2f), new PointF(-1.4f, 0.4f) });
+        g.Restore(antes);
+        Barras(g, azul);
+    }
+
+    // Envelope that opens and lets the letter out.
+    void IcEmail(Graphics g)
+    {
+        float k = (float)(0.5 + 0.5 * Math.Sin(t * 3));
+        float ponta = 3.5f - 16f * k;
+        var claro = Color.FromArgb(214, 221, 240);
+        var corpo = new[] { new PointF(-13, -5), new PointF(13, -5), new PointF(13, 11), new PointF(-13, 11) };
+        var aba = new[] { new PointF(-13, -5), new PointF(13, -5), new PointF(0, ponta) };
+        if (k > 0.5f)
+            using (var p = new SolidBrush(Cor(claro, 255))) g.FillPolygon(p, aba);
+        float ly = 5 - 15 * k;
+        Bloco(g, Cor(Color.White, 255), -8, ly, 16, 12, 1.5f);
+        Bloco(g, Cor(Laranja, 255), -5.5f, ly + 3, 11, 1.7f, 0.8f);
+        Bloco(g, Cor(Laranja, 200), -5.5f, ly + 6.4f, 7, 1.7f, 0.8f);
+        using (var p = new SolidBrush(Cor(Creme, 255))) g.FillPolygon(p, corpo);
+        using (var l = Traco(Cor(Laranja, 255), 1.3f))
+        {
+            g.DrawLine(l, -13, 11, -2.5f, 3);
+            g.DrawLine(l, 13, 11, 2.5f, 3);
+            g.DrawPolygon(l, corpo);
+        }
+        if (k <= 0.5f)
+        {
+            using (var p = new SolidBrush(Cor(claro, 255))) g.FillPolygon(p, aba);
+            using (var l = Traco(Cor(Laranja, 255), 1.3f)) g.DrawPolygon(l, aba);
+        }
+    }
+
+    // Phone with a tapping ripple and radio waves.
+    void IcCelular(Graphics g)
+    {
+        var antes = g.Save();
+        g.TranslateTransform(-5, 0);
+        Bloco(g, Cor(Creme, 255), -7.5f, -13, 15, 26, 3.5f);
+        Bloco(g, Cor(Marinho, 255), -6, -10.5f, 12, 19, 1.8f);
+        Bloco(g, Cor(Tom(255), (int)(110 + 40 * Math.Sin(t * 4))), -6, -10.5f, 12, 19, 1.8f);
+        Disco(g, Cor(Creme, 255), 0, 11, 1);
+        double p = (t * 1.2) % 1.0;
+        using (var anel = Traco(Cor(Creme, (int)(230 * (1 - p))), 1.4f))
+            g.DrawEllipse(anel, -(float)p * 7, 0 - (float)p * 7, (float)p * 14, (float)p * 14);
+        Disco(g, Cor(Creme, 255), 0, 0, 1.6f);
+        g.Restore(antes);
+        for (int i = 0; i < 3; i++)
+        {
+            float v = (float)Math.Max(0, Math.Sin(t * 4 - i * 0.9));
+            float r = 6 + i * 4.2f;
+            using (var arco = Traco(Cor(Laranja, (int)(70 + 185 * v)), 1.6f))
+                g.DrawArc(arco, 2 - r, -r, r * 2, r * 2, -38, 76);
+        }
+    }
+
+    // Gamepad that wiggles while the buttons blink.
+    void IcJogo(Graphics g)
+    {
+        var antes = g.Save();
+        g.TranslateTransform(0, (float)Math.Sin(t * 6) * 0.8f);
+        g.RotateTransform((float)Math.Sin(t * 3.2) * 4f);
+        var corpo = Cor(Creme, 255);
+        Bloco(g, corpo, -14, -7.5f, 28, 15, 7);
+        Disco(g, corpo, -9.5f, 5.5f, 6);
+        Disco(g, corpo, 9.5f, 5.5f, 6);
+        var escuro = Cor(Marinho, 235);
+        Bloco(g, escuro, -12.6f, -1.2f, 7.2f, 2.4f, 1.1f);
+        Bloco(g, escuro, -10.2f, -3.6f, 2.4f, 7.2f, 1.1f);
+        int vez = (int)(t * 5) % 4;
+        float[,] pos = { { 8, -3.4f }, { 11.4f, 0 }, { 8, 3.4f }, { 4.6f, 0 } };
+        Color[] cores = { Color.FromArgb(120, 214, 140), Color.FromArgb(235, 105, 105),
+                          Color.FromArgb(120, 180, 255), Laranja };
+        for (int i = 0; i < 4; i++)
+            Disco(g, i == vez ? Cor(cores[i], 255) : Cor(Marinho, 150), pos[i, 0], pos[i, 1], 1.7f);
+        Disco(g, Cor(Marinho, 120), -3, 3.4f, 1.9f);
+        Disco(g, Cor(Marinho, 120), 3, 3.4f, 1.9f);
+        g.Restore(antes);
+    }
+
+    // Terminal that types line after line.
+    void IcTerminal(Graphics g)
+    {
+        Bloco(g, Cor(Color.FromArgb(10, 14, 24), 255), -15, -11, 30, 22, 3.5f);
+        using (var l = Traco(Cor(Creme, 210), 1.2f))
+        using (var caminho = Retangulo(new RectangleF(-15, -11, 30, 22), 3.5f)) g.DrawPath(l, caminho);
+        Disco(g, Cor(Color.FromArgb(235, 105, 105), 255), -12, -8, 0.95f);
+        Disco(g, Cor(Color.FromArgb(255, 200, 80), 255), -9.4f, -8, 0.95f);
+        Disco(g, Cor(Color.FromArgb(110, 214, 140), 255), -6.8f, -8, 0.95f);
+        double ciclo = (t * 1.5) % 4.6;
+        int atual = (int)ciclo;
+        float parte = (float)(ciclo - atual);
+        float[] largura = { 12, 8, 14, 9 };
+        for (int i = 0; i < 4; i++)
+        {
+            if (i > atual) break;
+            float y = -3.2f + i * 5.2f;
+            using (var seta = Traco(Cor(Laranja, 255), 1.2f))
+                g.DrawLines(seta, new[] { new PointF(-12, y - 1.7f), new PointF(-10, y), new PointF(-12, y - 1.7f + 3.4f) });
+            float w = largura[i] * (i < atual ? 1f : Math.Min(1f, parte * 1.25f));
+            Bloco(g, Cor(Creme, 230), -8, y - 0.9f, w, 1.8f, 0.9f);
+            if (i == atual && ((int)(t * 4) % 2 == 0)) Bloco(g, Cor(Laranja, 255), -8 + w + 1, y - 2, 2.2f, 4, 0.6f);
+        }
+    }
+
+    // A page being written by a pencil (or searched by a magnifier).
+    void IcArquivo(Graphics g, bool busca)
+    {
+        var pagina = new[] { new PointF(-9, -12), new PointF(3, -12), new PointF(9, -6), new PointF(9, 12), new PointF(-9, 12) };
+        using (var p = new SolidBrush(Cor(Creme, 255))) g.FillPolygon(p, pagina);
+        using (var p = new SolidBrush(Cor(Color.FromArgb(188, 198, 224), 255)))
+            g.FillPolygon(p, new[] { new PointF(3, -12), new PointF(3, -6), new PointF(9, -6) });
+        float[] largura = { 11, 11, 11, 7 };
+        double total = busca ? 4 : (t * 0.6) % 1.0 * 4.4;
+        for (int i = 0; i < 4; i++)
+        {
+            float f = (float)Math.Max(0, Math.Min(1, total - i));
+            if (f > 0) Bloco(g, Cor(Marinho, 150), -5.5f, -3.4f + i * 4.6f, Math.Max(1.8f, largura[i] * f), 1.8f, 0.9f);
+        }
+        if (busca)
+        {
+            float mx = 3 + (float)Math.Sin(t * 1.8) * 5, my = 2 + (float)Math.Cos(t * 1.3) * 5;
+            using (var cabo = Traco(Cor(Laranja, 255), 2.6f)) g.DrawLine(cabo, mx + 3.4f, my + 3.4f, mx + 7, my + 7);
+            Disco(g, Cor(Color.White, 90), mx, my, 4.8f);
+            using (var aro = Traco(Cor(Laranja, 255), 2f)) g.DrawEllipse(aro, mx - 4.8f, my - 4.8f, 9.6f, 9.6f);
+        }
+        else
+        {
+            int i = Math.Min(3, (int)total);
+            float f = (float)Math.Min(1, total - i);
+            float px = -5.5f + largura[i] * f, py = -2.5f + i * 4.6f;
+            using (var corpo = Traco(Cor(Laranja, 255), 3.4f)) g.DrawLine(corpo, px + 2.4f, py - 2.4f, px + 8.4f, py - 8.4f);
+            using (var ponta = Traco(Cor(Marinho, 255), 1.6f)) g.DrawLine(ponta, px, py, px + 2.2f, py - 2.2f);
+        }
+    }
+
+    // Anything else: a gear.
+    void IcEngrenagem(Graphics g)
+    {
+        var antes = g.Save();
+        g.RotateTransform((float)(t * 70 % 360));
+        var corpo = Cor(Creme, 255);
+        Disco(g, corpo, 0, 0, 8.2f);
+        for (int i = 0; i < 8; i++)
+        {
+            g.RotateTransform(45);
+            using (var p = new SolidBrush(corpo)) g.FillRectangle(p, -2.1f, -11.6f, 4.2f, 5);
+        }
+        Disco(g, Cor(Marinho, 255), 0, 0, 3.3f);
+        g.Restore(antes);
     }
 
     // The wordmark of the logo (N Y in orange, X in cream) and the name of the state.
@@ -742,6 +1160,52 @@ class Cena
             }
             folha.Save(Path.Combine(pasta, "folha.png"), ImageFormat.Png);
         }
+        // Activity icons while working.
+        int na = Atividades.Length, cols = 5, linhas = (na + cols - 1) / cols;
+        using (var folha = new Bitmap((int)(L * f) * cols, (int)(A * f) * linhas))
+        using (var gf = Graphics.FromImage(folha))
+        {
+            gf.Clear(Color.FromArgb(52, 54, 64));
+            for (int i = 0; i < na; i++)
+            {
+                var cena = new Cena();
+                cena.Definir("trabalhando " + Atividades[i]);
+                for (int q = 0; q < 52; q++) cena.Avancar(1 / 30.0);
+                using (var quadro = new Bitmap((int)(L * f), (int)(A * f), PixelFormat.Format32bppPArgb))
+                using (var g = Graphics.FromImage(quadro))
+                {
+                    g.Clear(Color.Transparent);
+                    g.ScaleTransform(f, f);
+                    cena.Desenhar(g, f);
+                    gf.DrawImage(quadro, (i % cols) * (int)(L * f), (i / cols) * (int)(A * f));
+                }
+            }
+            folha.Save(Path.Combine(pasta, "atividades.png"), ImageFormat.Png);
+        }
+        // Mouse reactions: pat while listening, pat while asleep, being dragged, hover.
+        using (var folha = new Bitmap((int)(L * f) * 4, (int)(A * f)))
+        using (var gf = Graphics.FromImage(folha))
+        {
+            gf.Clear(Color.FromArgb(52, 54, 64));
+            for (int i = 0; i < 4; i++)
+            {
+                var cena = new Cena();
+                cena.Definir(i == 1 ? "dormindo" : "ouvindo");
+                for (int q = 0; q < 70; q++) cena.Avancar(1 / 30.0);
+                if (i == 0 || i == 1) { cena.Carinho(); for (int q = 0; q < 14; q++) cena.Avancar(1 / 30.0); }
+                if (i == 2) { cena.Carregada = true; cena.Inclinar(8); for (int q = 0; q < 20; q++) cena.Avancar(1 / 30.0); }
+                if (i == 3) { cena.Passando = true; cena.Mirando = true; cena.MiraX = 1; cena.MiraY = -0.6f; for (int q = 0; q < 20; q++) cena.Avancar(1 / 30.0); }
+                using (var quadro = new Bitmap((int)(L * f), (int)(A * f), PixelFormat.Format32bppPArgb))
+                using (var g = Graphics.FromImage(quadro))
+                {
+                    g.Clear(Color.Transparent);
+                    g.ScaleTransform(f, f);
+                    cena.Desenhar(g, f);
+                    gf.DrawImage(quadro, i * (int)(L * f), 0);
+                }
+            }
+            folha.Save(Path.Combine(pasta, "reacoes.png"), ImageFormat.Png);
+        }
     }
 }
 
@@ -760,6 +1224,8 @@ class Janela : Form
     [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
     [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr objeto);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr objeto);
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
 
     const int WS_EX_LAYERED = 0x80000, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
     const int WM_NCHITTEST = 0x84, WM_NCLBUTTONDBLCLK = 0xA3, WM_NCRBUTTONUP = 0xA5, WM_EXITSIZEMOVE = 0x232;
@@ -769,6 +1235,7 @@ class Janela : Form
         Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? ".", "Nyx");
     readonly string arquivoEstado = Path.Combine(Dados, "estado.txt");
     readonly string arquivoConfig = Path.Combine(Dados, "carinha.ini");
+    readonly string arquivoComando = Path.Combine(Dados, "comando.txt");
 
     readonly Cena cena = new Cena();
     readonly System.Windows.Forms.Timer relogio = new System.Windows.Forms.Timer();
@@ -782,6 +1249,11 @@ class Janela : Form
     DateTime ultimaMudanca = DateTime.MinValue;
     int verificacoes;
     Bitmap quadro;
+    Point cliqueEm;                        // where the left button went down (screen)
+    bool apertado;
+    Point cursorAntes;
+    double cursorMexeuEm = -100;
+    int esquerdaAntes;
 
     public Janela(int pai, string pos, bool demo)
     {
@@ -798,16 +1270,39 @@ class Janela : Form
         AplicarTamanho();
 
         var menu = new ContextMenuStrip();
+        var acordar = new ToolStripMenuItem("Acordar agora (como dizer Olá Nyx)");
+        acordar.Click += delegate { Comando("acordar"); };
+        var pausar = new ToolStripMenuItem("Pausar a escuta");
+        pausar.Click += delegate { Comando(cena.Nome == "pausada" ? "retomar" : "pausar"); };
+        menu.Items.Add(acordar);
+        menu.Items.Add(pausar);
+        menu.Items.Add(new ToolStripSeparator());
+        var olhos = new ToolStripMenuItem("Olhos");
+        for (int i = 1; i <= 6; i++)
+        {
+            int modelo = i;
+            olhos.DropDownItems.Add(i + " - " + Cena.NomesOlho[i], null, delegate { Cena.EstiloOlho = modelo; SalvarConfig(); });
+        }
+        menu.Items.Add(olhos);
         var tamanhos = new ToolStripMenuItem("Tamanho");
         string[] nomes = { "Pequeno", "Médio", "Grande" };
         float[] valores = { 0.75f, 1f, 1.4f };
         for (int i = 0; i < 3; i++)
         {
             float v = valores[i];
-            tamanhos.DropDownItems.Add(nomes[i], null, delegate { escala = v; AplicarTamanho(); SalvarConfig(); });
+            tamanhos.DropDownItems.Add(nomes[i], null, delegate { Redimensionar(v); });
         }
         menu.Items.Add(tamanhos);
         menu.Items.Add("Fechar a carinha", null, delegate { Close(); });
+        menu.Opening += delegate
+        {
+            acordar.Enabled = !demo && cena.Nome == "dormindo";
+            bool pausada = cena.Nome == "pausada";
+            pausar.Text = pausada ? "Retomar a escuta" : "Pausar a escuta";
+            pausar.Enabled = !demo && (pausada || cena.Nome == "dormindo");
+            for (int i = 0; i < olhos.DropDownItems.Count; i++)
+                ((ToolStripMenuItem)olhos.DropDownItems[i]).Checked = Cena.EstiloOlho == i + 1;
+        };
         ContextMenuStrip = menu;
 
         relogio.Interval = 33;
@@ -884,7 +1379,11 @@ class Janela : Form
     {
         if (demo)
         {
-            cena.Definir(Cena.Estados[(int)(cronometro.Elapsed.TotalSeconds / 3.5) % Cena.Estados.Length]);
+            double seg = cronometro.Elapsed.TotalSeconds;
+            string demoEstado = Cena.Estados[(int)(seg / 3.5) % Cena.Estados.Length];
+            if (demoEstado == "trabalhando")
+                demoEstado += " " + Cena.Atividades[(int)(seg / 1.2) % Cena.Atividades.Length];
+            cena.Definir(demoEstado);
             return;
         }
         try
@@ -907,6 +1406,7 @@ class Janela : Form
         double dt = Math.Min(0.1, agora - ultimo);
         ultimo = agora;
         LerEstado();
+        Interagir(dt);
         cena.Avancar(dt);
         Pintar();
         if (++verificacoes % 30 == 0 && pai != 0)
@@ -945,23 +1445,98 @@ class Janela : Form
         }
     }
 
-    protected override void WndProc(ref Message m)
+    // Tells nyx.py (or the conversation) what to do: acordar, pausar, retomar, parar.
+    void Comando(string ordem)
     {
-        switch (m.Msg)
+        if (demo) return;
+        try
         {
-            case WM_NCHITTEST:                                // drag by any visible pixel
-                m.Result = (IntPtr)HTCAPTION;
-                return;
-            case WM_NCLBUTTONDBLCLK:                          // no maximizing
-                return;
-            case WM_NCRBUTTONUP:
-                ContextMenuStrip.Show(Cursor.Position);
-                return;
-            case WM_EXITSIZEMOVE:
-                SalvarConfig();
-                break;
+            Directory.CreateDirectory(Dados);
+            var temporario = arquivoComando + ".tmp";
+            File.WriteAllText(temporario, ordem);
+            if (File.Exists(arquivoComando)) File.Delete(arquivoComando);
+            File.Move(temporario, arquivoComando);
         }
-        base.WndProc(ref m);
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    void Redimensionar(float nova)
+    {
+        var centro = new Point(Left + Width / 2, Top + Height / 2);
+        escala = Math.Max(0.5f, Math.Min(2.4f, nova));
+        AplicarTamanho();
+        Location = new Point(centro.X - Width / 2, centro.Y - Height / 2);
+        SalvarConfig();
+    }
+
+    // Eyes follow the pointer while it moves; she leans with the window while it is dragged.
+    void Interagir(double dt)
+    {
+        var c = Cursor.Position;
+        if (c != cursorAntes) { cursorAntes = c; cursorMexeuEm = cronometro.Elapsed.TotalSeconds; }
+        float f = escala * dpi;
+        float dx = c.X - (Left + Width / 2f), dy = c.Y - (Top + Height * 0.45f);
+        double longe = Math.Sqrt(dx * dx + dy * dy);
+        cena.Mirando = longe < 1000 * f && cronometro.Elapsed.TotalSeconds - cursorMexeuEm < 4;
+        cena.MiraX = Math.Max(-1f, Math.Min(1f, dx / (150 * f)));
+        cena.MiraY = Math.Max(-1f, Math.Min(1f, dy / (150 * f)));
+        float vx = dt > 0 ? (float)((Left - esquerdaAntes) / dt) : 0;
+        esquerdaAntes = Left;
+        cena.Inclinar(Math.Max(-9f, Math.Min(9f, vx / (45 * f))));
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { cena.Passando = true; base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { cena.Passando = false; base.OnMouseLeave(e); }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left) { apertado = true; cliqueEm = Cursor.Position; }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        // Drag only after a few pixels, so that a click stays a click.
+        if (apertado && (MouseButtons & MouseButtons.Left) != 0)
+        {
+            var c = Cursor.Position;
+            if (Math.Abs(c.X - cliqueEm.X) + Math.Abs(c.Y - cliqueEm.Y) > 5)
+            {
+                apertado = false;
+                ReleaseCapture();
+                cena.Carregada = true;
+                SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);        // WM_NCLBUTTONDOWN, HTCAPTION: the system moves the window
+                cena.Carregada = false;
+                SalvarConfig();
+            }
+        }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e) { apertado = false; base.OnMouseUp(e); }
+
+    // Click: a pat (or, while she talks, "stop"). Double click while asleep: wake her up.
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            if (cena.Nome == "falando") Comando("parar");
+            cena.Carinho();
+        }
+        base.OnMouseClick(e);
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && cena.Nome == "dormindo") Comando("acordar");
+        base.OnMouseDoubleClick(e);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        Redimensionar(escala * (e.Delta > 0 ? 1.08f : 0.926f));
+        base.OnMouseWheel(e);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

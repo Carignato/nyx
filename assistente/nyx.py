@@ -1,13 +1,13 @@
-"""Ouve o microfone offline e abre o modo conversa quando ouve "Olá Nyx" (ou o nome escolhido).
+"""Listens to the microphone offline and opens conversation mode when it hears "Olá Nyx".
 
-Este script não usa a rede. O áudio fica só na memória e é descartado.
-O conversa.py, aberto após o chamado, usa a rede (veja o topo dele).
+This script does not use the network. The audio stays only in memory and is discarded.
+conversa.py, opened after the wake call, uses the network (see the top of that file).
 
-  python nyx.py --instalar   inicia junto com o Windows
-  python nyx.py --remover    tira da inicialização
+  python nyx.py --instalar   starts with Windows
+  python nyx.py --remover    removes it from startup
 
-A resposta (resposta.mp3) foi gerada uma única vez com a voz da Microsoft:
-  configurar.cmd (que também define o nome do assistente e o seu tratamento)
+The reply (resposta.mp3) was generated once with the Microsoft voice:
+  configurar.cmd (which also sets how the assistant addresses you)
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import array
@@ -31,26 +31,26 @@ PASTA = Path(__file__).resolve().parent
 RESPOSTA = PASTA / "resposta.mp3"
 TAXA = 16000
 BLOCO = 4000                 # 0,25 s
-VOLUME_MINIMO = 120          # RMS (0-32767); diminua se o microfone for muito baixo
-SILENCIO_FINAL = 4           # blocos de silêncio que encerram a frase (1 s)
-SILENCIO_CEDO = 2            # a partir de 0,5 s já atende, se o ouvido até aqui for o chamado
+VOLUME_MINIMO = 120          # RMS (0-32767); lower it if the microphone is too quiet
+SILENCIO_FINAL = 4           # silence blocks that end the sentence (1 s)
+SILENCIO_CEDO = 2            # from 0.5 s on it already responds, if what was heard so far is the wake call
 FRASES = [*(f"olá {c}" for c in config.CHAMADOS), "olá", config.CHAMADOS[0],
           *config.ISCAS, *(f"olá {i}" for i in config.ISCAS), "[unk]"]
-# A frase inteira deve ser o chamado: citar o nome no meio de uma conversa não conta.
+# The whole sentence must be the wake call: mentioning the name in the middle of a conversation does not count.
 GATILHO = re.compile(rf"^(\[unk\] )?olá ({config.alternativas(config.CHAMADOS)})$")
 CHAVE_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 NOME_RUN = "Nyx"
 
 
 class Detector:
-    """Só roda o reconhecimento quando há som, para quase não usar CPU."""
+    """Only runs recognition when there is sound, so it uses almost no CPU."""
 
     def __init__(self):
         from vosk import KaldiRecognizer, Model, SetLogLevel
         SetLogLevel(-1)
         modelo = Model(str(PASTA / "model"))
         self.rec = KaldiRecognizer(modelo, TAXA, json.dumps(FRASES, ensure_ascii=False))
-        self.anteriores = deque(maxlen=2)   # guarda o começo da fala
+        self.anteriores = deque(maxlen=2)   # keeps the start of the speech
         self.ruido = VOLUME_MINIMO / 3
         self.silencio = 0
         self.ativo = False
@@ -64,7 +64,7 @@ class Detector:
         """Recebe um bloco PCM 16 bits mono. Retorna True se ouviu o gatilho."""
         amostras = array.array("h", bloco)
         rms = (sum(a * a for a in amostras[::4]) / max(1, len(amostras[::4]))) ** 0.5
-        # O ruído de fundo desce rápido e sobe devagar.
+        # Background noise goes down fast and up slowly.
         self.ruido = rms if rms < self.ruido else self.ruido * 0.98 + rms * 0.02
         com_som = rms > max(VOLUME_MINIMO, self.ruido * 2.5)
 
@@ -94,7 +94,7 @@ class Detector:
 
 
 def tocar(arquivo, parar=None):
-    """Toca um MP3 com o próprio Windows (MCI) até terminar ou `parar()` dar True."""
+    """Plays an MP3 with Windows itself (MCI) until it ends or `parar()` returns True."""
     mci = ctypes.windll.winmm.mciSendStringW
     erro = mci(f'open "{arquivo}" type mpegvideo alias resposta', None, 0, None)
     if erro:
@@ -128,13 +128,13 @@ def avisar(processo, linha):
         processo.stdin.write(f"{linha}\n".encode())
         processo.stdin.flush()
     except OSError:
-        pass                     # morreu: o código de saída conta o motivo
+        pass                     # died: the exit code tells the reason
 
 
 def conversar(processo):
-    """Saúda na hora, libera o modo conversa e espera ele terminar."""
+    """Greets right away, releases conversation mode and waits for it to finish."""
     mudou = any(a.stat().st_mtime > processo.inicio for a in PASTA.glob("*.py"))
-    if mudou or processo.poll() is not None:     # código novo, ou o pré-carregado caiu
+    if mudou or processo.poll() is not None:     # new code, or the preloaded one died
         processo.kill()
         processo = preparar()
     avisar(processo, "ir")
@@ -158,21 +158,34 @@ def ouvir():
             pass
 
     conversa = preparar()
+    pausada = False                  # "Pausar a escuta" no menu da carinha
     while True:
         try:
             with sd.RawInputStream(samplerate=TAXA, blocksize=BLOCO, dtype="int16",
                                    channels=1, callback=ao_capturar):
                 logging.info("Ouvindo")
-                estado.definir("dormindo")
-                # Sem áudio por 5 s = microfone sumiu; reabre.
-                while not detector.processar(fila.get(timeout=5)):
-                    pass
+                estado.definir("pausada" if pausada else "dormindo")
+                # No audio for 5 s = microphone gone; reopens.
+                while True:
+                    bloco = fila.get(timeout=5)
+                    ordem = estado.comando("acordar", "pausar", "retomar")   # comes from the mouse, on the face
+                    if ordem == "pausar":
+                        pausada = True
+                        estado.definir("pausada")
+                    elif ordem == "retomar":
+                        pausada = False
+                        detector.reiniciar()
+                        estado.definir("dormindo")
+                    elif ordem == "acordar" and not pausada:
+                        break
+                    if not pausada and detector.processar(bloco):
+                        break
             logging.info("Gatilho detectado")
             estado.definir("acordando")
             conversar(conversa)
             estado.definir("dormindo")
             conversa = preparar()
-            with fila.mutex:     # não ouvir o fim da conversa
+            with fila.mutex:     # do not hear the end of the conversation
                 fila.queue.clear()
             detector.reiniciar()
         except Exception as erro:
@@ -218,7 +231,7 @@ def main():
         return instalar()
     if "--remover" in sys.argv:
         return remover()
-    # Impede duas cópias ouvindo ao mesmo tempo.
+    # Prevents two copies listening at the same time.
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     trava = kernel32.CreateMutexW(None, False, "Local\\Nyx")
     if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS

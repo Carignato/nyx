@@ -1,4 +1,4 @@
-"""Confere os conectores extras. Não gasta tokens nem mexe no seu arquivo."""
+"""Checks the extra connectors. Spends no tokens and does not touch your file."""
 import asyncio
 import json
 import os
@@ -13,7 +13,7 @@ OBSCURA = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "obscura" / "obscura.e
 itens = {
     "teste": {"command": str(OBSCURA), "args": ["mcp"], "confirmar": True},
     "remoto": {"url": "https://exemplo.invalid/mcp"},
-    "web": {"command": "x"},                 # nome já usado
+    "web": {"command": "x"},                 # name already in use
     "nome ruim": {"command": "x"},
     "vazio": {},
 }
@@ -43,10 +43,10 @@ async def principal():
 
     conversa = c.Conversa(None, None, None, c.Interruptor())
     opcoes = conversa.opcoes()
-    # "mensagens" e "email" só existem se o serviço estiver conectado neste PC.
+    # "mensagens" and "email" only exist if the service is connected on this PC.
     assert {"nav", "ps", "steam", "web", "celular", "teste", "remoto"} == (
         set(opcoes.mcp_servers) - {"mensagens", "email"})
-    # Um conector com "confirmar" pergunta antes de qualquer uso; sem confirmação, nega.
+    # A connector with "confirmar" asks before any use; without confirmation, it denies.
     ditas = []
     conversa.voz = type("Voz", (), {"falar": lambda s, t: ditas.append(t),
                                     "terminar": lambda s: asyncio.sleep(0)})()
@@ -61,7 +61,7 @@ async def principal():
         print("Obscura ausente: não testei a ligação real.")
         return
     from claude_agent_sdk import ClaudeSDKClient
-    del opcoes.mcp_servers["remoto"]         # endereço de mentira
+    del opcoes.mcp_servers["remoto"]         # fake address
     cliente = ClaudeSDKClient(opcoes)
     await cliente.connect()
     try:

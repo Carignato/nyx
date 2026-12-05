@@ -54,7 +54,7 @@ O Obscura divide a rede do `playwright-service`, então a porta CDP não é publ
 |---|---|
 | `assistente/conversa.log` | última conversa, com o texto falado |
 | `assistente/tempos.jsonl` | tempos e trechos das falas, acumulados |
-| `%LOCALAPPDATA%\Nyx\config.json` | nome do assistente e seu tratamento |
+| `%LOCALAPPDATA%\Nyx\config.json` | tratamento e voz (o nome do assistente é sempre Nyx) |
 | `%LOCALAPPDATA%\Nyx\senha.json` | resumo criptográfico da senha |
 | `%LOCALAPPDATA%\Nyx\perfil-chrome` | perfil do navegador, com logins |
 | `%LOCALAPPDATA%\Nyx\conectores.json` | seus conectores, talvez com chaves |

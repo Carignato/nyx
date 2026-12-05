@@ -1,7 +1,7 @@
-"""Lê e pesquisa na web pelo Firecrawl local (WSL) e pelo Obscura.
+"""Reads and searches the web through the local Firecrawl (WSL) and Obscura.
 
-Ler e listar links usam o Obscura quando o Firecrawl está desligado, sem esperar.
-Pesquisar precisa do Firecrawl e o liga se for preciso (leva cerca de um minuto).
+Reading and listing links use Obscura when Firecrawl is off, without waiting.
+Searching needs Firecrawl and turns it on if needed (takes about a minute).
 """
 import asyncio
 import json
@@ -16,7 +16,7 @@ API = "http://127.0.0.1:3002"
 OBSCURA = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "obscura" / "obscura.exe"
 SCRIPT = Path(__file__).resolve().parent.parent / "firecrawl" / "firecrawl.ps1"
 DISTRO = os.environ.get("NYX_WSL_DISTRO", "Ubuntu-22.04")
-LIMITE = 6000                     # caracteres devolvidos ao Claude
+LIMITE = 6000                     # characters returned to Claude
 SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 DESCRICAO = """Lê a web com Firecrawl e Obscura. Ações:
@@ -38,7 +38,7 @@ ESQUEMA = {
 
 
 def endereco(alvo):
-    """Completa o https:// e recusa o que não for página da web."""
+    """Completes the https:// and refuses whatever is not a web page."""
     alvo = alvo.strip()
     if alvo and "://" not in alvo:
         alvo = "https://" + alvo
@@ -57,7 +57,7 @@ def ligado():
 def pedir(caminho, corpo):
     pedido = urllib.request.Request(API + caminho, json.dumps(corpo).encode(),
                                     {"content-type": "application/json"})
-    # Sem proxy do sistema: a API é local.
+    # No system proxy: the API is local.
     abrir = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     with abrir(pedido, timeout=60) as resposta:
         dados = json.load(resposta)
@@ -73,7 +73,7 @@ async def rodar(comando, prazo, capturar=True):
         creationflags=SEM_JANELA)
     try:
         saida, erro = await asyncio.wait_for(processo.communicate(), prazo)
-    finally:                      # prazo estourado ou "pare": não deixa processo para trás
+    finally:                      # deadline exceeded or "pare": leaves no process behind
         if processo.returncode is None:
             processo.kill()
     return processo.returncode, saida or b"", erro or b""
@@ -90,7 +90,7 @@ async def obscura(alvo, formato):
 
 
 async def controlar(acao):
-    # Sem capturar a saída: o processo que mantém o WSL aberto herdaria o canal.
+    # Without capturing the output: the process that keeps WSL open would inherit the channel.
     codigo, _, _ = await rodar(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, acao],
         240, capturar=False)
@@ -131,7 +131,7 @@ async def executar(acao, alvo=""):
                 dados = await asyncio.to_thread(
                     pedir, "/v2/scrape", {"url": alvo, "formats": ["markdown"]})
                 texto = dados.get("markdown", "")
-            except Exception:     # API ainda subindo ou página recusada: tenta o Obscura
+            except Exception:     # API still starting or page refused: tries Obscura
                 texto = ""
         if not texto:
             texto = await obscura(alvo, "markdown" if acao == "ler" else "links")

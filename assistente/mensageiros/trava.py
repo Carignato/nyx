@@ -1,8 +1,8 @@
-"""Trava de arquivo por perfil: impede dois processos de abrirem a mesma sessão ao mesmo tempo.
+"""Per-profile file lock: prevents two processes from opening the same session at once.
 
-O Chromium do Playwright não trava o user-data-dir. Sem isto, o servidor MCP e o configurador
-(ou a CLI) podiam abrir o mesmo perfil juntos e corromper a sessão do WhatsApp.
-O sistema operacional solta a trava sozinho se o processo morrer.
+Playwright's Chromium does not lock the user-data-dir. Without this, the MCP server and the
+configurator (or the CLI) could open the same profile together and corrupt the WhatsApp session.
+The operating system releases the lock by itself if the process dies.
 """
 from __future__ import annotations
 

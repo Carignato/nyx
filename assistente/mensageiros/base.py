@@ -1,4 +1,4 @@
-"""Base comum dos mensageiros: estado de login, login interativo, snapshot e limite de envio."""
+"""Common base of the messengers: login state, interactive login, snapshot and send limit."""
 from __future__ import annotations
 
 import asyncio
@@ -7,10 +7,10 @@ import unicodedata
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # o Playwright só é carregado quando um serviço é usado
+if TYPE_CHECKING:  # Playwright is only loaded when a service is used
     from playwright.async_api import Page
 
-from .erros import ErroConector, PerfilEmUso  # noqa: F401  (reexportados)
+from .erros import ErroConector, PerfilEmUso  # noqa: F401  (re-exported)
 from .navegador import Navegador, pasta_dados
 
 
@@ -19,7 +19,7 @@ def _norm(s: str) -> str:
 
 
 def escolher(alvo: str, opcoes: list[str], tipo: str = "conversa") -> str:
-    """Escolhe a opção pelo nome: exato (sem acento/maiúscula) > único parcial > erro com candidatos."""
+    """Picks the option by name: exact (no accent/case) > single partial match > error listing candidates."""
     unicas = list(dict.fromkeys(o for o in opcoes if o))
     a = _norm(alvo)
     exatos = [o for o in unicas if _norm(o) == a]
@@ -37,22 +37,22 @@ class Conector:
     nome = ""
     url = ""
     dominio = ""
-    intervalo_envio = 4.0  # segundos mínimos entre envios, para não parecer robô
+    intervalo_envio = 4.0  # minimum seconds between sends, so it does not look like a robot
 
     def __init__(self, nav: Navegador) -> None:
         self.nav = nav
         self.lock = asyncio.Lock()
         self._ultimo_envio = 0.0
 
-    # --- a implementar em cada serviço ---------------------------------------------
+    # --- to implement in each service ---------------------------------------------
     async def estado(self, page: Page) -> str:
-        """Retorna 'logado', 'deslogado', 'carregando' ou outro estado específico."""
+        """Returns 'logado', 'deslogado', 'carregando' or another service-specific state."""
         raise NotImplementedError
 
     # --- comum ---------------------------------------------------------------------
     @property
     def marca(self):
-        """Arquivo que diz "este serviço foi conectado". Só o login bem-sucedido o cria."""
+        """File that says "this service was connected". Only a successful login creates it."""
         return pasta_dados() / "perfis" / f"{self.nome}.conectado"
 
     def _registrar(self, est: str) -> None:
@@ -100,7 +100,7 @@ class Conector:
             return {"servico": self.nome, "estado": est, "url": page.url}
 
     async def login_interativo(self, timeout: float = 300) -> dict:
-        """Abre uma janela visível para o usuário logar (QR code, senha, 2FA) e espera."""
+        """Opens a visible window for the user to log in (QR code, password, 2FA) and waits."""
         async with self.lock:
             page = await self._pagina(headless=False)
             await page.bring_to_front()
@@ -115,13 +115,13 @@ class Conector:
                         break
                     await page.wait_for_timeout(2000)
             if est == "logado":
-                await page.wait_for_timeout(5000)  # deixa o site gravar a sessão no perfil
+                await page.wait_for_timeout(5000)  # lets the site save the session in the profile
             self._registrar(est)
-            await self.nav.fechar(self.nome)  # próxima chamada reabre em headless
+            await self.nav.fechar(self.nome)  # the next call reopens in headless
             return {"servico": self.nome, "estado": est}
 
     async def snapshot(self, max_chars: int = 12000) -> str:
-        """Árvore de acessibilidade da página atual (texto). Serve para ler a tela e ajustar seletores."""
+        """Accessibility tree of the current page (text). Used to read the screen and adjust selectors."""
         async with self.lock:
             page = await self._pagina()
             txt = await page.locator("body").aria_snapshot()
@@ -138,7 +138,7 @@ class Conector:
         await caixa.click()
         for i, linha in enumerate(texto.split("\n")):
             if i:
-                await page.keyboard.press("Shift+Enter")  # quebra de linha sem enviar
+                await page.keyboard.press("Shift+Enter")  # line break without sending
             if linha:
                 await page.keyboard.insert_text(linha)
         await page.keyboard.press("Enter")

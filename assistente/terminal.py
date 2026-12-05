@@ -1,12 +1,12 @@
-"""Um único PowerShell escondido, reaproveitado em todos os comandos da conversa."""
+"""A single hidden PowerShell, reused for all commands of the conversation."""
 import asyncio
 import base64
 import subprocess
 import uuid
 from pathlib import Path
 
-LIMITE_SAIDA = 6000       # caracteres devolvidos ao Claude (economia de tokens)
-ESPERA = 90               # segundos por comando
+LIMITE_SAIDA = 6000       # characters returned to Claude (saves tokens)
+ESPERA = 90               # seconds per command
 
 DESCRICAO = """Executa um comando no PowerShell do Windows. A sessão é sempre a mesma e já
 está aberta: variáveis, módulos e pasta atual continuam entre as chamadas. Não use
@@ -40,7 +40,7 @@ class Terminal:
         await self._enviar(PREPARO)
 
     async def _enviar(self, linha):
-        """Manda uma linha e lê até a marca de fim."""
+        """Sends one line and reads until the end marker."""
         marca = f"FIM-{uuid.uuid4().hex}"
         self.processo.stdin.write(f"{linha}\nWrite-Output '{marca}'\n".encode("utf-8"))
         await self.processo.stdin.drain()
@@ -59,7 +59,7 @@ class Terminal:
                     saida.append("\n[saída cortada]")
 
     async def executar(self, comando, espera=ESPERA):
-        # Base64 permite comandos de várias linhas numa linha só.
+        # Base64 allows multi-line commands on a single line.
         codigo = base64.b64encode(comando.encode("utf-8")).decode("ascii")
         linha = ("try { . ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString("
                  f"[Convert]::FromBase64String('{codigo}')))) 2>&1 | Out-String -Stream "
@@ -69,7 +69,7 @@ class Terminal:
             try:
                 return await asyncio.wait_for(self._enviar(linha), espera)
             except BaseException:
-                # Travou, fechou ou foi interrompido: a próxima chamada abre outro.
+                # Hung, closed or was interrupted: the next call opens another one.
                 self.fechar()
                 raise
 

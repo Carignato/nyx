@@ -1,6 +1,6 @@
-# Conecta ao celular Android pela rede e abre o scrcpy.
-# Uso: celular.ps1            (procura o celular na rede; se nao achar, pergunta o endereco)
-#      celular.ps1 parear     (so na primeira vez, com o codigo mostrado no celular)
+# Connects to the Android phone over the network and opens scrcpy.
+# Usage: celular.ps1            (looks for the phone on the network; if not found, asks for the address)
+#        celular.ps1 parear     (first time only, with the code shown on the phone)
 param([ValidateSet('conectar', 'parear')][string]$Acao = 'conectar')
 
 $pacote = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Genymobile.scrcpy*\scrcpy-*" -Directory |

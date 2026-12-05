@@ -1,7 +1,7 @@
-"""Controle pronto do Chrome, para o Claude não escrever um script a cada comando.
+"""Ready-made Chrome control, so Claude does not write a script for every command.
 
-Usa um perfil separado em %LOCALAPPDATA%\\Nyx. A porta de controle só aceita
-conexões deste computador. O Playwright só é carregado quando o navegador é usado.
+Uses a separate profile in %LOCALAPPDATA%\\Nyx. The control port only accepts
+connections from this computer. Playwright is only loaded when the browser is used.
 """
 import asyncio
 import os
@@ -62,7 +62,7 @@ class Navegador:
             return
         except Exception:
             pass
-        # Abre solto: o Chrome continua aberto depois que a conversa termina.
+        # Opens detached: Chrome stays open after the conversation ends.
         subprocess.Popen([str(achar_chrome()), f"--remote-debugging-port={self.porta}",
                           f"--user-data-dir={self.perfil}", "--no-first-run",
                           "--no-default-browser-check", *self.extras, "about:blank"],
@@ -151,12 +151,12 @@ class Navegador:
         return f"Feito. Aba atual: {await pagina.title()}"
 
     def parar(self):
-        """Abandona a ação em andamento (ordem de parar do usuário)."""
+        """Abandons the action in progress (the user's order to stop)."""
         if self.tarefa:
             self.tarefa.cancel()
 
     def servidor(self):
-        """Ferramenta 'navegador' para o Claude, rodando dentro deste processo."""
+        """'navegador' tool for Claude, running inside this process."""
         from claude_agent_sdk import create_sdk_mcp_server, tool
 
         @tool("navegador", DESCRICAO, ESQUEMA)

@@ -1,4 +1,4 @@
-"""Testa a senha com arquivo temporário e microfone falso. Não gasta tokens."""
+"""Tests the password with a temporary file and a fake microphone. Spends no tokens."""
 import asyncio
 import io
 import logging

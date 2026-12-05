@@ -1,8 +1,8 @@
-"""O que a Nyx sabe sobre o usuário ("Faça a Nyx te conhecer").
+"""What Nyx knows about the user ("Faça a Nyx te conhecer").
 
-Fica em %LOCALAPPDATA%\\Nyx\\sobre_mim.md, só no PC, fora do projeto. A entrevista por voz
-(conversa.py --conhecer) grava aqui pela ferramenta `anotar`; as conversas normais leem o
-arquivo e usam o conteúdo como contexto. Apague o arquivo para a Nyx esquecer tudo.
+Lives in %LOCALAPPDATA%\\Nyx\\sobre_mim.md, only on the PC, outside the project. The voice interview
+(conversa.py --conhecer) writes here through the `anotar` tool; normal conversations read the
+file and use its content as context. Delete the file for Nyx to forget everything.
 """
 import logging
 import os
@@ -12,7 +12,7 @@ from pathlib import Path
 
 ARQUIVO = Path(os.environ.get("NYX_SOBRE_MIM")
                or Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "sobre_mim.md")
-LIMITE = 4000                      # letras que vão para a conversa
+LIMITE = 4000                      # letters that go into the conversation
 CATEGORIAS = ("nome", "chamar", "gostos", "trabalho", "familia", "rotina", "metas", "jeito",
               "evitar", "outro")
 _trava = threading.Lock()
@@ -26,7 +26,7 @@ def ler():
 
 
 def para_a_conversa():
-    """Trecho acrescentado às regras da conversa normal; vazio se ela ainda não conhece."""
+    """Passage added to the normal conversation rules; empty if it does not know the user yet."""
     texto = ler()
     if not texto:
         return ""
@@ -38,7 +38,7 @@ def para_a_conversa():
 
 
 def anotar(categoria, texto):
-    """Acrescenta uma linha. Devolve False se for repetida ou vazia."""
+    """Adds a line. Returns False if it is repeated or empty."""
     texto = re.sub(r"\s+", " ", str(texto)).strip()[:400]
     categoria = str(categoria).strip().lower()
     if categoria not in CATEGORIAS:

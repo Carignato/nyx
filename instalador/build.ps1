@@ -1,5 +1,5 @@
-# Gera dist\Nyx-Instalador.exe com o compilador C# que ja vem no Windows.
-# Os arquivos embutidos sao os que o git versionaria: o .gitignore vale aqui tambem.
+# Builds dist\Nyx-Instalador.exe with the C# compiler that already ships with Windows.
+# The embedded files are the ones git would version: .gitignore applies here too.
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot -Parent
 $dist = Join-Path $raiz 'dist'
@@ -12,7 +12,7 @@ $zip = Join-Path $dist 'projeto.zip'
 if (Test-Path $zip) { Remove-Item $zip }
 $arquivos = & git -C $raiz -c core.quotepath=off ls-files --cached --others --exclude-standard
 if ($LASTEXITCODE -or -not $arquivos) { throw 'git nao listou os arquivos do projeto.' }
-# O git ainda lista arquivos apagados ou renomeados que nao foram registrados.
+# git still lists files that were deleted or renamed and not yet recorded.
 $arquivos = $arquivos | Where-Object { Test-Path -LiteralPath (Join-Path $raiz $_) -PathType Leaf }
 $pacote = [IO.Compression.ZipFile]::Open($zip, 'Create')
 try {

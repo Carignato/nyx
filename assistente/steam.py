@@ -1,6 +1,6 @@
-"""Controla a Steam por links steam:// e pela lista de jogos instalados no disco.
+"""Controls Steam through steam:// links and the list of games installed on disk.
 
-Não clica na interface nem usa a conta: só lê os arquivos da Steam e abre os links.
+Does not click the interface or use the account: only reads Steam's files and opens the links.
 """
 import difflib
 import os
@@ -10,7 +10,7 @@ import winreg
 from pathlib import Path
 from urllib.parse import quote_plus
 
-# Pacotes que a Steam instala sozinha e não são jogos.
+# Packages that Steam installs by itself and are not games.
 IGNORADOS = re.compile(r"(?i)redistributable|steam linux runtime|^proton|steamworks")
 PAGINAS = {"biblioteca": "steam://open/games", "loja": "steam://store",
            "downloads": "steam://open/downloads", "amigos": "steam://open/friends",
@@ -51,7 +51,7 @@ def campo(texto, nome):
 
 
 def jogos_instalados(raiz=None):
-    """{nome: número} de tudo o que está instalado, em todas as bibliotecas."""
+    """{name: number} of everything installed, across all libraries."""
     raiz = raiz or pasta_steam()
     pastas = {raiz}
     indice = raiz / "steamapps" / "libraryfolders.vdf"
@@ -70,7 +70,7 @@ def jogos_instalados(raiz=None):
 
 
 def achar(alvo, jogos):
-    """Retorna os jogos que combinam com o nome falado (um só quando há certeza)."""
+    """Returns the games that match the spoken name (a single one when there is certainty)."""
     if alvo.isdigit() and alvo in jogos.values():
         return [(n, i) for n, i in jogos.items() if i == alvo]
     pedido = simplificar(alvo)
@@ -81,7 +81,7 @@ def achar(alvo, jogos):
         escolhidos = [pedido]
     else:
         escolhidos = [s for s in nomes if f" {pedido} " in f" {s} "]
-        # Sem trecho igual, aceita nomes parecidos (erros de transcrição).
+        # With no identical passage, accepts similar names (transcription errors).
         escolhidos = escolhidos or difflib.get_close_matches(pedido, nomes, n=3, cutoff=0.6)
     return [(nomes[s], jogos[nomes[s]]) for s in escolhidos]
 

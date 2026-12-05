@@ -1,4 +1,5 @@
-"""Confere o nome e o tratamento configurados. Não usa a rede nem mexe na sua configuração."""
+"""Checks the configured form of address and that the name is always Nyx. Does not use the network or touch your
+configuration."""
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ from pathlib import Path
 
 ASSISTENTE = Path(__file__).resolve().parent.parent / "assistente"
 
-# Roda num processo novo para cada configuração, porque os módulos a leem ao importar.
+# Runs in a new process for each configuration, because the modules read it on import.
 CONFERIR = r'''
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -42,12 +43,13 @@ def conferir(dados):
         return json.loads(saida.stdout.decode().strip().splitlines()[-1])
 
 
+# Even if the file asks for another name, the assistant is still Nyx.
 for dados, despede in ((None, "Até mais senhor."),
-                       ({"nome": "Sofia", "tratamento": "chefe", "variacoes": []},
-                        "Até mais chefe."),
-                       ({"nome": "Jarbas", "tratamento": "", "variacoes": []}, "Até mais.")):
+                       ({"nome": "Sofia", "tratamento": "chefe", "variacoes": ["sofia"],
+                         "chamados": ["sofia"]}, "Até mais chefe."),
+                       ({"nome": "Jarbas", "tratamento": ""}, "Até mais.")):
     r = conferir(dados)
-    nome = (dados or {"nome": "Nyx"})["nome"]
+    nome = "Nyx"
     for chave in ("chamado", "despedida", "parar", "parar_vosk", "modo_jogo", "prontas"):
         assert r[chave], (nome, chave, r)
     assert not r["chamado_outro"]
@@ -58,7 +60,5 @@ for dados, despede in ((None, "Até mais senhor."),
 sys.path.insert(0, str(ASSISTENTE))
 import configurar  # noqa: E402
 
-assert configurar.validar_nome("Pare") and configurar.validar_nome("R2")
-assert not configurar.validar_nome("Sexta Feira")
 assert configurar.validar_tratamento('a"; x') and not configurar.validar_tratamento("")
 print("tudo certo")

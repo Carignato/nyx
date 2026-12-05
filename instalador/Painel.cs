@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Painel do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
 
 static class PanelProgram
 {
@@ -134,7 +134,7 @@ class ControlPanel : Form
                                       BackColor = Color.FromArgb(48, 60, 88) });
         var connectors = Theme.Button("Adicionar conectores", 0, 350, 180);
         connectors.Click += delegate { Telas.Open(this, "conectores", root); };
-        var nameButton = Theme.Button("Nome, tratamento e voz", 190, 350, 205);
+        var nameButton = Theme.Button("Tratamento e voz", 190, 350, 205);
         nameButton.Click += delegate { Telas.Open(this, "nome", root); };
         var folder2 = Theme.Button("Abrir a pasta", 405, 350, 170);
         folder2.Click += delegate { Launch("explorer.exe", "\"" + root + "\"", null); };

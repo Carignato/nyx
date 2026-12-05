@@ -1,8 +1,8 @@
 """WhatsApp Web.
 
-ATENÇÃO: os seletores da parte logada (#pane-side, #main, data-pre-plain-text...) foram
-escritos sem uma conta logada (o login só acontece no PC pessoal). Se algo falhar, use a
-tool conector_snapshot("whatsapp") e ajuste as constantes abaixo.
+WARNING: the selectors for the logged-in part (#pane-side, #main, data-pre-plain-text...) were
+written without a logged-in account (login only happens on the personal PC). If something fails,
+use the conector_snapshot("whatsapp") tool and adjust the constants below.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import re
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # o Playwright só é carregado quando um serviço é usado
+if TYPE_CHECKING:  # Playwright is only loaded when a service is used
     from playwright.async_api import Page
 
 from .base import Conector, ErroConector, escolher
@@ -22,11 +22,11 @@ TXT_DESLOGADO = re.compile(
     r"Entrar com (o )?n[úu]mero|Conectar com (o )?n[úu]mero",
     re.I,
 )
-# Em 2026-12 a busca é um <input data-tab="3" role="textbox"> (antes era contenteditable).
+# In 2026-12 the search is an <input data-tab="3" role="textbox"> (it used to be contenteditable).
 SEL_BUSCA = "#side input[data-tab='3'], #side input[role='textbox'], #side [contenteditable='true']"
 SEL_TITULOS = "#pane-side span[title]"
-# Avisos informativos ("What's new on WhatsApp Web"...) que bloqueiam cliques. Só clicamos em
-# botões neutros; qualquer outro diálogo fica como está e a tool falha com timeout.
+# Informational notices ("What's new on WhatsApp Web"...) that block clicks. We only click neutral
+# buttons; any other dialog stays as it is and the tool fails with a timeout.
 BOTOES_AVISO = re.compile(r"^(Continue|Continuar|OK|Entendi|Got it|Close|Fechar)$", re.I)
 SEL_CONVERSA_ABERTA = "#main footer"
 SEL_CAIXA_TEXTO = "#main footer [contenteditable='true']"
@@ -41,12 +41,12 @@ _JS_LISTAR = """(lim) => {
   });
 }"""
 
-# Em 2026-12 não existe mais .message-in/.message-out nem data-id "true_/false_".
-# "de_mim" é decidido pela posição: mensagens enviadas ficam alinhadas à direita do #main.
-# Emojis são <img alt="✅">, então o texto é montado percorrendo os nós (innerText os perde).
+# In 2026-12 there is no more .message-in/.message-out or data-id "true_/false_".
+# "de_mim" is decided by position: sent messages are aligned to the right of #main.
+# Emojis are <img alt="">, so the text is built by walking the nodes (innerText loses them).
 _JS_HELPERS = """
 const _texto = (el) => {
-  el = el.querySelector('span.selectable-text') || el;  // sem isso o horário vem grudado no texto
+  el = el.querySelector('span.selectable-text') || el;  // without this the time comes glued to the text
   let out = '';
   const anda = (n) => {
     if (n.nodeType === 3) { out += n.nodeValue; return; }
@@ -86,11 +86,11 @@ _JS_ULTIMA_MINHA = "() => {" + _JS_HELPERS + """
 
 _JS_NORM = """const _n = (s) => (s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim();"""
 
-# Nome da conversa aberta = 1ª linha do cabeçalho do #main.
+# Name of the open conversation = 1st line of the #main header.
 _JS_TITULO_ABERTO = """() => { const h = document.querySelector('#main header');
   return h ? h.innerText.split('\\n')[0].trim() : null; }"""
 
-# Espera o resultado da busca conter o nome exato (caminho rápido).
+# Waits for the search result to contain the exact name (fast path).
 _JS_BUSCA_TEM_EXATO = "(alvo) => {" + _JS_NORM + """
   return [...document.querySelectorAll('#pane-side span[title]')].some(e => _n(e.getAttribute('title')) === _n(alvo)); }"""
 
@@ -98,7 +98,7 @@ _JS_CABECALHO_E = "(alvo) => {" + _JS_NORM + """
   const h = document.querySelector('#main header');
   return !!h && _n(h.innerText.split('\\n')[0]) === _n(alvo); }"""
 
-# Marca a última mensagem minha antes de enviar, para não confundir com uma igual já existente.
+# Marks my last message before sending, so it is not confused with an identical one already there.
 _JS_MARCAR_ULTIMA_MINHA = "() => {" + _JS_HELPERS + """
   document.querySelectorAll('[data-conector-visto]').forEach(e => e.removeAttribute('data-conector-visto'));
   const minhas = [...document.querySelectorAll('#main [data-pre-plain-text]')]
@@ -106,8 +106,8 @@ _JS_MARCAR_ULTIMA_MINHA = "() => {" + _JS_HELPERS + """
   if (minhas.length) minhas[minhas.length - 1].setAttribute('data-conector-visto', '1');
 }"""
 
-# Devolve null enquanto a mensagem nova não aparece; depois, o rótulo do relógio/tique dela
-# ("pending", "sent", "delivered", "read"... ou em português) para saber se saiu do computador.
+# Returns null while the new message does not appear; then, the label of its clock/tick
+# ("pending", "sent", "delivered", "read"... or in Portuguese) to know whether it left the computer.
 _JS_NOVA_MINHA_COM = "(trecho) => {" + _JS_HELPERS + """
   const minhas = [...document.querySelectorAll('#main [data-pre-plain-text]')]
     .filter(d => _deMim(d.closest('[data-testid="msg-container"]') || d));
@@ -150,15 +150,15 @@ class WhatsApp(Conector):
 
     async def _abrir(self, page: Page, nome: str) -> str:
         await self._fechar_avisos(page)
-        # Conversa já aberta com esse nome exato: não precisa buscar de novo.
+        # Conversation already open with that exact name: no need to search again.
         aberto = await page.evaluate(_JS_TITULO_ABERTO)
         if aberto and await page.evaluate(_JS_CABECALHO_E, nome):
             return aberto
         busca = page.locator(SEL_BUSCA).first
         await busca.click()
-        await busca.fill("")  # fill funciona tanto em <input> quanto em contenteditable
+        await busca.fill("")  # fill works for both <input> and contenteditable
         await busca.fill(nome)
-        try:  # sai assim que o nome exato aparecer; senão dá um tempo para a busca filtrar
+        try:  # leaves as soon as the exact name appears; otherwise gives the search time to filter
             await page.wait_for_function(_JS_BUSCA_TEM_EXATO, arg=nome, timeout=2500, polling=100)
         except Exception:
             pass
@@ -166,14 +166,14 @@ class WhatsApp(Conector):
         escolhido = escolher(nome, titulos)
         await page.locator(SEL_TITULOS).nth(titulos.index(escolhido)).click()
         await page.wait_for_function(_JS_CABECALHO_E, arg=escolhido, timeout=15_000, polling=100)
-        try:  # mensagens renderizadas (conversa vazia não tem nenhuma)
+        try:  # rendered messages (an empty conversation has none)
             await page.locator("#main [data-pre-plain-text]").first.wait_for(timeout=3000)
         except Exception:
             pass
         return escolhido
 
     async def _esperar_mensagens_estaveis(self, page: Page, maximo: float = 3.0) -> None:
-        """Logo depois de abrir, o WhatsApp desenha as mensagens aos poucos: espera a contagem parar."""
+        """Right after opening, WhatsApp draws the messages gradually: waits for the count to stop."""
         anterior, iguais = -1, 0
         for _ in range(int(maximo / 0.25)):
             atual = await page.locator("#main [data-pre-plain-text]").count()
@@ -199,14 +199,14 @@ class WhatsApp(Conector):
                     "obs": "mensagens só de mídia (foto/áudio sem legenda) não aparecem"}
 
     async def _confirmar_envio(self, page: Page, trecho: str) -> bool:
-        """True só se a mensagem apareceu na conversa e saiu do relógio de "pendente"."""
+        """True only if the message appeared in the conversation and left the "pending" clock."""
         clicou = False
-        for passo in range(70):          # até ~21 s
+        for passo in range(70):          # up to ~21 s
             estado = await page.evaluate(_JS_NOVA_MINHA_COM, trecho)
             if estado is not None and not PENDENTE.match(estado["estado"]):
                 return True
             if estado is None and passo >= 10 and not clicou:
-                clicou = True            # o Enter não enviou: tenta o botão de enviar
+                clicou = True            # Enter did not send: tries the send button
                 botao = page.locator(SEL_BOTAO_ENVIAR)
                 if await botao.count():
                     await botao.last.click()

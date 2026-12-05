@@ -1,4 +1,4 @@
-"""Confere o que pede confirmação (só exclusão e o próprio programa). Não usa a rede."""
+"""Checks what asks for confirmation (only deletion and the program itself). Does not use the network."""
 import sys
 from pathlib import Path
 

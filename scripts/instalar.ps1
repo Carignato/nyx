@@ -1,11 +1,11 @@
 # Prepara o assistente: ambiente Python, modelos de voz e a saudacao.
 # Uso: powershell -ExecutionPolicy Bypass -File scripts\instalar.ps1
-# O instalador grafico passa -Nome, -Tratamento ("-" = nenhum), -ComoSoa e -Voz
-# (kokoro, microsoft ou mista).
+# The graphical installer passes -Nome (always Nyx), -Tratamento ("-" = none), -ComoSoa (ignored) and
+# -Voz (kokoro, microsoft ou mista).
 param([string]$Nome, [string]$Tratamento, [string]$ComoSoa, [string]$Voz = 'kokoro')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$ProgressPreference = 'SilentlyContinue'      # a barra deixa o download muito lento
+$ProgressPreference = 'SilentlyContinue'      # the progress bar makes the download very slow
 $base = Join-Path (Split-Path $PSScriptRoot -Parent) 'assistente'
 $python = Join-Path $base 'venv\Scripts\python.exe'
 
@@ -20,7 +20,7 @@ Remove-Item (Join-Path $base 'venv\Lib\site-packages\nyx_system_certs.pth') -Err
 & $python -m pip install --upgrade pip; Conferir 'pip'
 & $python -m pip install -r (Join-Path $base 'requirements.txt'); Conferir 'dependencias'
 
-# Modelo Vosk em portugues, usado para ouvir o chamado sem rede.
+# Portuguese Vosk model, used to hear the wake call without network.
 $modelo = Join-Path $base 'model'
 if (-not (Test-Path $modelo)) {
     $temp = Join-Path $env:TEMP ("vosk-" + [guid]::NewGuid())
@@ -32,13 +32,13 @@ if (-not (Test-Path $modelo)) {
 
 # Modelos Whisper (cerca de 2 GB no total).
 $whisper = Join-Path $base 'whisper'
-# Atencao: o PowerShell ignora maiusculas; "$nome" apagaria o parametro -Nome.
+# Warning: PowerShell ignores case; "$nome" would overwrite the -Nome parameter.
 foreach ($versao in 'large-v3-turbo', 'small') {
     & $python -c "import sys, truststore; truststore.inject_into_ssl(); from faster_whisper import download_model; download_model(sys.argv[1], cache_dir=sys.argv[2])" $versao $whisper
     Conferir "modelo Whisper $versao"
 }
 
-# Voz local Kokoro (cerca de 350 MB): so para as escolhas kokoro e mista.
+# Local Kokoro voice (about 350 MB): only for the kokoro and mista choices.
 if ($Voz -in 'kokoro', 'mista') {
     Write-Host 'Baixando a voz local Kokoro (cerca de 350 MB)...'
     Push-Location $base
@@ -46,7 +46,7 @@ if ($Voz -in 'kokoro', 'mista') {
     $codigo = $LASTEXITCODE
     Pop-Location
     if ($codigo) {
-        # Sem a Kokoro o assistente fala com a voz da Microsoft; da para baixar depois no Painel.
+        # Without Kokoro the assistant speaks with the Microsoft voice; it can be downloaded later in the Painel.
         Write-Host 'Nao consegui baixar a Kokoro; usando a voz da Microsoft por enquanto.'
         $Voz = 'microsoft'
     }

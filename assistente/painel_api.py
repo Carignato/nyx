@@ -1,9 +1,9 @@
-"""Ponte entre as telas do Nyx (Nyx-Painel.exe) e o código em Python.
+"""Bridge between the Nyx screens (Nyx-Painel.exe) and the Python code.
 
-Cada chamada imprime UMA linha de JSON em UTF-8 e termina:
-    {"ok": true, ...}  ou  {"erro": "texto para mostrar ao usuário"}
-Segredos (senha falada, senha de app do Gmail) chegam pela entrada padrão, nunca pela linha de
-comando, e não são impressos nem gravados em log.
+Each call prints ONE line of JSON in UTF-8 and exits:
+    {"ok": true, ...}  or  {"erro": "text to show the user"}
+Secrets (spoken password, Gmail app password) arrive through standard input, never through the
+command line, and are neither printed nor written to any log.
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import asyncio
@@ -38,7 +38,7 @@ async def _com(servico, acao):
     try:
         return await acao(criar_mensageiros(nav)[servico])
     finally:
-        await nav.fechar()        # solta a sessão para o assistente
+        await nav.fechar()        # releases the session for the assistant
 
 
 def _estado_gmail():
@@ -69,7 +69,7 @@ def mensagem_amigavel(erro):
 async def cmd_status(servico):
     if servico == "gmail":
         return {"estado": await asyncio.to_thread(_estado_gmail)}
-    if not marca(servico).exists():   # nunca conectado: nem abre o navegador
+    if not marca(servico).exists():   # never connected: does not even open the browser
         return {"estado": "deslogado"}
     return {"estado": (await _com(servico, lambda m: m.status()))["estado"]}
 
@@ -81,7 +81,7 @@ async def cmd_conectar(servico):
 async def cmd_testar(servico, contato):
     if servico == "gmail":
         def enviar():
-            destino = contato or gmail.load_credentials()[0]     # vazio: manda para você mesmo
+            destino = contato or gmail.load_credentials()[0]     # empty: sends to yourself
             gmail.Gmail().run_action("send", to=destino, subject="Teste do Nyx", text=MENSAGEM_TESTE)
             return {"confirmado": True, "enviado_para": destino}
         return await asyncio.to_thread(enviar)
@@ -96,7 +96,7 @@ def cmd_desconectar(servico):
         return {"aviso": 'A senha de app foi apagada deste PC. Para revogá-la de vez, apague a '
                          f'senha "Nyx" em {APP_PASSWORDS_URL}'}
     trava = TravaPerfil(pasta_dados() / "perfis" / f"{servico}.lock", servico)
-    trava.adquirir()                  # recusa se uma conversa estiver usando
+    trava.adquirir()                  # refuses if a conversation is using it
     perfil = pasta_dados() / "perfis" / servico
     try:
         marca(servico).unlink(missing_ok=True)
@@ -137,11 +137,11 @@ def cmd_senha_definir(dados):
 
 
 def cmd_senha_testar():
-    """Escuta uma vez e diz o que entendeu. Nada é gravado nem enviado."""
+    """Listens once and says what it understood. Nothing is saved or sent."""
     import conversa
     mic, transcritor = conversa.Microfone(), conversa.Transcritor()
     transcritor.pronto.wait()
-    # O painel mostra "FALE AGORA" ao ler esta linha; o bipe avisa também por som.
+    # The panel shows "FALE AGORA" when it reads this line; the beep also warns by sound.
     print("@gravando", flush=True)
     try:
         import winsound
@@ -210,32 +210,21 @@ def cmd_conectores_remover(nome):
     return cmd_conectores_listar()
 
 
-# --- nome e tratamento ----------------------------------------------------------------
+# --- form of address and voice (the name is fixed) ----------------------------------------------------
 def cmd_config_ler():
     atual = config.carregar()
     import kokoro_voz
     return {"nome": atual["nome"], "tratamento": atual["tratamento"],
-            "variacoes": ", ".join(atual["variacoes"]), "voz": config.VOZ_MOTOR,
-            "kokoro_baixada": kokoro_voz.disponivel()}
+            "voz": config.VOZ_MOTOR, "kokoro_baixada": kokoro_voz.disponivel()}
 
 
 def cmd_config_gravar(dados):
     import configurar
-    atual = config.carregar()
-    nome = str(dados.get("nome", "")).strip() or atual["nome"]
     tratamento = str(dados.get("tratamento", "")).strip()
     tratamento = "" if tratamento == "-" else tratamento
-    variacoes = configurar.separar(str(dados.get("variacoes", ""))) or configurar.variacoes_de(nome, atual)
-    conhece = configurar.vocabulario()
-    problema = configurar.validar_nome(nome) or configurar.validar_tratamento(tratamento)
-    if not problema and not any(configurar.conhecida(f, conhece) for f in [nome, *variacoes]):
-        problema = (f'O reconhecimento do chamado não conhece "{nome}". Em "Como soa", escreva '
-                    "como ele soa em português, com palavras comuns separadas por vírgula.")
+    problema = configurar.validar_tratamento(tratamento)     # the name does not change: it is always Nyx
     if problema:
         raise ErroConector(problema)
-    chamados = [f.lower() for f in [nome, *variacoes] if configurar.conhecida(f, conhece)]
-    if conhece is None and nome.lower() == config.PADRAO["nome"].lower():
-        chamados = config.PADRAO["chamados"]
     voz = str(dados.get("voz", "")).strip().lower() or None
     if voz is not None and voz not in config.MOTORES_VOZ:
         raise ErroConector("Voz desconhecida. Use kokoro, microsoft ou mista.")
@@ -243,15 +232,15 @@ def cmd_config_gravar(dados):
     if voz in ("kokoro", "mista"):
         import kokoro_voz
         try:
-            kokoro_voz.baixar()     # cerca de 350 MB, só na primeira vez
+            kokoro_voz.baixar()     # about 350 MB, only the first time
         except Exception as erro:
             raise ErroConector("Não consegui baixar a voz local Kokoro "
                                f"({erro.__class__.__name__}). Veja a internet e tente de novo. "
                                "Nada foi alterado.")
-    configurar.gravar(nome, tratamento, variacoes, chamados, voz=voz)
+    configurar.gravar(tratamento, voz=voz)
     try:
         asyncio.run(configurar.gerar_saudacao(tratamento, voz))
-    except Exception as erro:       # sem rede: o nome já foi salvo
+    except Exception as erro:       # no network: the name was already saved
         aviso = f"Salvo, mas não consegui gerar a saudação falada ({erro.__class__.__name__})."
     return {"aviso": aviso}
 

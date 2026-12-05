@@ -1,9 +1,9 @@
-"""Mensagens (WhatsApp, Teams e Facebook Messenger) para o Claude, dentro deste processo.
+"""Messages (WhatsApp, Teams and Facebook Messenger) for Claude, inside this process.
 
-Cada serviço roda num Chrome sem janela, com perfil próprio em %LOCALAPPDATA%\\Nyx\\mensageiros.
-Só entram as ferramentas dos serviços conectados neste computador, para não gastar tokens.
-O navegador abre quando a conversa começa (o WhatsApp já fica pronto) e fecha no fim dela.
-Conectar e desconectar: Painel do Nyx (menu Iniciar > Conectar mensagens).
+Each service runs in a windowless Chrome, with its own profile in %LOCALAPPDATA%\\Nyx\\mensageiros.
+Only the tools of the services connected on this computer are added, to avoid spending tokens.
+The browser opens when the conversation starts (WhatsApp is already ready) and closes at its end.
+Connect and disconnect: Painel do Nyx (Start menu > Conectar mensagens).
 """
 import asyncio
 import logging
@@ -40,7 +40,7 @@ def servico_da_ferramenta(ferramenta):
 
 
 def descrever_envio(ferramenta, dados):
-    """Frase da confirmação por voz: repete o destinatário e o texto."""
+    """Voice confirmation phrase: repeats the recipient and the text."""
     servico = servico_da_ferramenta(ferramenta) or "?"
     texto = " ".join(str(dados.get("texto", "")).split())
     if len(texto) > 200:
@@ -49,7 +49,7 @@ def descrever_envio(ferramenta, dados):
 
 
 def _linhas(itens):
-    """Uma conversa por linha, sempre começando pelo nome exato (é o que vai em contato)."""
+    """One conversation per line, always starting with the exact name (what goes in `contato`)."""
     saida = []
     for item in itens:
         nome = item.get("nome") or (item.get("linhas") or ["?"])[0]
@@ -80,7 +80,7 @@ class Mensagens:
 
     @staticmethod
     def conectados():
-        """Serviços conectados neste computador (marca gravada quando o login deu certo)."""
+        """Services connected on this computer (mark written when the login succeeded)."""
         return [s for s in SERVICOS if (pasta_dados() / "perfis" / f"{s}.conectado").is_file()]
 
     def _garantir(self):
@@ -89,13 +89,13 @@ class Mensagens:
             self.mensageiros = criar_mensageiros(self.nav)
 
     async def aquecer(self):
-        """Abre o WhatsApp em segundo plano enquanto a saudação toca."""
+        """Opens WhatsApp in the background while the greeting plays."""
         if "whatsapp" not in self.conectados():
             return
         self._garantir()
         try:
             await self.mensageiros["whatsapp"].status()
-        except Exception as erro:          # nunca derruba a conversa
+        except Exception as erro:          # never takes the conversation down
             logging.warning("Não aqueci o WhatsApp: %r", erro)
 
     async def executar(self, servico, acao, contato="", texto="", limite=None):
@@ -112,7 +112,7 @@ class Mensagens:
             r = await m.enviar(contato, texto)
             if r.get("confirmado"):
                 return f"Enviado para {r['enviado_para']}."
-            # Sem confirmação não pode soar como sucesso: o Claude diria "enviei".
+            # Without confirmation it must not sound like success: Claude would say "enviei".
             raise ErroConector(
                 f"NÃO CONFIRMEI o envio para {r['enviado_para']}: a mensagem não apareceu "
                 "enviada na conversa. Diga ao usuário que não conseguiu confirmar que a "
@@ -120,7 +120,7 @@ class Mensagens:
         raise ErroConector(f"Ação desconhecida: {acao}")
 
     def parar(self):
-        """Abandona a ação em andamento (ordem de parar do usuário)."""
+        """Abandons the action in progress (the user's order to stop)."""
         if self.tarefa:
             self.tarefa.cancel()
 
@@ -133,7 +133,7 @@ class Mensagens:
             self.nav = None
 
     def ferramentas(self):
-        """Uma ferramenta por serviço conectado (lista vazia se nenhum)."""
+        """One tool per connected service (empty list if none)."""
         from claude_agent_sdk import tool
 
         def criar(servico):
@@ -160,7 +160,7 @@ class Mensagens:
         return [criar(s) for s in self.conectados()]
 
     def servidor(self):
-        """Servidor MCP "mensagens" para o Claude; None se nenhum serviço estiver conectado."""
+        """"mensagens" MCP server for Claude; None if no service is connected."""
         ferramentas = self.ferramentas()
         if not ferramentas:
             return None

@@ -1,13 +1,13 @@
-"""Linha de comando para login e testes, sem passar pelo MCP.
+"""Command line for login and tests, without going through MCP.
 
-    python -m mensageiros login whatsapp      # abre a janela para escanear o QR / logar
-    python -m mensageiros login todos         # os três em sequência
-    python -m mensageiros status              # estado de todos
-    python -m mensageiros conversas teams     # lista conversas (teste rápido)
-    python -m mensageiros sair todos          # apaga a sessão salva neste computador
+    python -m mensageiros login whatsapp      # opens the window to scan the QR / log in
+    python -m mensageiros login todos         # the three in sequence
+    python -m mensageiros status              # state of all of them
+    python -m mensageiros conversas teams     # lists conversations (quick test)
+    python -m mensageiros sair todos          # deletes the session saved on this computer
 
-O login é feito por você, na janela do navegador: senha, QR e 2FA nunca passam pelo terminal
-nem pelo Claude. Este comando só imprime o estado final ("logado"/"deslogado").
+The login is done by you, in the browser window: password, QR and 2FA never go through the terminal
+or through Claude. This command only prints the final state ("logado"/"deslogado").
 """
 from __future__ import annotations
 

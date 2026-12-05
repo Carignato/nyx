@@ -802,46 +802,42 @@ class ConnectorsForm : NyxDialog
 
 class NameForm : NyxDialog
 {
-    TextBox name, address, sounds;
+    TextBox name, address;
     ComboBox voice;
     Label status;
     Button save;
     static readonly string[] VoiceIds = { "kokoro", "microsoft", "mista" };
 
     public NameForm(string root)
-        : base(root, "Nome, tratamento e voz", "Nome, tratamento e voz",
-               "Como o assistente se chama, como ele chama você e com que voz ele fala. Depois "
-               + "de salvar, reinicie o Nyx.")
+        : base(root, "Tratamento e voz", "Tratamento e voz",
+               "Como o assistente te chama e com que voz ele fala. O nome dele é sempre Nyx. "
+               + "Depois de salvar, reinicie o Nyx.")
     {
         Page.Controls.Add(Theme.Label("Nome do assistente:", 0, 112, 190, 24, Theme.Text));
         name = Theme.Input(200, 109, 300);
+        name.Text = "Nyx";
+        name.ReadOnly = true;                              // fixed: nobody renames the assistant
+        name.TabStop = false;
         Page.Controls.Add(Theme.Label("Como te chamar:", 0, 152, 190, 24, Theme.Text));
         address = Theme.Input(200, 149, 300);
         Page.Controls.Add(Theme.Label("(deixe vazio para nenhum tratamento)", 200, 178, 370, 20,
                                       Theme.Muted));
-        Page.Controls.Add(Theme.Label("Como soa (opcional):", 0, 212, 190, 24, Theme.Text));
-        sounds = Theme.Input(200, 209, 300);
-        Page.Controls.Add(Theme.Label("Só se o nome não for reconhecido: escreva como ele soa em "
-            + "português, com palavras comuns separadas por vírgula.", 200, 238, 370, 44,
-            Theme.Muted));
-        Page.Controls.Add(Theme.Label("Voz do assistente:", 0, 292, 190, 24, Theme.Text));
-        voice = Theme.Combo(200, 289, 300, "Kokoro (local, sem internet)",
+        Page.Controls.Add(Theme.Label("Voz do assistente:", 0, 222, 190, 24, Theme.Text));
+        voice = Theme.Combo(200, 219, 300, "Kokoro (local, sem internet)",
                             "Microsoft (online, mais natural)",
                             "Mista (português Microsoft, inglês Kokoro)");
-        Page.Controls.Add(Theme.Label("Kokoro baixa cerca de 350 MB na primeira vez.", 200, 322,
+        Page.Controls.Add(Theme.Label("Kokoro baixa cerca de 350 MB na primeira vez.", 200, 252,
                                       370, 20, Theme.Muted));
-        save = Theme.PrimaryButton("Salvar", 0, 360, 140);
+        save = Theme.PrimaryButton("Salvar", 0, 300, 140);
         save.Click += delegate { Save(); };
-        status = Theme.Label("", 0, 405, 575, 70, Theme.Muted);
-        Page.Controls.AddRange(new Control[] { name, address, sounds, voice, save, status });
+        status = Theme.Label("", 0, 345, 575, 70, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { name, address, voice, save, status });
         Finish();
         Shown += async delegate
         {
             var answer = await Api.Call(Root, new[] { "config-ler" }, null);
             if (IsDisposed || Api.Failed(answer)) return;
-            name.Text = Api.Text(answer, "nome");
             address.Text = Api.Text(answer, "tratamento");
-            sounds.Text = Api.Text(answer, "variacoes");
             int index = Array.IndexOf(VoiceIds, Api.Text(answer, "voz"));
             voice.SelectedIndex = index < 0 ? 0 : index;
         };
@@ -850,9 +846,7 @@ class NameForm : NyxDialog
     async void Save()
     {
         var input = new Dictionary<string, object> {
-            { "nome", name.Text.Trim() },
             { "tratamento", address.Text.Trim().Length == 0 ? "-" : address.Text.Trim() },
-            { "variacoes", sounds.Text.Trim() },
             { "voz", VoiceIds[Math.Max(0, voice.SelectedIndex)] } };
         save.Enabled = false;
         Say(status, "Salvando e gerando a saudação... Se a Kokoro ainda não estiver neste PC, "
@@ -863,7 +857,7 @@ class NameForm : NyxDialog
         save.Enabled = true;
         if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
         var warning = Api.Text(answer, "aviso");
-        Say(status, "✓ Salvo. Chame com \"Olá " + name.Text.Trim() + "\". Reinicie o Nyx para valer."
+        Say(status, "✓ Salvo. Chame com \"Olá Nyx\". Reinicie o Nyx para valer."
                      + (warning.Length > 0 ? "\r\n" + warning : ""), Theme.Success);
     }
 }

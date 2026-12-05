@@ -1,4 +1,4 @@
-"""Confere que o mesmo PowerShell é reaproveitado e mede o tempo por comando."""
+"""Checks that the same PowerShell is reused and measures the time per command."""
 import asyncio
 import time
 

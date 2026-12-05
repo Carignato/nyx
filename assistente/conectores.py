@@ -1,7 +1,7 @@
-"""Conectores extras: qualquer servidor MCP que você quiser ligar ao assistente.
+"""Extra connectors: any MCP server you want to plug into the assistant.
 
-Ficam em %LOCALAPPDATA%\\Nyx\\conectores.json, fora do projeto (podem ter chaves de API).
-Para editar: Painel do Nyx > Adicionar conectores.
+They live in %LOCALAPPDATA%\\Nyx\\conectores.json, outside the project (they may hold API keys).
+To edit: Painel do Nyx > Adicionar conectores.
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import json
@@ -16,12 +16,12 @@ PASTA = Path(__file__).resolve().parent
 ARQUIVO = Path(os.environ.get("NYX_CONECTORES")
                or Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "conectores.json")
 EXEMPLO = PASTA / "conectores.exemplo.json"
-# Nomes das ferramentas que já vêm no assistente.
+# Names of the tools the assistant already ships with.
 RESERVADOS = {"nav", "ps", "steam", "web", "celular", "mensagens", "email"}
 
 
 def carregar(arquivo=ARQUIVO):
-    """(servidores, nomes que pedem confirmação, problemas). Nunca derruba a conversa."""
+    """(servers, names that ask for confirmation, problems). Never takes the conversation down."""
     servidores, confirmar, problemas = {}, set(), []
     try:
         dados = json.loads(arquivo.read_text(encoding="utf-8-sig"))
@@ -48,7 +48,7 @@ def carregar(arquivo=ARQUIVO):
 
 
 def principal():
-    """Abre o arquivo no Bloco de Notas e confere o que foi salvo."""
+    """Opens the file in Notepad and checks what was saved."""
     if not ARQUIVO.exists():
         ARQUIVO.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(EXEMPLO, ARQUIVO)

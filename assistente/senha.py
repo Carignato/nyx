@@ -1,9 +1,9 @@
-"""Senha falada, pedida uma vez a cada chamada do assistente.
+"""Spoken password, asked once for each call of the assistant.
 
-Só o resumo criptográfico fica gravado, neste PC. A senha não vai para o Claude, para o
-serviço de voz nem para os registros. Ela não reconhece quem fala.
+Only the cryptographic digest is stored, on this PC. The password goes neither to Claude, nor to the
+voice service, nor to the logs. It does not recognize who is speaking.
 
-Para cadastrar ou trocar: Painel do Nyx > Criar senha (numa janela própria, nunca dentro de um chat).
+To set or change it: Painel do Nyx > Criar senha (in its own window, never inside a chat).
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import getpass
@@ -20,7 +20,7 @@ ITERACOES = 600_000
 
 
 def simplificar(texto):
-    """Ignora maiúsculas, acentos, pontuação e espaços, que a transcrição varia."""
+    """Ignores case, accents, punctuation and spaces, which the transcription varies."""
     sem_acento = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
     return "".join(re.findall(r"[a-z0-9]+", sem_acento))
 
@@ -42,7 +42,7 @@ def gravar(texto, arquivo=ARQUIVO):
 
 
 def confere(texto, arquivo=ARQUIVO):
-    """False também quando o arquivo está ilegível: na dúvida, não libera."""
+    """Also False when the file is unreadable: when in doubt, it does not release."""
     try:
         dados = json.loads(arquivo.read_text(encoding="utf-8"))
         obtido = resumo(texto, bytes.fromhex(dados["sal"]), dados["iteracoes"])
@@ -52,7 +52,7 @@ def confere(texto, arquivo=ARQUIVO):
 
 
 def testar_pela_voz():
-    """Mostra nesta janela o que o microfone entendeu. Nada é gravado nem enviado."""
+    """Shows in this window what the microphone understood. Nothing is saved or sent."""
     import conversa
 
     print("\nCarregando o reconhecimento de voz...")

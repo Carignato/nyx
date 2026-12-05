@@ -1,9 +1,9 @@
 """Facebook Messenger (www.facebook.com/messages).
 
-ATENÇÃO: os seletores da parte logada foram escritos sem uma conta logada.
-Se algo falhar, use conector_snapshot("facebook") e ajuste as constantes abaixo.
-Conversas com criptografia de ponta a ponta podem pedir o PIN do Messenger no primeiro
-acesso do perfil: faça isso durante o login interativo.
+WARNING: the selectors for the logged-in part were written without a logged-in account.
+If something fails, use conector_snapshot("facebook") and adjust the constants below.
+End-to-end encrypted conversations may ask for the Messenger PIN on the profile's first
+access: do that during the interactive login.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import re
 
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # o Playwright só é carregado quando um serviço é usado
+if TYPE_CHECKING:  # Playwright is only loaded when a service is used
     from playwright.async_api import Page
 
 from .base import Conector, ErroConector, escolher

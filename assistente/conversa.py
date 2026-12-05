@@ -1,8 +1,8 @@
-"""Modo conversa: sua fala vira texto no PC, vai para o Claude, e a resposta é falada.
+"""Conversation mode: your speech becomes text on the PC, goes to Claude, and the answer is spoken.
 
-Rede usada: o texto vai para o Claude (Anthropic) e as respostas vão para a
-Microsoft (voz Thalita). O áudio do microfone não sai do PC.
-É aberto pelo nyx.py e se encerra sozinho, liberando a memória.
+Network used: the text goes to Claude (Anthropic) and the answers go to
+Microsoft (Thalita voice). The microphone audio never leaves the PC.
+It is opened by nyx.py and ends by itself, freeing the memory.
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import array
@@ -35,6 +35,7 @@ import config
 import modo_jogo
 import senha
 import steam
+import estado
 import tempos
 import web
 from tempos import marcar
@@ -48,13 +49,13 @@ from nyx import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
 PASTA = Path(__file__).resolve().parent
 PASTA_WHISPER = PASTA / "whisper"
 VOZ = "pt-BR-ThalitaMultilingualNeural"
-VOZ_EN = "en-US-AvaMultilingualNeural"   # fala inglês de verdade, para o usuário imitar
+VOZ_EN = "en-US-AvaMultilingualNeural"   # speaks real English, for the user to imitate
 PALAVRAS_EN = set("the a an is are was were be to of and in on for with that this it you i my me we do does did not no yes can could would should have has had what how why when where who which your our they there here just like so but if or at by from as about will then than them too very really right now okay ok hello hi hey thanks thank please sorry want need let lets going gonna know think mean said say tell give get got make made good great nice well sure".split())
 PALAVRAS_PT = set("o a os as um uma de do da dos das em no na nos nas para por com que e é eu você voce meu minha me se não nao sim está esta são sao foi ser ter tem tenho como mais mas ou já ja isso isto esse essa aqui ali pra pro então entao muito bem obrigado oi olá ola tá ta né ne vai vou fazer faz pode quero preciso".split())
 
 
 def eh_ingles(texto):
-    """Texto em inglês (maioria das palavras reconhecidas)? Misto vai para a voz em português."""
+    """English text (most words recognized)? Mixed goes to the Portuguese voice."""
     palavras = re.findall(r"[a-zà-ú']+", texto.lower())
     en = sum(p in PALAVRAS_EN for p in palavras)
     pt = sum(p in PALAVRAS_PT for p in palavras)
@@ -82,22 +83,22 @@ def tem_cara_de_portugues(frase):
 
 def idioma_do(texto):
     return "en-us" if eh_ingles(texto) else "pt-br"
-VELOCIDADE = "+8%"                # fala menos arrastada
-# Motor da voz (config.json, "voz"): kokoro, microsoft ou mista (português na Microsoft e
-# inglês na Kokoro). Sem os arquivos do modelo local, tudo sai na voz da Microsoft.
+VELOCIDADE = "+8%"                # less drawn-out speech
+# Voice engine (config.json, "voz"): kokoro, microsoft or mista (Portuguese on Microsoft and
+# English on Kokoro). Without the local model files, everything comes out in the Microsoft voice.
 def aplicar_motor(motor):
-    """Define o motor da voz. Pode ser chamada de novo quando o usuário pede outra voz."""
+    """Sets the voice engine. May be called again when the user asks for another voice."""
     global MOTOR, KOKORO_PRONTA, KOKORO, KOKORO_CARREGAR, NOME_VOZ
     MOTOR = motor
     KOKORO_PRONTA = kokoro_voz.disponivel()
-    KOKORO = KOKORO_PRONTA and MOTOR == "kokoro"        # frases prontas e fala toda local
+    KOKORO = KOKORO_PRONTA and MOTOR == "kokoro"        # ready-made phrases and fully local speech
     KOKORO_CARREGAR = KOKORO_PRONTA and MOTOR in ("kokoro", "mista")
     NOME_VOZ = (f"kokoro-{kokoro_voz.VOZ}-{kokoro_voz.VELOCIDADE}" if KOKORO
                 else f"{VOZ}{VELOCIDADE}")
 
 
 aplicar_motor(config.VOZ_MOTOR)
-CONHECER = "--conhecer" in sys.argv      # entrevista "faça a Nyx te conhecer"
+CONHECER = "--conhecer" in sys.argv      # "Faça a Nyx te conhecer" interview
 if CONHECER:
     aplicar_motor("microsoft")           # as perguntas saem na voz da Microsoft
 FIM_ENTREVISTA = config.com_tratamento(
@@ -109,7 +110,7 @@ FRASE_MOTOR = {"kokoro": "Pronto, agora falo com a voz local Kokoro.",
 
 
 def pedido_de_voz(texto):
-    """"Troque para a voz da Microsoft": devolve kokoro, microsoft, mista ou None."""
+    """"Troque para a voz da Microsoft": returns kokoro, microsoft, mista or None."""
     t = normalizar(texto)
     if len(t.split()) > 16 or re.match(r"(como|qual|o que|quem|quando|onde|por que|porque|que )", t):
         return None
@@ -125,11 +126,11 @@ def pedido_de_voz(texto):
             voz and re.search(r"\b(local|offline|kok\w*|coc\w*)\b", t)):
         return "kokoro"
     return None
-# Nível do pedido -> (modelo, esforço). Opus gasta mais: só quando o usuário pede.
-# A conversa abre em NORMAL: Haiku com esforço médio.
+# Request level -> (model, effort). Opus costs more: only when the user asks.
+# The conversation opens at NORMAL: Haiku with medium effort.
 NIVEIS = {"RAPIDO": ("haiku", "medium"), "NORMAL": ("haiku", "medium"),
           "DIFICIL": ("sonnet", "high"), "MAXIMO": ("opus", "high")}
-# Escolha por palavras-chave: instantânea e sem gastar tokens.
+# Chosen by keywords: instant and costs no tokens.
 PEDE_MAXIMO = re.compile(r"\b(opus|pense bem|pensa bem|com calma)\b")
 PEDE_DIFICIL = re.compile(r"\b(program(e|ar|acao)|codigo|script|bug|depur\w*|debug\w*|"
                           r"corrij\w*|conserta\w*|analis\w*|investig\w*|planej\w*|refator\w*|"
@@ -139,18 +140,18 @@ PEDE_RAPIDO = re.compile(r"^(oi|ola|bom dia|boa tarde|boa noite|quanto e|quanto 
                          r"pesquis[ae]\w*|toqu?[ae]\w*)\b|\bhaiku\b")
 ESFORCOS = {"low": "baixo", "medium": "médio", "high": "alto", "xhigh": "extra alto",
             "max": "máximo"}
-# A ordem importa: "extra alto" precisa ser testado antes de "alto".
+# Order matters: "extra alto" must be tested before "alto".
 PALAVRAS_ESFORCO = (("xhigh", r"extra alto|muito alto|x ?high"), ("max", r"maximo|max"),
                     ("high", r"alto|high"), ("medium", r"medio|medium|normal"),
                     ("low", r"baixo|minimo|low|leve"), ("auto", r"automatico|auto|padrao"))
-# Se a fala só tiver estas palavras, é um comando de ajuste e não vai para o Claude.
+# If the utterance has only these words, it is an adjustment command and does not go to Claude.
 SO_AJUSTE = set("""mude muda mudar troque troca trocar coloque coloca colocar bote bota use usa
     usar defina define deixe deixa ajuste ajusta altere altera aumente aumenta aumentar diminua
     diminui diminuir reduza reduz reduzir volte volta voltar o a de do da seu para pra no na em
     com um pouco mais menos nivel esforco modo agora ai por favor quero queria que voce
     pode poderia qual e esta atual extra muito alto high x xhigh maximo max medio medium normal
     baixo minimo low leve automatico auto padrao""".split()) | set(config.NOMES)
-# Como o Whisper costuma escrever os nomes dos modelos ditos em português.
+# How Whisper tends to write the model names spoken in Portuguese.
 APELIDOS = (
     ("haiku", re.compile(r"\b([hr]{0,2}a[iy] ?[ouiy]? ?[ck]u|[hr]?ai ?k[oa]i?|haico|"
                          r"high ?[ck]u|hi ?ku|reiku|heiku)\b")),
@@ -160,13 +161,13 @@ APELIDOS = (
 MODELOS = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
 SO_MODELO = set("""haiku sonnet opus modelo modelos usando usa esta voce qual automatico pro
     ao pelo esse este entao""".split())
-LIMITE_CONTEXTO = 40000           # tokens; acima disso a sessão recomeça do zero
+LIMITE_CONTEXTO = 40000           # tokens; above this the session starts over from scratch
 BLOCO = 1600                      # 0,1 s
-FIM_DE_FALA = 5                   # blocos de silêncio (0,5 s); aumente se cortar sua fala
-FIM_DE_FALA_EN = 20               # em inglês você pensa a frase: espera 2 s se ela parece incompleta
-FIM_DE_FALA_EN_FRASE = 7          # em inglês, frase que já termina em . ? ! corta com 0,7 s
-ADIANTAR = 3                      # com este silêncio (0,3 s) a transcrição já começa
-ESPERA_CONVERSA = 120             # segundos sem fala até encerrar
+FIM_DE_FALA = 5                   # silence blocks (0.5 s); raise it if it cuts your speech
+FIM_DE_FALA_EN = 20               # in English you think the sentence through: waits 2 s if it looks incomplete
+FIM_DE_FALA_EN_FRASE = 7          # in English, a sentence that already ends in . ? ! is cut at 0.7 s
+ADIANTAR = 3                      # with this much silence (0.3 s) the transcription already starts
+ESPERA_CONVERSA = 120             # seconds without speech until it ends
 ESPERA_CONFIRMACAO = 15
 ESPERA_SENHA = 10
 TENTATIVAS_SENHA = 3
@@ -176,9 +177,9 @@ CONFIRMACOES = {"confirmo", "sim confirmo", "eu confirmo", "confirmado"}
 _NOME = config.CHAMADOS[0]
 FRASES_PARAR = [f"pare {_NOME}", f"para {_NOME}", f"{_NOME} pare", f"{_NOME} para",
                 f"chega {_NOME}", f"{_NOME} chega", "pare", "para", "chega", _NOME, "[unk]"]
-# Só "pare <nome>" e "chega <nome>": "para" e a ordem invertida causavam cortes falsos.
+# Only "pare <name>" and "chega <name>": "para" and the reversed order caused false cuts.
 PARAR = re.compile(rf"\b(pare|chega) ({config.alternativas(config.CHAMADOS)})\b")
-# Só estas ações pedem confirmação: excluir (ou destruir) algo e mexer neste programa.
+# Only these actions ask for confirmation: deleting (or destroying) something and touching this program.
 EXCLUI = re.compile(r"""(?ix)
     (?<![\w-])(rm|rmdir|rd|del|erase|ri|clc|shred|unlink|truncate|diskpart|sdelete|
         mkfs(\.\w+)?|clear-content|clear-recyclebin|format-volume|clear-disk|
@@ -193,12 +194,12 @@ EXCLUI = re.compile(r"""(?ix)
   | \bcipher\s+/w | rmtree | os\.remove | \.unlink\( | removedirs | rmsync | unlinksync
   | \.delete\( | \]::delete | deletefile | deletedirectory
   | \bdrop\s+(table|database|schema) | \bdelete\s+from\b
-  | \s-e(nc|ncodedcommand)?\s+[a-z0-9+/=]{16,}      # comando codificado: não dá para ler
+  | \s-e(nc|ncodedcommand)?\s+[a-z0-9+/=]{16,}      # encoded command: unreadable
 """)
 DIZ_QUE_EXCLUI = re.compile(r"(?i)\b(exclu|apag|delet|remov|desinstal)\w*")
-# Descrição que declara exclusão ("sem apagar arquivos" ou "apagar o texto" não contam).
+# Description that declares deletion ("sem apagar arquivos" or "apagar o texto" do not count).
 DECLARA_EXCLUSAO = re.compile(r"(?i)^\s*(exclu|delet|desinstal)\w*")
-# Script do navegador que mira um botão ou item de excluir (a tecla Delete não conta).
+# Browser script that aims at a delete button or item (the Delete key does not count).
 CLIQUE_QUE_EXCLUI = re.compile(
     r"(?i)(get_by_\w+|locator|click)\([^\n]*?(exclu|apag|delet|remov|desinstal)")
 PROTEGIDOS = re.compile(
@@ -206,7 +207,7 @@ PROTEGIDOS = re.compile(
     r"|\\Nyx\\")
 DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
         "sábado", "domingo")
-# Frases curtas ficam gravadas em disco e tocam sem esperar o serviço de voz.
+# Short phrases are kept on disk and play without waiting for the voice service.
 DESPEDIDA = config.com_tratamento("Até mais")
 EM_ESPERA = config.com_tratamento("Vou voltar a ficar em espera")
 FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta.", "Liberado.", "Pronto.","Um momento.", "Está autorizado.", "Não vou fazer.",
@@ -215,7 +216,7 @@ FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta.", "Liberado.", "Pronto.","U
                   "Esforço extra alto.", "Esforço máximo.", "Esforço automático.",
                   "Modelo Haiku.", "Modelo Sonnet.", "Modelo Opus.", "Modelo automático.")
 PASTA_FRASES = PASTA / "frases"
-# Perguntas sobre o andamento: respondidas pelo programa, na hora e sem tokens.
+# Questions about progress: answered by the program, instantly and with no tokens.
 PEDE_SITUACAO = re.compile(
     r"\b(o que( que)?( e que)?( voce)? (esta|ta) (fazendo|acontecendo)|que que (voce )?(esta|ta) fazendo|"
     r"travou|travado|ja (terminou|acabou|fez|foi|conseguiu)|terminou|falta muito|vai demorar|"
@@ -232,15 +233,15 @@ inglês), sem markdown. Não invente
 progresso além do que está nos colchetes.
 Pedido novo de ação, ou correção do pedido em andamento: responda só PEDIDO.
 Ruído, frase sem sentido ou conversa que não é com você: responda só IGNORAR."""
-# Ordens de parar.
+# Orders to stop.
 FORTES = {"pare", "chega", "stop", "silencio", "cancela", "cancele", "calado"}
 PALAVRAS_PARAR = FORTES | {"para", "parar", "cala"}
 APOIO_PARAR = (set("ai agora por favor ja de falar pode isso a boca".split())
                | {palavra for n in config.NOMES for palavra in n.split()})
-# Como o Whisper costuma escrever o nome dito por cima da voz ("para Nyx" vira "para mix").
+# How Whisper tends to write the name said over the voice ("para Nyx" becomes "para mix").
 VARIANTES_NOME = ({palavra for n in config.NOMES for palavra in n.split()}
                   | set("onyx onix mix vix mics nyks niques claudio claude cloud nick".split()))
-JANELA_PARAR = 2.0                # segundos de áudio analisados por vez
+JANELA_PARAR = 2.0                # seconds of audio analyzed at a time
 FANTASMAS = ("amara org", "legendas pela comunidade", "inscreva se no canal")
 
 
@@ -249,22 +250,32 @@ def normalizar(texto):
     return " ".join(re.findall(r"[a-z0-9]+", sem_acento))
 
 
+def e_despedida(texto):
+    """Goodbye, even when Whisper hears the wrong name ("tchau Lix", "tchau Nix")."""
+    palavras = normalizar(texto).split()
+    if " ".join(palavras) in DESPEDIDAS:
+        return True
+    if palavras[:1] in (["tchau"], ["xau"], ["adeus"]):
+        return len(palavras) <= 2
+    return palavras[:2] == ["ate", "mais"] and len(palavras) <= 3
+
+
 def limpar_para_voz(texto):
     texto = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", texto)
     texto = re.sub(r"https?://\S+", "um link", texto)
-    # Se a própria voz dissesse o nome, poderia acionar o "pare <nome>".
+    # If the voice itself said the name, it could trigger "pare <name>".
     texto = re.sub(rf"(?i)(?<![\w-])({re.escape(config.NOME)})(?![\w-])",
                    "assistente", texto)
-    # A voz faz uma pausa longa na vírgula do vocativo ("até mais... senhor").
+    # The voice makes a long pause at the comma of the vocative ("até mais... senhor").
     if config.TRATAMENTO:
         texto = re.sub(rf"(?i),\s*({re.escape(config.TRATAMENTO)})\b", r" \1", texto)
     return re.sub(r"[*`#_|>]+", " ", texto).strip()
 
 
 class Microfone:
-    parcial = None                    # função que começa a transcrever antes do fim
-    adiantado = None                  # Future dessa transcrição, se ainda vale
-    idioma = None                     # função que devolve "pt"/"en" da última fala transcrita
+    parcial = None                    # function that starts transcribing before the end
+    adiantado = None                  # Future of that transcription, if it is still valid
+    idioma = None                     # function that returns "pt"/"en" for the last transcribed utterance
 
     def __init__(self):
         import sounddevice as sd
@@ -284,19 +295,19 @@ class Microfone:
                 pass
 
     def _frase_completa(self):
-        """A transcrição adiantada já ficou pronta e termina como frase acabada."""
+        """The early transcription is already done and ends like a finished sentence."""
         futuro = self.adiantado
         if not futuro or not futuro.done() or futuro.exception():
             return False
         return futuro.result().rstrip().endswith((".", "?", "!"))
 
     def gravar(self, espera, mudo=None, fim=None):
-        """Retorna o PCM de uma fala, ou None se ninguém falar em `espera` segundos.
+        """Returns the PCM of an utterance, or None if nobody speaks within `espera` seconds.
 
-        `mudo()` descarta o som (a própria voz tocando); `fim()` encerra a escuta
-        quando não há fala em andamento. `espera` None escuta sem prazo.
+        `mudo()` discards the sound (the voice itself playing); `fim()` ends the listening
+        when no speech is in progress. `espera` None listens with no deadline.
         """
-        with self.fila.mutex:          # descarta o que tocou antes
+        with self.fila.mutex:          # discard what played before
             self.fila.queue.clear()
         anteriores, fala = deque(maxlen=5), []
         self.adiantado = None
@@ -327,12 +338,12 @@ class Microfone:
                 fala.append(bloco)
                 silencio = 0 if com_som else silencio + 1
                 if com_som:
-                    self.adiantado = None       # você continuou: o adiantado não vale
+                    self.adiantado = None       # you kept talking: the early transcription is no longer valid
                 elif silencio == ADIANTAR and self.parcial:
                     self.adiantado = self.parcial(b"".join(fala))
                 limite = FIM_DE_FALA
                 if self.idioma and silencio >= FIM_DE_FALA and self.adiantado:
-                    try:    # a transcrição adiantada já diz se você está falando inglês
+                    try:    # the early transcription already says whether you are speaking English
                         self.adiantado.result(timeout=2)
                     except Exception:
                         pass
@@ -345,7 +356,7 @@ class Microfone:
 
 
 def preparar_dlls():
-    """DLLs da NVIDIA instaladas pelo pip."""
+    """NVIDIA DLLs installed by pip."""
     base = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
     for pasta in base.glob("*/bin"):
         os.add_dll_directory(str(pasta))
@@ -360,13 +371,13 @@ def modelo_vosk():
 
 
 class Transcritor:
-    """Whisper local. Usa a placa de vídeo e cai para a CPU se não conseguir."""
+    """Local Whisper. Uses the graphics card and falls back to the CPU if it cannot."""
 
     def __init__(self):
         self.pronto = threading.Event()
         self.trava = threading.Lock()
         self.modelo = None
-        self.idioma = "pt"            # idioma da última fala (pt ou en)
+        self.idioma = "pt"            # language of the last utterance (pt or en)
         self.fila_adiantada = ThreadPoolExecutor(max_workers=1)
         threading.Thread(target=self._carregar, daemon=True).start()
 
@@ -395,7 +406,7 @@ class Transcritor:
             self.pronto.set()
 
     def _idioma(self, audio):
-        """pt ou en. Fala curta ou duvidosa fica em português."""
+        """pt or en. Short or doubtful speech stays Portuguese."""
         try:
             _, _, todas = self.modelo.detect_language(audio)
             prob = dict(todas)
@@ -426,25 +437,25 @@ class Transcritor:
 
 
 class Voz:
-    """Fala o texto em blocos: a primeira frase logo, o que acumular depois vai junto.
+    """Speaks the text in blocks: the first sentence right away, whatever piles up later goes together.
 
-    Juntar frases mantém a entonação natural e evita pausas entre elas.
+    Joining sentences keeps the intonation natural and avoids pauses between them.
     """
 
     def __init__(self):
         self.textos = asyncio.Queue()
         self.audios = asyncio.Queue(maxsize=1)
-        self.geracao = 0              # muda quando mandam calar
+        self.geracao = 0              # changes when told to be quiet
         self.fim_da_fala = None
-        self.modo = None              # "en": só inglês, até o usuário pedir português
-        self.usuario_en = False       # a última fala do usuário foi em inglês
+        self.modo = None              # "en": English only, until the user asks for Portuguese
+        self.usuario_en = False       # the user's last utterance was in English
         self.dizendo = ""
-        self.ditos = deque(maxlen=4)  # (fim, texto) das falas recém-tocadas
+        self.ditos = deque(maxlen=4)  # (end, text) of the utterances just played
         self.tarefas = [asyncio.create_task(self._sintetizador()),
                         asyncio.create_task(self._tocador())]
 
     def idioma_da_frase(self, frase):
-        """Idioma da voz para esta frase: inglês de verdade sai com fonemas ingleses."""
+        """Voice language for this sentence: real English comes out with English phonemes."""
         if self.modo == "en" or eh_ingles(frase):
             return "en-us"
         if self.usuario_en and not tem_cara_de_portugues(frase):
@@ -460,16 +471,16 @@ class Voz:
         self.textos.put_nowait((self.geracao, texto))
 
     def dito_recente(self):
-        """O que a voz está dizendo ou acabou de dizer (para ignorar o próprio eco)."""
+        """What the voice is saying or has just said (to ignore its own echo)."""
         limite = time.time() - JANELA_PARAR - 0.5
         return " ".join([t for fim, t in self.ditos if fim > limite] + [self.dizendo])
 
     def tocando(self):
-        """Há som da própria voz saindo agora (ou acabou de sair)?"""
+        """Is the voice's own sound coming out now (or did it just come out)?"""
         return bool(self.dizendo) or bool(self.ditos and time.time() - self.ditos[-1][0] < 0.4)
 
     def calar(self):
-        """Para o som atual e descarta tudo o que estava na fila."""
+        """Stops the current sound and discards everything that was in the queue."""
         self.geracao += 1
 
     async def _gravar(self, texto, destino):
@@ -497,7 +508,7 @@ class Voz:
         return None
 
     def _pronta(self, texto):
-        """Caminho em disco se for uma frase pronta, senão None."""
+        """Path on disk if it is a ready-made phrase, otherwise None."""
         for frase in FRASES_PRONTAS:
             if normalizar(frase) == normalizar(texto):
                 return PASTA_FRASES / f"{NOME_VOZ}-{normalizar(frase).replace(' ', '-')}.mp3"
@@ -513,22 +524,22 @@ class Voz:
     async def _sintetizador(self):
         while True:
             itens = [await self.textos.get()]
-            # Blocos curtos: geram rápido e não travam a voz em respostas longas.
+            # Short blocks: they generate fast and do not stall the voice on long answers.
             while not self.textos.empty() and sum(len(t) for _, t in itens) < 250:
                 itens.append(self.textos.get_nowait())
             texto = " ".join(t for g, t in itens if g == self.geracao)
-            audio = None              # arquivo de frase pronta, ou Fluxo
+            audio = None              # ready-made phrase file, or Fluxo
             inicio = time.time()
             if texto:
                 pronta = self._pronta(texto)
                 if pronta and pronta.exists():
                     audio = pronta
                 else:
-                    # Mista: só o que sai em inglês usa a Kokoro.
+                    # Mixed: only what comes out in English uses Kokoro.
                     local = KOKORO or (KOKORO_CARREGAR and self.idioma_da_frase(texto) == "en-us")
                     fluxo = (FluxoKokoro(texto, self.idioma_da_frase) if local
                              else Fluxo(texto, voz_do(texto), VELOCIDADE))
-                    # Se mandarem calar, abandona a geração em vez de esperar o serviço.
+                    # If told to be quiet, abandons the generation instead of waiting for the service.
                     while not fluxo.chegou.is_set() and itens[-1][0] == self.geracao:
                         await asyncio.sleep(0.02)
                     if local and not fluxo.ok and itens[-1][0] == self.geracao:
@@ -577,18 +588,18 @@ class Voz:
 
     async def terminar(self):
         await self.textos.join()
-        await asyncio.sleep(0.3)      # deixa o eco sumir
+        await asyncio.sleep(0.3)      # lets the echo die out
 
 
 def e_ordem_de_parar(texto):
-    """A fala inteira é uma ordem para parar? ("pare", "chega, Nyx", "para aí")."""
+    """Is the whole utterance an order to stop? ("pare", "chega, Nyx", "para ai")."""
     palavras = normalizar(texto).split()
     return (0 < len(palavras) <= 5 and set(palavras) <= PALAVRAS_PARAR | APOIO_PARAR
             and bool(set(palavras) & PALAVRAS_PARAR))
 
 
 def e_pare(texto):
-    """Só "pare" ou "parar" encerram a entrevista; "chega" e "para" o Whisper entende mal."""
+    """Only "pare" or "parar" end the interview; Whisper misunderstands "chega" and "para"."""
     return bool({"pare", "parar"} & set(normalizar(texto).split()))
 
 
@@ -598,11 +609,11 @@ def mandou_parar(ouvido, dito):
     ditas = set(normalizar(dito).split())
     if FORTES & set(palavras) - ditas:
         return True
-    for palavra in palavras:      # grudado: "paramix"
+    for palavra in palavras:      # stuck together: "paramix"
         if palavra[:4] in ("para", "pare") and palavra[4:] in VARIANTES_NOME:
             return True
     for posicao, palavra in enumerate(palavras):
-        # "para" é comum demais: só vale sozinha ou seguida de "claude", "aí", "agora".
+        # "para" is too common: it only counts alone or followed by "claude", "ai", "agora".
         if palavra in ("para", "parar") and (
                 len(palavras) == 1
                 or palavras[posicao + 1:posicao + 2] in [["ai"], ["agora"], *([n] for n in VARIANTES_NOME)]):
@@ -612,10 +623,10 @@ def mandou_parar(ouvido, dito):
 
 
 class Interruptor:
-    """Enquanto o Claude fala ou trabalha, espera uma ordem de parar ou Ctrl+Alt+X.
+    """While Claude speaks or works, waits for an order to stop or Ctrl+Alt+X.
 
-    Dois ouvidos: o Vosk ("pare Nyx", imediato) e o Whisper, que transcreve os
-    últimos segundos e ignora as palavras que a própria voz está dizendo.
+    Two ears: Vosk ("pare Nyx", immediate) and Whisper, which transcribes the
+    last seconds and ignores the words the voice itself is saying.
     """
 
     def __init__(self, mic=None, transcritor=None, voz=None):
@@ -627,7 +638,7 @@ class Interruptor:
         self.recentes = deque(maxlen=int(JANELA_PARAR * TAXA / BLOCO))
         self.ativo = threading.Event()
         self.disparou = threading.Event()
-        self.ouvido_parar = ""        # última fala que mandou parar (a entrevista só encerra com "pare")
+        self.ouvido_parar = ""        # last utterance that ordered a stop (the interview only ends with "pare")
         self.reiniciar = False
         if mic:
             mic.copia = self.fila
@@ -674,7 +685,9 @@ class Interruptor:
                 self.rec.Reset()
                 self.recentes.clear()
                 self.reiniciar = False
-            if all(tecla(k) & 0x8000 for k in (0x11, 0x12, 0x58)):
+            if estado.comando("parar"):          # click on the face while it speaks
+                self._disparar("mouse")
+            elif all(tecla(k) & 0x8000 for k in (0x11, 0x12, 0x58)):
                 self._disparar("atalho")
             elif bloco:
                 self.recentes.append(bloco)
@@ -682,13 +695,13 @@ class Interruptor:
                     self._disparar("voz")
 
     def conferir(self, pcm, dito):
-        """True se o trecho de áudio contém uma ordem de parar."""
+        """True if the audio stretch contains an order to stop."""
         ouvido = self.transcritor.texto(pcm, rapido=True)
         if ouvido and mandou_parar(ouvido, dito):
             logging.info("Ouvi %r por cima da fala", ouvido)
             self.ouvido_parar = ouvido
             return True
-        if ouvido:                      # para descobrir por que um "pare" não pegou
+        if ouvido:                      # to find out why a "pare" was not picked up
             logging.info("Por cima ouvi %r (não é ordem de parar)", ouvido)
             marcar("ouvido_por_cima", texto=ouvido[:120])
         return False
@@ -701,7 +714,7 @@ class Interruptor:
             blocos = list(self.recentes)
             if len(blocos) < 4:
                 continue
-            # Só gasta placa de vídeo se houve som nesse trecho.
+            # Only uses the graphics card if there was sound in this stretch.
             if max(max(array.array("h", b), default=0) for b in blocos) < VOLUME_MINIMO * 4:
                 continue
             try:
@@ -723,7 +736,7 @@ def touches_protected_file(tool_input):
 
 
 def motivo_confirmacao(ferramenta, dados):
-    """Retorna "excluir", "programa" ou None quando a ação está liberada."""
+    """Returns "excluir", "programa" or None when the action is allowed."""
     comando = str(dados.get("command", ""))
     if comando:
         if (EXCLUI.search(comando)
@@ -755,14 +768,14 @@ def motivo_confirmacao(ferramenta, dados):
                    and alvo.exists() and alvo.stat().st_size > 0)
         if esvazia or dados.get("edit_mode") == "delete":
             return "excluir"
-        # Sem isto, um texto malicioso poderia mandar remover a própria confirmação.
+        # Without this, malicious text could order removal of the confirmation itself.
         if alvo.is_relative_to(PASTA) and alvo.suffix.lower() in (".py", ".md", ".pth", ".cmd"):
             return "programa"
     return None
 
 
 def descrever(ferramenta, dados, motivo, acao_falada=None):
-    """Pedido de confirmação em linguagem natural. O comando completo fica só no log."""
+    """Confirmation request in natural language. The full command stays only in the log."""
     porque = {"excluir": "isto vai excluir algo",
               "celular": "isto pode enviar, pagar ou instalar algo no celular",
               "conector": "este conector pede confirmação",
@@ -793,7 +806,7 @@ def pergunta_situacao(texto):
 
 
 def atividade_de(ferramenta, dados):
-    """O que a ferramenta está fazendo, em palavras para falar."""
+    """What the tool is doing, in words to speak."""
     if dados.get("command"):
         frase = str(dados.get("description") or "rodando um comando")
     elif ferramenta == "mcp__email__gmail":
@@ -821,12 +834,12 @@ def atividade_de(ferramenta, dados):
 
 
 def pede_modo_jogo(texto):
-    """Só a ordem direta: "modo jogo", "ativa o modo jogo", "entrar no modo gamer"."""
+    """Only the direct order: "modo jogo", "ativa o modo jogo", "entrar no modo gamer"."""
     return bool(PEDE_MODO_JOGO.fullmatch(normalizar(texto)))
 
 
 def com_data(texto, nota=""):
-    """Informa data e hora junto do pedido, para o Claude não precisar de ferramenta."""
+    """Adds date and time to the request, so Claude does not need a tool."""
     agora = datetime.now()
     return (f"[Agora: {DIAS[agora.weekday()]}, {agora:%d/%m/%Y %H:%M}. {nota}"
             f"Informação automática.]\n{texto}")
@@ -842,21 +855,21 @@ def escolher_nivel(texto, anterior):
         return "DIFICIL"
     if PEDE_RAPIDO.search(pedido):
         return "RAPIDO"
-    # "Faz isso", "tente de novo": continua a tarefa difícil.
+    # "Faz isso", "tente de novo": continues the hard task.
     if anterior in ("DIFICIL", "MAXIMO") and len(pedido.split()) <= 6:
         return anterior
     return "NORMAL"
 
 
 def nomes_de_modelo(pedido):
-    """Troca as variações faladas pelo nome certo. Recebe texto já normalizado."""
+    """Replaces the spoken variants with the right name. Receives already normalized text."""
     for nome, padrao in APELIDOS:
         pedido = padrao.sub(nome, pedido)
     return pedido
 
 
 def pedido_de_modelo(texto):
-    """Retorna (modelo, "auto", "qual" ou None, se a fala é só esse ajuste)."""
+    """Returns (model, "auto", "qual" or None, whether the utterance is only this adjustment)."""
     pedido = nomes_de_modelo(normalizar(texto))
     palavras = set(pedido.split())
     so_ajuste = palavras <= SO_AJUSTE | SO_MODELO
@@ -872,14 +885,14 @@ def pedido_de_modelo(texto):
 
 
 def pedido_de_esforco(texto, atual):
-    """Retorna (esforço ou None, se a fala é só o ajuste). "auto" volta à escolha automática."""
+    """Returns (effort or None, whether the utterance is only the adjustment). "auto" goes back to automatic choice."""
     pedido = nomes_de_modelo(normalizar(texto))
     palavras = pedido.split()
     if "esforco" not in palavras:
         return None, False
     so_ajuste = set(palavras) <= SO_AJUSTE | SO_MODELO
     depois = pedido[pedido.index("esforco"):]
-    # Em frases com tarefa, o nível tem de vir junto da palavra "esforço".
+    # In sentences with a task, the level must come together with the word "esforço".
     onde = pedido if so_ajuste else depois[:30]
     for nivel, padrao in PALAVRAS_ESFORCO:
         if re.search(rf"\b({padrao})\b", onde):
@@ -900,7 +913,7 @@ def pergunta_de_tokens(texto):
     pedido = normalizar(texto)
     if re.search(r"\b(notepad|bloco de notas|arquivo|escrev\w*|escrit\w*|coloc\w*|coloqu\w*|"
                  r"anot\w*|salv\w*|digit\w*|copi\w*|cole)\b", pedido):
-        return False              # é uma ação: o Claude precisa receber o pedido
+        return False              # and it is an action: Claude needs to receive the request
     return bool(re.search(r"\b(tokens?|toquens?|tokes|tolkens?|toukens?)\b", pedido)
                 and re.search(r"\b(quant\w*|gast\w*|consum\w*|usou|usei|usad\w*|total)\b", pedido))
 
@@ -936,7 +949,7 @@ def frase_de_tokens(uso, por_modelo=False):
 
 
 def resposta_local(texto):
-    """Responde o que não precisa do Claude (zero tokens). None se precisar."""
+    """Answers what does not need Claude (zero tokens). None if it does."""
     pedido = normalizar(texto)
     agora = datetime.now()
     if pedido in ("que horas sao", "que horas sao agora", "me diga as horas", "que hora e"):
@@ -957,33 +970,33 @@ class Conversa:
         self.negado = False
         self.nivel = "NORMAL"
         self.aplicado = NIVEIS["NORMAL"]
-        self.esforco_fixo = None      # escolhido por voz; vale até o fim da conversa
+        self.esforco_fixo = None      # chosen by voice; lasts until the end of the conversation
         self.modelo_fixo = None
-        self.locais = []              # respostas dadas sem o Claude, ainda não contadas a ele
-        self.terminal = Terminal()    # um só PowerShell para a conversa inteira
-        self.mensagens = Mensagens()  # WhatsApp/Teams/Facebook; um navegador por conversa
+        self.locais = []              # answers given without Claude, not yet reported to it
+        self.terminal = Terminal()    # a single PowerShell for the whole conversation
+        self.mensagens = Mensagens()  # WhatsApp/Teams/Facebook; one browser per conversation
         self.email = Gmail()          # IMAP/SMTP; the app password is only decrypted here
-        self.uso_sessao = {}          # acumulado da sessão atual do Claude
-        self.uso_anterior = {}        # de sessões já trocadas nesta conversa
+        self.uso_sessao = {}          # accumulated in the current Claude session
+        self.uso_anterior = {}        # from sessions already swapped in this conversation
         self.uso_atendente = {}
-        self.confirmar = set()        # conectores extras que pedem confirmação
-        self.atendente = None         # sessão leve que conversa enquanto há pedido rodando
-        self.tarefa = None            # pedido em andamento
+        self.confirmar = set()        # extra connectors that ask for confirmation
+        self.atendente = None         # light session that chats while a request is running
+        self.tarefa = None            # request in progress
         self.pedido, self.pedido_inicio = "", 0.0
         self.atividade, self.atividade_desde = "pensando", 0.0
-        self.pedidos = []             # pedidos feitos durante outro, na ordem
-        self.confirmacao = None       # (Future, hora) enquanto espera o "confirmo"
+        self.pedidos = []             # requests made during another one, in order
+        self.confirmacao = None       # (Future, time) while waiting for the "confirmo"
         self.fim_ultima = 0.0
-        self.saudar = None            # quem toca a saudação; None = este processo
+        self.saudar = None            # who plays the greeting; None = this process
 
     def uso_total(self):
         return somar_uso(self.uso_anterior, self.uso_sessao, self.uso_atendente)
 
     def nota_de_voz(self, pedido=""):
-        """Avisa o Claude quando o usuário pede para falar só em inglês (e quando volta)."""
+        """Tells Claude when the user asks to speak English only (and when they go back)."""
         pedido = normalizar(pedido)
         if re.match(r"(como|qual|o que|quem|quando|onde|por que|porque|que )", pedido):
-            pedido = ""          # pergunta sobre idiomas não troca o modo
+            pedido = ""          # a question about languages does not switch the mode
         if PEDE_PORTUGUES.search(pedido):
             self.voz.modo = None
         elif PEDE_INGLES.search(pedido):
@@ -994,7 +1007,7 @@ class Conversa:
         return ""
 
     def recado(self, pergunta):
-        """O que o Claude não viu: respostas dadas pelo programa e o uso de tokens."""
+        """What Claude did not see: answers given by the program and token usage."""
         notas, self.locais = self.locais, []
         if re.search(r"\bto(u|l)?(k|qu)\w*", normalizar(pergunta)):
             notas = notas + [frase_de_tokens(self.uso_total())]
@@ -1003,7 +1016,7 @@ class Conversa:
         return "\n[O programa já disse ao usuário: " + " ".join(notas[-4:]) + "]"
 
     def comando_de_ajuste(self, texto):
-        """Troca de modelo e/ou esforço por voz. None se a fala não for só isso."""
+        """Model and/or effort switch by voice. None if the utterance is not only that."""
         modelo, so_modelo = pedido_de_modelo(texto)
         partes = []
         if so_modelo and modelo == "qual":
@@ -1018,7 +1031,7 @@ class Conversa:
         return " ".join(partes) or None
 
     def comando_de_esforco(self, texto):
-        """Trata "mude o esforço para alto". Retorna a resposta, ou None se não for isso."""
+        """Handles "mude o esforço para alto". Returns the answer, or None if it is not that."""
         esforco, so_ajuste = pedido_de_esforco(texto, self.esforco_fixo or self.aplicado[1])
         if not so_ajuste:
             return None
@@ -1030,11 +1043,11 @@ class Conversa:
         return f"Esforço {ESFORCOS[esforco]}."
 
     async def ajustar(self, cliente, texto):
-        """Troca modelo e esforço conforme o pedido."""
+        """Switches model and effort as requested."""
         nivel = escolher_nivel(texto, self.nivel)
         modelo, esforco = NIVEIS[nivel]
         self.nivel = nivel
-        # Pedido na própria frase vale só para ela; senão, o fixado por voz.
+        # A request inside the sentence itself applies only to it; otherwise, the one set by voice.
         no_pedido = pedido_de_esforco(texto, esforco)[0]
         if no_pedido == "auto":
             no_pedido = None
@@ -1051,7 +1064,7 @@ class Conversa:
             return
         try:
             await cliente.set_model(modelo)
-            # O SDK não expõe a troca de esforço; usa o comando de controle do CLI.
+            # The SDK does not expose the effort switch; uses the CLI control command.
             await cliente._query._send_control_request(
                 {"subtype": "apply_flag_settings", "settings": {"effortLevel": esforco}})
             self.aplicado = (modelo, esforco)
@@ -1062,12 +1075,12 @@ class Conversa:
             logging.warning("Não troquei modelo ou esforço: %r", erro)
 
     async def ouvir(self, espera, ocupado=False):
-        if ocupado:                   # sem bipe; ignora a própria voz; para se o pedido acabar
+        if ocupado:                   # no beep; ignores its own voice; stops if the request ends
             tarefa = self.tarefa
             pcm = await asyncio.to_thread(self.mic.gravar, None, mudo=self.voz.tocando,
                                           fim=tarefa.done)
         else:
-            winsound.Beep(880, 120)   # sinal de "pode falar"
+            winsound.Beep(880, 120)   # "you may speak" signal
             pcm = await asyncio.to_thread(self.mic.gravar, espera)
         if pcm is None:
             return None
@@ -1086,7 +1099,7 @@ class Conversa:
         return texto
 
     async def ouvir_confirmacao(self):
-        """Espera a próxima fala, entregue pelo laço principal. None se o prazo acabar."""
+        """Waits for the next utterance, delivered by the main loop. None if the deadline passes."""
         resposta = asyncio.get_running_loop().create_future()
         winsound.Beep(880, 120)
         self.confirmacao = (resposta, time.time())
@@ -1107,7 +1120,7 @@ class Conversa:
         return {}
 
     async def autorizar(self, entrada, id_uso, contexto):
-        """Roda antes de TODA ferramenta. Só pergunta quando há exclusão."""
+        """Runs before EVERY tool. Only asks when there is a deletion."""
         ferramenta, dados = entrada["tool_name"], entrada.get("tool_input", {})
         marcar("ferramenta_pedida", nome=ferramenta, entrada=str(dados)[:200])
         acao_falada = None
@@ -1116,14 +1129,14 @@ class Conversa:
             motivo = "conector"
             acao_falada = f"usar {partes[2].replace('_', ' ')} do conector {partes[1]}"
         elif ferramenta == "mcp__celular__celular":
-            try:                      # lê a tela para julgar o item que será tocado
+            try:                      # reads the screen to judge the item that will be tapped
                 await self.celular.preparar(dados)
             except Exception as erro:
                 logging.warning("Não li a tela do celular: %r", erro)
             motivo = self.celular.motivo(dados)
             acao_falada = self.celular.descrever(dados) if motivo else None
         elif servico_da_ferramenta(ferramenta):
-            # Ler é livre; enviar repete destinatário e texto e espera o "confirmo".
+            # Reading is free; sending repeats the recipient and text and waits for "confirmo".
             motivo = "mensagem" if dados.get("acao") == "enviar" else None
             acao_falada = descrever_envio(ferramenta, dados) if motivo else None
         elif ferramenta == "mcp__email__gmail":
@@ -1140,7 +1153,7 @@ class Conversa:
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": "Arquivo protegido: guarda uma senha ou sessão."}}
-        if self.interruptor.disparou.is_set():      # depois do "pare" nada mais roda
+        if self.interruptor.disparou.is_set():      # after "pare" nothing else runs
             return {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": "O usuário mandou parar."}}
@@ -1157,7 +1170,7 @@ class Conversa:
                     self.voz.falar(descrever(ferramenta, dados, motivo, acao_falada)
                                    + ". Posso fazer? Diga confirmo.")
                     await self.voz.terminar()
-                if not parou.is_set():          # interromper o pedido é negar
+                if not parou.is_set():          # interrupt the request and deny
                     self.interruptor.desligar()
                     marcar("confirmacao_inicio")
                     self.anotar("esperando você dizer confirmo")
@@ -1167,7 +1180,7 @@ class Conversa:
                     permitido = normalizar(resposta or "") in CONFIRMACOES
                     self.interruptor.ligar()
                     self.voz.falar("Está autorizado." if permitido else "Não vou fazer.")
-                    # "Não vou fazer" já encerra o assunto: cala o resto da resposta.
+                    # "Não vou fazer" already closes the subject: silences the rest of the answer.
                     self.negado = not permitido
                 logging.info("%s: %s", ferramenta, "autorizado" if permitido else "negado")
         return {"hookSpecificOutput": {
@@ -1180,7 +1193,7 @@ class Conversa:
         self.navegador = Navegador()
         self.celular = Celular()
         if CONHECER:
-            # Entrevista: sem terminal, navegador nem arquivos; só a ferramenta de anotar.
+            # Interview: no terminal, browser or files; only the note-taking tool.
             return ClaudeAgentOptions(
                 model=NIVEIS["NORMAL"][0],
                 effort=NIVEIS["NORMAL"][1],
@@ -1207,21 +1220,21 @@ class Conversa:
             model=NIVEIS["NORMAL"][0],
             effort=NIVEIS["NORMAL"][1],
             cwd=str(Path.home()),
-            # Instruções próprias no lugar das do Claude Code, e só as ferramentas usadas.
+            # Own instructions in place of Claude Code's, and only the tools in use.
             system_prompt=(PASTA / "voz_regras.md").read_text(encoding="utf-8")
                           .replace("{PASTA}", str(PASTA))
                           .replace("{IDENTIDADE}", config.identidade())
                           .replace("{SOBRE_MIM}", perfil.para_a_conversa()),
             tools=["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"],
             skills=[],
-            # A conversa não é gravada em disco: encerrou, sumiu.
+            # The conversation is not saved to disk: when it ends, it is gone.
             extra_args={"no-session-persistence": None},
-            setting_sources=[],       # sem plugins nem permissões salvas
+            setting_sources=[],       # no plugins or saved permissions
             strict_mcp_config=True,
             mcp_servers={"nav": self.navegador.servidor(), "ps": self.terminal.servidor(),
                          "steam": steam.servidor(), "web": web.servidor(),
                          "celular": self.celular.servidor(), **extras},
-            # Carrega as ferramentas de uma vez: evita uma ida extra antes de usá-las.
+            # Loads the tools at once: avoids an extra round trip before using them.
             env={"ENABLE_TOOL_SEARCH": "false",
                  "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
                  "BASH_MAX_OUTPUT_LENGTH": "6000",
@@ -1281,14 +1294,14 @@ class Conversa:
                 elif evento.get("type") == "content_block_start":
                     tipo = evento["content_block"].get("type")
                     marcar("bloco", tipo=tipo)
-                    # Vai agir no PC e ainda não disse nada: avisa que ouviu.
+                    # It will act on the PC and has not said anything yet: says it heard.
                     if tipo == "tool_use" and not falou:
                         self.voz.falar("One moment." if self.transcritor.idioma == "en" or self.voz.modo == "en"
                                        else "Um momento.")
                         falou = True
                 if evento.get("type") == "content_block_delta":
                     pendente += evento["delta"].get("text", "")
-                    # Fala cada frase assim que ela fica completa.
+                    # Speaks each sentence as soon as it is complete.
                     partes = re.split(r"(?<=[.!?])\s+|\n+", pendente)
                     pendente = partes.pop()
                     if not comecou and not partes:
@@ -1337,7 +1350,7 @@ class Conversa:
         return bool(self.tarefa and not self.tarefa.done())
 
     def iniciar(self, cliente, pedido):
-        """Entrega o pedido ao agente e volta a ouvir sem esperar."""
+        """Hands the request to the agent and goes back to listening without waiting."""
         self.pedido, self.pedido_inicio = pedido, time.time()
         self.anotar("pensando")
         self.tarefa = asyncio.create_task(self.responder(cliente, pedido))
@@ -1350,10 +1363,10 @@ class Conversa:
                 f"Agora: {self.atividade}, há {int(agora - self.atividade_desde)} segundos.")
 
     async def concluir(self, cliente):
-        """Fecha o pedido que terminou e começa o próximo da fila."""
+        """Closes the request that finished and starts the next one in the queue."""
         if not (self.tarefa and self.tarefa.done()):
             return cliente
-        self.tarefa.result()          # erro do pedido sobe para o tratamento geral
+        self.tarefa.result()          # a request error goes up to the general handler
         self.tarefa = None
         if self.interruptor.disparou.is_set():
             self.pedidos.clear()
@@ -1385,7 +1398,7 @@ class Conversa:
         return resposta.strip()
 
     async def atender(self, texto):
-        """Conversa que chegou no meio de um pedido e não é comando conhecido."""
+        """Chat that arrived in the middle of a request and is not a known command."""
         try:
             resposta = await asyncio.wait_for(self._perguntar_atendente(texto), 30)
         except Exception as erro:
@@ -1419,7 +1432,7 @@ class Conversa:
             if KOKORO_CARREGAR:
                 await asyncio.to_thread(kokoro_voz.carregar)
             config.gravar_voz(motor)
-            await self.voz.preparar()                  # frases prontas na voz nova
+            await self.voz.preparar()                  # ready-made phrases in the new voice
         except Exception:
             logging.exception("Não troquei a voz")
             aplicar_motor(antes)
@@ -1439,14 +1452,14 @@ class Conversa:
         return self.comando_de_ajuste(texto) or resposta_local(texto)
 
     async def durante_tarefa(self, texto):
-        """Trata uma fala ouvida com um pedido rodando. True encerra a conversa."""
-        despedida = normalizar(texto) in DESPEDIDAS
+        """Handles an utterance heard while a request is running. True ends the conversation."""
+        despedida = e_despedida(texto)
         espera = self.confirmacao
         if espera and not espera[0].done() and self.fim_ultima >= espera[1]:
             if pergunta_situacao(texto):
                 self.voz.falar("Estou esperando você dizer confirmo.")
                 return False
-            espera[0].set_result(texto)         # só "confirmo" libera
+            espera[0].set_result(texto)         # only "confirmo" releases
             if not (despedida or e_ordem_de_parar(texto)):
                 return False
         if despedida or e_ordem_de_parar(texto):
@@ -1468,7 +1481,7 @@ class Conversa:
         return False
 
     async def pedir_senha(self):
-        """Libera a conversa só com a senha. O que é dito aqui não vai ao Claude nem ao log."""
+        """Opens the conversation only with the password. What is said here goes neither to Claude nor to the log."""
         if not senha.configurada():
             return True
         aviso = "Diga a senha."
@@ -1494,10 +1507,10 @@ class Conversa:
 
     async def rodar(self):
         preparo = asyncio.create_task(self.voz.preparar())
-        # Conecta enquanto a saudação toca.
+        # Connects while the greeting plays.
         saudacao = asyncio.create_task(asyncio.to_thread(
             self.saudar or (lambda: tocar(RESPOSTA))))
-        # Na entrevista não há terminal nem mensagens: nada para aquecer.
+        # In the interview there is no terminal or messaging: nothing to warm up.
         aquecer = asyncio.create_task(asyncio.sleep(0) if CONHECER
                                       else self.terminal.executar("$null"))
         aquecer_mensagens = asyncio.create_task(asyncio.sleep(0) if CONHECER
@@ -1518,13 +1531,13 @@ class Conversa:
                     ultima_fala = time.time()
                 if (CONHECER and not self.ocupado() and self.interruptor.disparou.is_set()
                         and e_pare(self.interruptor.ouvido_parar)):
-                    # "pare" por cima da fala: na entrevista isso encerra de vez.
+                    # "pare" over the speech: in the interview this ends it for good.
                     self.voz.falar(FIM_ENTREVISTA)
                     break
                 if self.ocupado():
                     texto = await self.ouvir(None, ocupado=True)
                 else:
-                    # Ruído sem palavras não renova o prazo da conversa.
+                    # Noise without words does not renew the conversation deadline.
                     resta = ESPERA_CONVERSA - (time.time() - ultima_fala)
                     texto = await self.ouvir(resta) if resta > 0 else None
                     if texto is None:
@@ -1545,13 +1558,14 @@ class Conversa:
                         break
                     logging.info("Ordem de parar sem nada em andamento")
                     continue
-                if normalizar(texto) in DESPEDIDAS:
+                if e_despedida(texto):
                     self.voz.falar(DESPEDIDA)
                     break
                 motor = pedido_de_voz(texto)
                 if motor:
                     local = await self.trocar_voz(motor)
                 elif pede_modo_jogo(texto):
+                    estado.definir("trabalhando", "jogo")     # gamepad on the face
                     local = await asyncio.to_thread(modo_jogo.ativar)
                 else:
                     local = self.resposta_sem_claude(texto)
@@ -1578,7 +1592,7 @@ class Conversa:
 
 
 def precarregar():
-    """Carrega bibliotecas antes do chamado. Não abre microfone nem usa a placa de vídeo."""
+    """Loads libraries before the wake call. Does not open the microphone or use the graphics card."""
     preparar_dlls()
     import av, claude_agent_sdk, edge_tts, faster_whisper, numpy, sounddevice  # noqa: F401
     modelo_vosk()
@@ -1604,17 +1618,17 @@ async def principal(saudar=None):
 
 if __name__ == "__main__":
     saudar = None
-    if "--espera" in sys.argv:        # aberto antes do chamado pelo nyx.py
+    if "--espera" in sys.argv:        # opened by nyx.py before the wake call
         precarregar()
         if sys.stdin.readline().strip() != "ir":
-            sys.exit(0)               # o nyx.py fechou
-        saudar = sys.stdin.readline   # volta quando ele terminar de saudar
+            sys.exit(0)               # nyx.py closed
+        saudar = sys.stdin.readline   # comes back when it finishes greeting
         import sounddevice
-        sounddevice._terminate()      # relê os dispositivos: podem ter mudado na espera
+        sounddevice._terminate()      # rereads the devices: they may have changed while waiting
         sounddevice._initialize()
-    if CONHECER:                      # aberto pelo botão "Faça a Nyx te conhecer"
+    if CONHECER:                      # opened by the "Faça a Nyx te conhecer" button
         precarregar()
-        saudar = lambda: None         # sem a saudação do chamado: a entrevista abre falando
+        saudar = lambda: None         # without the wake-call greeting: the interview opens by speaking
     tempos.ativo = True
     marcar("conversa")
     logging.basicConfig(filename=PASTA / "conversa.log", filemode="w", level=logging.INFO,

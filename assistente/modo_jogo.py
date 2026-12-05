@@ -1,10 +1,10 @@
-"""Modo jogo: liga o Bluetooth se preciso e fecha o que atrapalha antes de jogar.
+"""Game mode: turns Bluetooth on if needed and closes what gets in the way before playing.
 
-Não mexe no volume nem abre a Steam.
+Does not touch the volume or open Steam.
 
-Primeiro pede para cada janela fechar (o programa pode perguntar se quer salvar e ficar
-aberto). Depois encerra à força só os programas de SEGUNDO_PLANO que já não têm janela.
-Rode com --simular para só ver o que seria fechado.
+First asks each window to close (the program may ask whether to save and stay open). Then
+force-ends only the SEGUNDO_PLANO programs that no longer have a window.
+Run with --simular to just see what would be closed.
 """
 import csv
 import ctypes
@@ -14,14 +14,14 @@ import sys
 import time
 from ctypes import wintypes
 
-# Nomes em minúsculas, sem ".exe".
+# Names in lowercase, without ".exe".
 NUNCA_FECHAR = {
     # Windows
     "explorer", "dwm", "textinputhost", "tabtip", "shellexperiencehost",
     "startmenuexperiencehost", "searchhost", "lockapp", "audiodg",
-    # o próprio assistente e sessões de terminal com trabalho em andamento
+    # the assistant itself and terminal sessions with work in progress
     "python", "pythonw", "claude", "windowsterminal", "powershell", "pwsh", "cmd", "conhost",
-    # o que o jogo usa
+    # what the game uses
     "steam", "steamwebhelper", "gameoverlayui", "ds4windows", "nvidia overlay", "nvcontainer",
     "speed",
 }
@@ -40,7 +40,7 @@ NOMES_FALADOS = {"chrome": "Chrome", "msedge": "Edge", "notepad": "Bloco de Nota
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 
-# Rádio do Windows (WinRT), pelo PowerShell 5.1. Sem aspas duplas: vai direto em -Command.
+# Windows radio (WinRT), through PowerShell 5.1. No double quotes: goes straight into -Command.
 SCRIPT_BLUETOOTH = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -81,7 +81,7 @@ def bluetooth(so_ver=False):
 
 
 def caminho_de(pid):
-    processo = kernel32.OpenProcess(0x1000, False, pid)     # consulta limitada
+    processo = kernel32.OpenProcess(0x1000, False, pid)     # limited query
     if not processo:
         return ""
     try:
@@ -93,7 +93,7 @@ def caminho_de(pid):
 
 
 def processos():
-    """{pid: nome} dos processos em execução."""
+    """{pid: name} of the running processes."""
     saida = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True,
                            text=True, errors="replace",
                            creationflags=subprocess.CREATE_NO_WINDOW).stdout
@@ -115,7 +115,7 @@ def tela_cheia(janela):
 
 
 def janelas():
-    """[(janela, pid, em_tela_cheia)] das janelas que o usuário vê."""
+    """[(window, pid, fullscreen)] of the windows the user sees."""
     achadas = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -124,8 +124,8 @@ def janelas():
         ctypes.windll.dwmapi.DwmGetWindowAttribute(
             wintypes.HWND(janela), 14, ctypes.byref(escondida), 4)
         if (user32.IsWindowVisible(janela) and user32.GetWindowTextLengthW(janela)
-                and not user32.GetWindow(janela, 4)             # sem dona
-                and not user32.GetWindowLongW(janela, -20) & 0x80    # não é ferramenta
+                and not user32.GetWindow(janela, 4)             # no owner
+                and not user32.GetWindowLongW(janela, -20) & 0x80    # not a tool
                 and not escondida.value):
             pid = wintypes.DWORD()
             user32.GetWindowThreadProcessId(janela, ctypes.byref(pid))
@@ -144,7 +144,7 @@ def jogo_aberto(nome, pid):
 
 
 def plano():
-    """O que fazer: janelas a fechar e processos de segundo plano a encerrar."""
+    """What to do: windows to close and background processes to end."""
     lista = processos()
     jogando = any(jogo_aberto(n, p) for p, n in lista.items() if n not in NUNCA_FECHAR)
     protegidos = NUNCA_FECHAR | (LANCADORES if jogando else set())
@@ -153,7 +153,7 @@ def plano():
         nome = lista.get(pid)
         if (not nome or pid == os.getpid() or nome in protegidos
                 or jogo_aberto(nome, pid)
-                or (cheia and nome not in SEGUNDO_PLANO)):      # provável jogo
+                or (cheia and nome not in SEGUNDO_PLANO)):      # probably a game
             continue
         pedir.append((janela, pid, nome))
     encerrar = {p: n for p, n in lista.items() if n in SEGUNDO_PLANO - protegidos}
@@ -161,7 +161,7 @@ def plano():
 
 
 def ativar(simular=False):
-    """Executa o modo jogo e devolve a frase para falar."""
+    """Runs game mode and returns the phrase to speak."""
     pedir, encerrar = plano()
     alvos = {n for _, _, n in pedir} | set(encerrar.values())
     if simular:
@@ -177,7 +177,7 @@ def ativar(simular=False):
     abertos = {pid for _, pid, _ in janelas()}
     _, restantes = plano()
     for pid in restantes:
-        if pid not in abertos:                  # quem ainda tem janela pode estar salvando
+        if pid not in abertos:                  # whoever still has a window may be saving
             subprocess.run(["taskkill", "/f", "/pid", str(pid)], capture_output=True,
                            creationflags=subprocess.CREATE_NO_WINDOW)
     time.sleep(1)

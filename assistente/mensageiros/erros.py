@@ -1,6 +1,6 @@
 class ErroConector(Exception):
-    """Erro com mensagem pensada para ser lida pelo assistente/usuário."""
+    """Error with a message meant to be read by the assistant/user."""
 
 
 class PerfilEmUso(ErroConector):
-    """Outro processo (servidor MCP, configurador, CLI) já está usando o perfil deste serviço."""
+    """Another process (MCP server, configurator, CLI) is already using this service's profile."""

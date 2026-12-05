@@ -1,6 +1,8 @@
-"""Nome do assistente e como ele chama o usuário. Altere pelo Painel do Nyx (Nome e tratamento).
+"""How the assistant addresses the user and which voice it speaks with. The assistant's name is always Nyx.
 
-Fica em %LOCALAPPDATA%\\Nyx\\config.json, fora do projeto.
+The form of address and the voice are changed in the Painel do Nyx (Tratamento e voz).
+
+Stored in %LOCALAPPDATA%\\Nyx\\config.json, outside the project.
 """
 import json
 import logging
@@ -11,15 +13,15 @@ from pathlib import Path
 
 ARQUIVO = Path(os.environ.get("NYX_CONFIG")
                or Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "config.json")
-# "Nyx" não existe no reconhecimento em português: o chamado usa uma palavra de som próximo.
+# "Nyx" does not exist in the Portuguese recognizer: the wake call uses a word that sounds close.
 PADRAO = {"nome": "Nyx", "tratamento": "senhor", "variacoes": ["nique"], "chamados": ["nique"],
           "voz": "kokoro"}
-# Motor da voz falada: kokoro (local), microsoft (online) ou mista (português na Microsoft,
-# inglês na Kokoro).
+# Engine of the spoken voice: kokoro (local), microsoft (online) or mista (Portuguese on Microsoft,
+# English on Kokoro).
 MOTORES_VOZ = ("kokoro", "microsoft", "mista")
-# Grafias que a transcrição costuma escrever para o mesmo nome.
+# Spellings the transcription tends to write for the same name.
 GRAFIAS = {"nyx": {"nix", "niks", "nics", "nicks"}, "claude": {"cloud"}}
-# Palavras-isca: dão ao reconhecimento outra opção para sons parecidos e evitam disparos.
+# Decoy words: give the recognizer another option for similar sounds and avoid false triggers.
 ISCAS_NYX = """amigo ana menina meninos minha mãe nicolas vinícius nisso não nunca ninguém nem
     nós no mais me muito mil nina nádia natália nilson miguel marcos henrique monique família
     professor doutor querida carlos pessoal tudo bom boa dia noite gente filha de que o a e eu
@@ -31,10 +33,16 @@ def sem_acento(texto):
     return " ".join(re.findall(r"[a-z0-9]+", texto))
 
 
+def _fixos():
+    """The name is mandatory and nobody changes it: what is here wins, not what is in the file."""
+    return {"nome": PADRAO["nome"], "variacoes": list(PADRAO["variacoes"]),
+            "chamados": list(PADRAO["chamados"])}
+
+
 def carregar(arquivo=ARQUIVO):
     try:
         dados = json.loads(arquivo.read_text(encoding="utf-8"))
-        return {**PADRAO, "variacoes": [], "chamados": [], **dados}
+        return {**PADRAO, **dados, **_fixos()}
     except FileNotFoundError:
         pass
     except (OSError, ValueError) as erro:
@@ -47,7 +55,7 @@ def _limpas(formas):
 
 
 def gravar_voz(motor, arquivo=ARQUIVO):
-    """Muda só a voz (kokoro, microsoft ou mista) e mantém o resto da configuração."""
+    """Changes only the voice (kokoro, microsoft or mista) and keeps the rest of the configuration."""
     if motor not in MOTORES_VOZ:
         raise ValueError(motor)
     dados = carregar(arquivo)
@@ -58,10 +66,10 @@ def gravar_voz(motor, arquivo=ARQUIVO):
 
 _dados = carregar()
 NOME = _dados["nome"].strip()
-TRATAMENTO = _dados["tratamento"].strip()      # vazio: não usa vocativo
-# Formas que o Vosk (som) pode reconhecer, em minúsculas e com acento.
+TRATAMENTO = _dados["tratamento"].strip()      # empty: no form of address
+# Forms the Vosk recognizer (sound) may hear, lowercase and with accents.
 CHAMADOS = _limpas(_dados["chamados"] or [NOME, *_dados["variacoes"]])
-# As mesmas formas como aparecem no texto transcrito, já sem acento.
+# The same forms as they appear in the transcribed text, already without accents.
 NOMES = sorted({sem_acento(f) for f in [NOME, *_dados["variacoes"], *CHAMADOS]}
                | GRAFIAS.get(NOME.lower(), set()))
 VOZ_MOTOR = str(_dados.get("voz", PADRAO["voz"])).strip().lower()
@@ -71,12 +79,12 @@ ISCAS = [i for i in ISCAS_NYX if i not in CHAMADOS] if NOME.lower() == "nyx" els
 
 
 def alternativas(formas):
-    """Trecho de expressão regular que aceita qualquer uma das formas."""
+    """Regular-expression fragment that accepts any one of the forms."""
     return "|".join(re.escape(f) for f in sorted(formas, key=len, reverse=True))
 
 
 def com_tratamento(frase):
-    """"Até mais" -> "Até mais senhor." (sem vírgula: a voz faria uma pausa longa)."""
+    """"Até mais" -> "Até mais senhor." (no comma: the voice would make a long pause)."""
     return f"{frase} {TRATAMENTO}." if TRATAMENTO else f"{frase}."
 
 

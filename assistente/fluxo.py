@@ -1,31 +1,31 @@
-"""Toca a voz da Microsoft enquanto ela chega, sem esperar o arquivo inteiro."""
+"""Plays the Microsoft voice as it arrives, without waiting for the whole file."""
 import asyncio
 import io
 import logging
 import queue
 import re
 
-TAXA_VOZ = 24000                  # Hz do áudio do edge-tts
-FATIA = TAXA_VOZ // 20 * 2        # 50 ms em bytes: intervalo para obedecer ao "pare"
+TAXA_VOZ = 24000                  # Hz of the edge-tts audio
+FATIA = TAXA_VOZ // 20 * 2        # 50 ms in bytes: interval to obey "pare"
 
-# Uma palavra só, com ponto no fim: a voz Thalita corta ("Pronto." sai como "P").
+# A single word, with a period at the end: the Thalita voice cuts it off ("Pronto." comes out as "P").
 CURTA = re.compile(r"(^|[.!?]\s+)([^\s.!?]+)\.\s*$")
 
 
 def sem_cortar(texto):
-    """Troca o ponto final de uma frase curta por exclamação, que é falada inteira."""
+    """Replaces the final period of a short sentence with an exclamation mark, which is spoken in full."""
     return CURTA.sub(r"\1\2!", texto)
 
 
-# A voz multilíngue adivinha o idioma pelo texto: estas frases, sozinhas, saem com sotaque
-# espanhol ou inglês. São gravadas depois de uma frase em português, que é recortada.
+# The multilingual voice guesses the language from the text: these phrases, alone, come out with a Spanish
+# or English accent. They are recorded after a Portuguese sentence, which is then cut out.
 AMBIGUAS = {"pronto", "liberado", "esta autorizado", "de nada", "modelo haiku",
             "modelo sonnet", "modelo opus", "modelo automatico"}
 CONTEXTO = "Não se preocupe, senhor. Então, {}."
 
 
 async def gravar_em_contexto(frase, voz, velocidade, destino):
-    """Grava em `destino` (MP3) só a `frase`, falada em contexto português."""
+    """Writes to `destino` (MP3) only the `frase`, spoken in a Portuguese context."""
     import av
     import edge_tts
     import numpy as np
@@ -49,7 +49,7 @@ async def gravar_em_contexto(frase, voz, velocidade, destino):
     inicio = int((marcas[-palavras][0] - 0.04) * TAXA_VOZ)
     fim = int((sum(marcas[-1]) + 0.18) * TAXA_VOZ)
     trecho = amostras[max(0, inicio):fim].astype(np.float32)
-    rampa = np.linspace(0, 1, TAXA_VOZ // 100)      # 10 ms, para o corte não estalar
+    rampa = np.linspace(0, 1, TAXA_VOZ // 100)      # 10 ms, so the cut does not click
     trecho[:len(rampa)] *= rampa
     trecho[-len(rampa):] *= rampa[::-1]
     silencio = np.zeros(TAXA_VOZ // 10, np.float32)
@@ -63,25 +63,25 @@ async def gravar_em_contexto(frase, voz, velocidade, destino):
             saida.mux(pacote)
 
 
-ESPERA_TENTATIVA = 1.6             # s sem som até abrir uma tentativa extra
+ESPERA_TENTATIVA = 1.6             # s without sound before opening an extra attempt
 
 
 class Fluxo:
-    """Baixa uma fala e entrega o som já decodificado, pedaço por pedaço."""
+    """Downloads an utterance and delivers the already decoded sound, piece by piece."""
 
     def __init__(self, texto, voz, velocidade):
-        self.pedacos = queue.Queue()      # PCM 16 bits mono; None marca o fim
-        self.chegou = asyncio.Event()     # há som para tocar, ou desistiu
-        self.som = asyncio.Event()        # o primeiro som chegou
+        self.pedacos = queue.Queue()      # 16-bit mono PCM; None marks the end
+        self.chegou = asyncio.Event()     # there is sound to play, or it gave up
+        self.som = asyncio.Event()        # the first sound arrived
         self.ok = False
-        self.dono = None                  # tentativa que está entregando o som
+        self.dono = None                  # attempt that is delivering the sound
         self.tarefa = asyncio.create_task(self._baixar(texto, voz, velocidade))
 
     async def _baixar(self, texto, voz, velocidade):
-        """Serviço de voz às vezes trava ou falha por ~3 s. Normal: 1º som em 0,7 s.
+        """The voice service sometimes stalls or fails for ~3 s. Normal: first sound in 0.7 s.
 
-        Se o som não chega em ESPERA_TENTATIVA, abre outra tentativa em paralelo
-        (até 3); a primeira que entregar som vence e as outras são canceladas.
+        If the sound does not arrive within ESPERA_TENTATIVA, opens another attempt in parallel
+        (up to 3); the first one to deliver sound wins and the others are cancelled.
         """
         tentativas = {}
         try:
@@ -121,7 +121,7 @@ class Fluxo:
 
         def entregar(dados):
             if self.dono not in (None, numero):
-                return                    # outra tentativa chegou antes
+                return                    # another attempt arrived first
             for pacote in decodificador.parse(dados):
                 for quadro in decodificador.decode(pacote):
                     for pronto in conversor.resample(quadro):
@@ -138,13 +138,13 @@ class Fluxo:
                     return
                 entregar(parte["data"])
         if self.dono in (None, numero):
-            entregar(b"")                 # solta o último quadro retido
+            entregar(b"")                 # releases the last held frame
         if not self.ok:
             raise RuntimeError("o serviço não mandou áudio")
 
 
 class FluxoKokoro:
-    """Mesma interface do Fluxo, com a voz local Kokoro (frase por frase)."""
+    """Same interface as Fluxo, with the local Kokoro voice (sentence by sentence)."""
 
     def __init__(self, texto, lang):
         self.pedacos = queue.Queue()
@@ -172,7 +172,7 @@ class FluxoKokoro:
 
 
 def tocar_fluxo(fluxo, parar):
-    """Toca no alto-falante padrão até acabar ou `parar()` dar True. Bloqueia."""
+    """Plays on the default speaker until it ends or `parar()` returns True. Blocks."""
     import sounddevice as sd
     with sd.RawOutputStream(samplerate=TAXA_VOZ, channels=1, dtype="int16") as saida:
         while not parar():
@@ -187,4 +187,4 @@ def tocar_fluxo(fluxo, parar):
                     break
                 saida.write(pcm[i:i + FATIA])
         if parar():
-            saida.abort()                 # sem abort, o que está no buffer ainda tocaria
+            saida.abort()                 # without abort, what is in the buffer would still play

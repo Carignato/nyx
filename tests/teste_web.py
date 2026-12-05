@@ -1,4 +1,4 @@
-"""Testa a ferramenta web. Sem argumento não gasta tokens; "real" faz um pedido ao Claude."""
+"""Tests the web tool. With no argument it spends no tokens; "real" makes a request to Claude."""
 import asyncio
 import sys
 import time

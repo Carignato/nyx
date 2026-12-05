@@ -1,6 +1,6 @@
-"""Testa a ferramenta do celular. Sem argumento não gasta tokens; "real" pede ao Claude.
+"""Tests the phone tool. With no argument it spends no tokens; "real" asks Claude.
 
-Não envia, não apaga e não digita nada: só lê, abre as Configurações e volta ao início.
+Does not send, delete or type anything: only reads, opens Settings and goes back home.
 """
 import asyncio
 import sys
@@ -23,7 +23,7 @@ XML = """<hierarchy><node bounds="[0,0][100,200]">
 
 def confirmacao():
     falso = celular.Celular()
-    assert falso.motivo({"acao": "tocar", "alvo": "Pesquisar"}) == "celular"   # sem leitura
+    assert falso.motivo({"acao": "tocar", "alvo": "Pesquisar"}) == "celular"   # no reading
     falso.tela = celular.ler_tela(XML)
     casos = {"Enviar": "celular", "25,20": "celular", "65,20": "celular",
              "Excluir conversa": "excluir", "25,50": "excluir",
@@ -57,7 +57,7 @@ async def aparelho():
     await asyncio.sleep(1.5)
     await medir("ver")
     await medir("deslizar", "cima")
-    await medir("tocar", "25,25")          # sem leitura válida: tem de recusar
+    await medir("tocar", "25,25")          # no valid reading: it must refuse
     await medir("link", "file:///sdcard/x")
     await medir("abrir", "aplicativo que nao existe zzz")
     for nome in ("youtube", "whatsapp", "câmera", "spotify"):
