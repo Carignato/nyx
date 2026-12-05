@@ -35,16 +35,24 @@ $painel = Join-Path $dist 'Nyx-Painel.exe'
     (Join-Path $PSScriptRoot 'Painel.cs') $tema $telas
 if ($LASTEXITCODE) { throw 'A compilacao do painel falhou.' }
 
+# The animated face: a separate small program, also carried by the installer.
+$carinha = Join-Path $dist 'Nyx-Carinha.exe'
+& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
+    "/out:$carinha" "/win32icon:$icone" `
+    /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
+    (Join-Path $PSScriptRoot 'Carinha.cs')
+if ($LASTEXITCODE) { throw 'A compilacao da carinha falhou.' }
+
 $saida = Join-Path $dist 'Nyx-Instalador.exe'
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
     "/out:$saida" "/win32icon:$icone" `
-    "/resource:$zip,projeto.zip" "/resource:$logo,logo.png" "/resource:$painel,Nyx-Painel.exe" `
+    "/resource:$zip,projeto.zip" "/resource:$logo,logo.png" "/resource:$painel,Nyx-Painel.exe" "/resource:$carinha,Nyx-Carinha.exe" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
     /reference:System.Management.dll /reference:System.Web.Extensions.dll `
     (Join-Path $PSScriptRoot 'Instalador.cs') $tema $telas
 if ($LASTEXITCODE) { throw 'A compilacao falhou.' }
-Remove-Item $zip, $painel
+Remove-Item $zip, $painel, $carinha
 $hash = (Get-FileHash $saida -Algorithm SHA256).Hash.ToLower()
 Write-Host "$saida"
 Write-Host "SHA-256: $hash"

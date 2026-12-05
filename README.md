@@ -206,6 +206,20 @@ conectores e abrir a pasta. Ele mostra o que já foi feito e se o assistente est
 
 O instalador não instala o WSL nem o Docker.
 
+### A carinha na tela
+
+O instalador também coloca `Nyx-Carinha.exe` ao lado do projeto, e o `nyx.py` o abre junto
+com o assistente. É uma janelinha sempre no topo, com a onça do logo, que mostra o que a
+Nyx está fazendo: dormindo, acordando, ouvindo, pensando, trabalhando, falando ou sem
+microfone. Cada estado muda a cor dos circuitos e o clima ao redor.
+
+- Arraste para mudar de lugar. Botão direito: tamanho e fechar.
+- Posição, tamanho e modelo dos olhos ficam em `%LOCALAPPDATA%\Nyx\carinha.ini`
+  (`olho=1` a `olho=6`).
+- O estado vem de `%LOCALAPPDATA%\Nyx\estado.txt`, escrito por `assistente/estado.py`.
+- `Nyx-Carinha.exe --capturar <pasta>` gera uma imagem de cada estado, sem abrir janela, e
+  `--olhos <pasta>` gera os 6 modelos de olhos.
+
 ### Gerar o instalador
 
 ```powershell

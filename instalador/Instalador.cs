@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Instalador do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 
 static class Programa
 {
@@ -760,6 +760,7 @@ class Assistente : Form
             using (resource)
             using (var file = File.Create(exe))
                 resource.CopyTo(file);
+            InstallFace(destination);
             // Start menu folder "Nyx" with one shortcut per task, plus "Nyx" on the desktop.
             var folder = Path.Combine(Environment.GetFolderPath(
                 Environment.SpecialFolder.Programs), "Nyx");
@@ -790,6 +791,22 @@ class Assistente : Form
             return "Painel do Nyx não foi instalado (" + error.Message + "). "
                    + "Feche o painel, se estiver aberto, e instale de novo.";
         }
+    }
+
+    // The animated face that sits on the desktop (nyx.py starts it). It may be running
+    // from an earlier install: then the copy fails and the old one keeps working.
+    static void InstallFace(string destination)
+    {
+        var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Nyx-Carinha.exe");
+        if (resource == null) return;
+        try
+        {
+            using (resource)
+            using (var file = File.Create(Path.Combine(destination, "Nyx-Carinha.exe")))
+                resource.CopyTo(file);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     static void MakeShortcut(string file, string target, string arguments, string workingDir,

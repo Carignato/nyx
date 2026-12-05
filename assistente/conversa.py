@@ -163,7 +163,8 @@ SO_MODELO = set("""haiku sonnet opus modelo modelos usando usa esta voce qual au
 LIMITE_CONTEXTO = 40000           # tokens; acima disso a sessão recomeça do zero
 BLOCO = 1600                      # 0,1 s
 FIM_DE_FALA = 5                   # blocos de silêncio (0,5 s); aumente se cortar sua fala
-FIM_DE_FALA_EN = 50               # em inglês você pensa a frase: espera 5 s antes de cortar
+FIM_DE_FALA_EN = 20               # em inglês você pensa a frase: espera 2 s se ela parece incompleta
+FIM_DE_FALA_EN_FRASE = 7          # em inglês, frase que já termina em . ? ! corta com 0,7 s
 ADIANTAR = 3                      # com este silêncio (0,3 s) a transcrição já começa
 ESPERA_CONVERSA = 120             # segundos sem fala até encerrar
 ESPERA_CONFIRMACAO = 15
@@ -282,6 +283,13 @@ class Microfone:
             except queue.Full:
                 pass
 
+    def _frase_completa(self):
+        """A transcrição adiantada já ficou pronta e termina como frase acabada."""
+        futuro = self.adiantado
+        if not futuro or not futuro.done() or futuro.exception():
+            return False
+        return futuro.result().rstrip().endswith((".", "?", "!"))
+
     def gravar(self, espera, mudo=None, fim=None):
         """Retorna o PCM de uma fala, ou None se ninguém falar em `espera` segundos.
 
@@ -329,7 +337,7 @@ class Microfone:
                     except Exception:
                         pass
                 if self.idioma and self.idioma() == "en":
-                    limite = FIM_DE_FALA_EN
+                    limite = FIM_DE_FALA_EN_FRASE if self._frase_completa() else FIM_DE_FALA_EN
                 if silencio >= limite or len(fala) * BLOCO / TAXA >= 60:
                     if silencio < limite:
                         self.adiantado = None

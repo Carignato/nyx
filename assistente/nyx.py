@@ -14,6 +14,7 @@ import array
 import ctypes
 import json
 import logging
+import os
 import queue
 import re
 import subprocess
@@ -24,6 +25,7 @@ from collections import deque
 from pathlib import Path
 
 import config
+import estado
 
 PASTA = Path(__file__).resolve().parent
 RESPOSTA = PASTA / "resposta.mp3"
@@ -161,21 +163,37 @@ def ouvir():
             with sd.RawInputStream(samplerate=TAXA, blocksize=BLOCO, dtype="int16",
                                    channels=1, callback=ao_capturar):
                 logging.info("Ouvindo")
+                estado.definir("dormindo")
                 # Sem áudio por 5 s = microfone sumiu; reabre.
                 while not detector.processar(fila.get(timeout=5)):
                     pass
             logging.info("Gatilho detectado")
+            estado.definir("acordando")
             conversar(conversa)
+            estado.definir("dormindo")
             conversa = preparar()
             with fila.mutex:     # não ouvir o fim da conversa
                 fila.queue.clear()
             detector.reiniciar()
         except Exception as erro:
             logging.warning("Microfone indisponível: %r", erro)
+            estado.definir("erro")
             time.sleep(10)
             # Recarrega a lista de dispositivos do PortAudio.
             sd._terminate()
             sd._initialize()
+
+
+def abrir_carinha():
+    """Liga a carinha na tela (Nyx-Carinha.exe, ao lado da pasta do assistente), se existir."""
+    exe = PASTA.parent / "Nyx-Carinha.exe"
+    if not exe.exists():
+        return
+    try:
+        subprocess.Popen([str(exe), "--pai", str(os.getpid())], cwd=exe.parent,
+                         creationflags=subprocess.CREATE_NO_WINDOW)
+    except OSError:
+        logging.warning("Não consegui abrir a carinha")
 
 
 def instalar():
@@ -208,6 +226,8 @@ def main():
     logging.basicConfig(filename=PASTA / "nyx.log", filemode="w",
                         level=logging.INFO, encoding="utf-8",
                         format="%(asctime)s %(message)s")
+    estado.definir("dormindo")
+    abrir_carinha()
     try:
         ouvir()
     except Exception:
