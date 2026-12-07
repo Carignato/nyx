@@ -108,9 +108,9 @@ async def main():
     print("gmail rules ok")
 
     if sys.platform == "win32":
-        import conversa as c
+        import conversation as c
         assert c.touches_protected_file({"file_path": r"C:\Users\x\AppData\Local\Nyx\gmail.json"})
-        assert c.touches_protected_file({"command": "type %LOCALAPPDATA%\\Nyx\\mensageiros\\perfis\\x"})
+        assert c.touches_protected_file({"command": "type %LOCALAPPDATA%\\Nyx\\messengers\\profiles\\x"})
         assert not c.touches_protected_file({"action": "search", "query": "from:ana"})
         conversation = c.Conversa(None, None, None, c.Interruptor())
         spoken = []

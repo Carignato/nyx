@@ -9,6 +9,8 @@ av==19.0.2
 # Vozes locais: Kokoro (português e inglês), cujos arquivos o instalador baixa
 kokoro-onnx==0.6.1
 numpy==2.5.5
+# QR code to pair the phone
+segno==1.6.6
 
 # GPU NVIDIA (sem ela o Whisper usa a CPU com o modelo "small")
 nvidia-cublas-cu12==12.9.2.10

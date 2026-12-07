@@ -76,6 +76,18 @@ def saudacao():
     return f"Olá{vocativo}, o que deseja?"
 
 
+def acordando(tratamento=None):
+    """Said on the wake call when there is a password: it is asked next, then "o que deseja"."""
+    tratamento = TRATAMENTO if tratamento is None else tratamento
+    vocativo = f" {tratamento}" if tratamento else ""
+    return f"Um minuto{vocativo}, estou acordando."
+
+
+def liberado():
+    vocativo = f" {TRATAMENTO}" if TRATAMENTO else ""
+    return f"Liberado. O que deseja{vocativo}?"
+
+
 def identidade():
     """Linha acrescentada às regras do assistente."""
     texto = f"Seu nome é {NOME}."

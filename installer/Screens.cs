@@ -1,0 +1,1397 @@
+// Nyx windows shared by the installer and the control panel (.NET Framework 4.x, C# 5).
+// Every screen has the same look as the installer (Theme.cs) and talks to the Python side
+// through assistente\panel_api.py: one JSON line in, one JSON line out.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Management;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+// ---------- bridge to Python ----------
+
+static class Api
+{
+    static readonly List<Process> running = new List<Process>();
+
+    public static string Quote(string arg)
+    {
+        if (arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return arg;
+        var text = new StringBuilder("\"");
+        int slashes = 0;
+        foreach (char c in arg)
+        {
+            if (c == '\\') { slashes++; continue; }
+            if (c == '"') { text.Append('\\', slashes * 2 + 1); text.Append('"'); }
+            else { text.Append('\\', slashes); text.Append(c); }
+            slashes = 0;
+        }
+        text.Append('\\', slashes * 2);
+        text.Append('"');
+        return text.ToString();
+    }
+
+    static Dictionary<string, object> Fail(string message)
+    {
+        return new Dictionary<string, object> { { "erro", message } };
+    }
+
+    public static bool Failed(Dictionary<string, object> answer) { return answer.ContainsKey("erro"); }
+
+    public static string Text(Dictionary<string, object> answer, string key)
+    {
+        object value;
+        return answer.TryGetValue(key, out value) && value != null ? value.ToString() : "";
+    }
+
+    public static bool Flag(Dictionary<string, object> answer, string key)
+    {
+        object value;
+        return answer.TryGetValue(key, out value) && value is bool && (bool)value;
+    }
+
+    // Runs panel_api.py <args>. `input` (if any) goes to stdin as JSON: secrets never touch
+    // the command line.
+    public static Task<Dictionary<string, object>> Call(string root, string[] args, object input)
+    {
+        return Call(root, args, input, null);
+    }
+
+    // `onEvent` receives each stdout line that starts with "@" (without the "@"), while the
+    // command is still running; the window uses it to say "speak now".
+    public static Task<Dictionary<string, object>> Call(string root, string[] args, object input,
+                                                        Action<string> onEvent)
+    {
+        return Task.Run(delegate
+        {
+            var python = Path.Combine(root, @"assistente\venv\Scripts\python.exe");
+            var script = Path.Combine(root, @"assistente\panel_api.py");
+            if (!File.Exists(python) || !File.Exists(script))
+                return Fail("Não achei o assistente instalado em " + root
+                            + ". Rode o instalador de novo.");
+            var line = new StringBuilder("-X utf8 " + Quote(script));
+            foreach (var arg in args) line.Append(' ').Append(Quote(arg));
+            var start = new ProcessStartInfo(python, line.ToString())
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+                WorkingDirectory = Path.Combine(root, "assistente"),
+            };
+            start.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            try
+            {
+                using (var process = new Process { StartInfo = start })
+                {
+                    process.Start();
+                    lock (running) running.Add(process);
+                    var errors = new StringBuilder();
+                    process.ErrorDataReceived += (s, e) => { if (e.Data != null) errors.AppendLine(e.Data); };
+                    process.BeginErrorReadLine();
+                    if (input != null)
+                        process.StandardInput.Write(new JavaScriptSerializer().Serialize(input));
+                    process.StandardInput.Close();
+                    var all = new StringBuilder();
+                    string text;
+                    while ((text = process.StandardOutput.ReadLine()) != null)
+                    {
+                        if (text.StartsWith("@"))
+                        {
+                            if (onEvent != null) onEvent(text.Substring(1).Trim());
+                        }
+                        else all.AppendLine(text);
+                    }
+                    string output = all.ToString();
+                    process.WaitForExit();
+                    lock (running) running.Remove(process);
+                    string last = "";
+                    foreach (var piece in output.Split('\n'))
+                        if (piece.TrimStart().StartsWith("{")) last = piece.Trim();
+                    if (last.Length == 0)
+                    {
+                        var detail = errors.ToString().Trim();
+                        if (detail.Length > 300) detail = detail.Substring(detail.Length - 300);
+                        return Fail("O Nyx não respondeu. " + detail);
+                    }
+                    return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(last);
+                }
+            }
+            catch (Exception error) { return Fail(error.Message); }
+        });
+    }
+
+    // Closing a window that waits for a login must not leave Chrome or Python behind.
+    public static void KillAll()
+    {
+        Process[] copy;
+        lock (running) copy = running.ToArray();
+        foreach (var process in copy)
+            try
+            {
+                Process.Start(new ProcessStartInfo("taskkill.exe", "/T /F /PID " + process.Id)
+                              { UseShellExecute = false, CreateNoWindow = true });
+            }
+            catch (Exception) { }
+    }
+}
+
+// ---------- shared helpers ----------
+
+static class Telas
+{
+    static bool migrated;
+
+    public static string DataDir
+    {
+        get
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nyx");
+            if (!migrated) { migrated = true; MigrateLegacyNames(dir); }
+            return dir;
+        }
+    }
+
+    // Files saved under the old Portuguese names move to the English names (never overwrites).
+    static void MigrateLegacyNames(string dir)
+    {
+        if (!Directory.Exists(dir)) return;
+        string[] names =
+        {
+            "senha.json", "password.json", "conectores.json", "connectors.json",
+            "permissoes.json", "permissions.json", "pedidos_para_o_claude.md", "requests_for_claude.md",
+            "sobre_mim.md", "about_me.md", "sobre_mim.md.bak", "about_me.md.bak", "carinha.ini", "face.ini",
+            "estado.txt", "state.txt", "comando.txt", "command.txt", "perfil-chrome", "chrome-profile",
+            "mensageiros", "messengers", "messengers" + Path.DirectorySeparatorChar + "perfis",
+            "messengers" + Path.DirectorySeparatorChar + "profiles"
+        };
+        for (int i = 0; i + 1 < names.Length; i += 2)
+        {
+            try
+            {
+                var from = Path.Combine(dir, names[i]);
+                var to = Path.Combine(dir, names[i + 1]);
+                if (File.Exists(to) || Directory.Exists(to)) continue;
+                if (File.Exists(from)) File.Move(from, to);
+                else if (Directory.Exists(from)) Directory.Move(from, to);
+            }
+            catch (Exception) { }
+        }
+        var profiles = Path.Combine(dir, "messengers", "profiles");
+        if (Directory.Exists(profiles))
+            foreach (var mark in Directory.GetFiles(profiles, "*.conectado"))
+                try { File.Move(mark, Path.ChangeExtension(mark, ".connected")); } catch (Exception) { }
+    }
+
+    public static string AssistantName()
+    {
+        try
+        {
+            var file = Path.Combine(DataDir, "config.json");
+            if (File.Exists(file))
+            {
+                var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                    File.ReadAllText(file));
+                object name;
+                if (data.TryGetValue("nome", out name) && name is string
+                    && ((string)name).Trim().Length > 0)
+                    return ((string)name).Trim();
+            }
+        }
+        catch (Exception) { }
+        return "Nyx";
+    }
+
+    public static string Pythonw(string root)
+    {
+        return Path.Combine(root, @"assistente\venv\Scripts\pythonw.exe");
+    }
+
+    // True when a Python process is running this installation's nyx.py (or, with `marker`,
+    // any Python process whose command line contains it, e.g. "--conhecer").
+    public static bool IsRunning(string marker = "nyx.py")
+    {
+        try
+        {
+            using (var search = new ManagementObjectSearcher(
+                "SELECT CommandLine FROM Win32_Process WHERE Name = 'pythonw.exe' "
+                + "OR Name = 'python.exe'"))
+                foreach (ManagementObject process in search.Get())
+                {
+                    var line = process["CommandLine"] as string;
+                    if (line != null && line.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                }
+        }
+        catch (Exception) { }
+        return false;
+    }
+
+    // Starts the assistant. Returns a sentence to show the user.
+    public static string StartAssistant(string root)
+    {
+        if (IsRunning()) return "O assistente já está rodando. Diga \"Olá " + AssistantName() + "\".";
+        var python = Pythonw(root);
+        if (!File.Exists(python))
+            return "Não achei o assistente instalado em " + root + ". Rode o instalador de novo.";
+        try
+        {
+            Process.Start(new ProcessStartInfo(python, "nyx.py")
+                          { UseShellExecute = false,
+                            WorkingDirectory = Path.Combine(root, "assistente") });
+        }
+        catch (Exception error) { return error.Message; }
+        return "Nyx iniciado. Em alguns segundos, diga \"Olá " + AssistantName() + "\".";
+    }
+
+    // "Faça a Nyx te conhecer": opens the voice interview (conversation.py --conhecer). Returns a
+    // sentence to show the user; `ok` tells whether it started.
+    public static string StartInterview(string root, out bool ok)
+    {
+        ok = false;
+        if (IsRunning("--conhecer"))
+            return AssistantName() + " já está conversando com você. Responda em voz alta.";
+        var python = Pythonw(root);
+        if (!File.Exists(python))
+            return "Não achei o assistente instalado em " + root + ". Rode o instalador de novo.";
+        try
+        {
+            Process.Start(new ProcessStartInfo(python, "conversation.py --conhecer")
+                          { UseShellExecute = false,
+                            WorkingDirectory = Path.Combine(root, "assistente") });
+        }
+        catch (Exception error) { return error.Message; }
+        ok = true;
+        return AssistantName() + " vai começar a falar em alguns segundos. Responda em voz "
+               + "alta; para parar, diga \"pare\".";
+    }
+
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    public static bool StartsWithWindows()
+    {
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
+            return key != null && key.GetValue("Nyx") != null;
+    }
+
+    public static void SetStartsWithWindows(string root, bool on)
+    {
+        using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
+        {
+            if (on)
+                key.SetValue("Nyx", "\"" + Pythonw(root) + "\" \""
+                             + Path.Combine(root, @"assistente\nyx.py") + "\"");
+            else if (key.GetValue("Nyx") != null) key.DeleteValue("Nyx");
+        }
+    }
+
+    public static Form Create(string screen, string root)
+    {
+        switch (screen)
+        {
+            case "mensagens": return new MessagesForm(root);
+            case "senha": return new PasswordForm(root);
+            case "conectores": return new ConnectorsForm(root);
+            case "nome": return new NameForm(root);
+            case "permissoes": return new PermissionsForm(root);
+            case "regras": return new RulesForm(root);
+            case "celular": return new PhoneForm(root);
+            case "phone-qr": return new QrForm(root);
+            default: return null;
+        }
+    }
+
+    // Opens a screen by name. Returns false for an unknown name.
+    public static bool Open(IWin32Window owner, string screen, string root)
+    {
+        var form = Create(screen, root);
+        if (form == null) return false;
+        using (form) form.ShowDialog(owner);
+        return true;
+    }
+
+    public static bool Testing;
+
+    // Tests only: the secondary monitor, or off screen when there is just one.
+    public static void PlaceForTest(Form form)
+    {
+        Testing = true;                     // the window shows without taking the focus
+        var at = new Point(-4000, 0);
+        foreach (var screen in Screen.AllScreens)
+            if (!screen.Primary)
+                at = new Point(screen.WorkingArea.X + 40, screen.WorkingArea.Y + 40);
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = at;
+    }
+
+    // Tests only: draws the window to a PNG after a few seconds, then closes it.
+    public static void Capture(Form form, string file, int seconds)
+    {
+        PlaceForTest(form);
+        form.Show();
+        var until = DateTime.Now.AddSeconds(seconds);
+        while (DateTime.Now < until)
+        {
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(30);
+        }
+        using (var image = new Bitmap(form.Width, form.Height))
+        {
+            form.DrawToBitmap(image, new Rectangle(0, 0, form.Width, form.Height));
+            image.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        form.Close();
+    }
+
+    public static void OpenUrl(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception) { }
+    }
+}
+
+// ---------- base window ----------
+
+abstract class NyxDialog : Form
+{
+    protected readonly string Root;
+    protected readonly Panel Page;
+    readonly List<Control> lockable = new List<Control>();
+
+    protected NyxDialog(string root, string caption, string title, string subtitle)
+    {
+        Root = root;
+        SuspendLayout();
+        Theme.ApplyWindow(this, caption);
+        var sidebar = Theme.Sidebar();
+        var name = Theme.Label(Telas.AssistantName(), 20, 215, 180, 34, Theme.Text);
+        name.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
+        name.TextAlign = ContentAlignment.MiddleCenter;
+        sidebar.Controls.Add(name);
+        Controls.Add(sidebar);
+        Page = new Panel { Bounds = new Rectangle(248, 20, 590, 480) };
+        Page.Controls.Add(Theme.Title(title, 0, 0, 590));
+        Page.Controls.Add(Theme.Label(subtitle, 0, 44, 580, 44, Theme.Muted));
+        Controls.Add(Page);
+        var close = Theme.PrimaryButton("Fechar", 736, 508, 100);
+        close.Click += delegate { Close(); };
+        Controls.Add(close);
+        FormClosed += delegate { Api.KillAll(); };
+    }
+
+    protected override bool ShowWithoutActivation { get { return Telas.Testing; } }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var p = base.CreateParams;
+            if (Telas.Testing) p.ExStyle |= 0x08000000;       // WS_EX_NOACTIVATE
+            return p;
+        }
+    }
+
+    protected void Finish()
+    {
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ResumeLayout(false);
+    }
+
+    // Buttons that must not be clicked while something runs.
+    protected T Lockable<T>(T control) where T : Control
+    {
+        lockable.Add(control);
+        return control;
+    }
+
+    protected void SetBusy(bool busy)
+    {
+        foreach (var control in lockable) control.Enabled = !busy;
+    }
+
+    protected static void Say(Label label, string text, Color color)
+    {
+        label.Text = text;
+        label.ForeColor = color;
+    }
+
+    protected void Alert(string text, bool error)
+    {
+        MessageBox.Show(this, text, Text, MessageBoxButtons.OK,
+                        error ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+    }
+}
+
+// ---------- messages and e-mail ----------
+
+class MessagesForm : NyxDialog
+{
+    class Row
+    {
+        public string Key, Name;
+        public Label Dot, State;
+        public Button Connect, Disconnect;
+    }
+
+    static readonly string[][] Services =
+    {
+        new[] { "whatsapp", "WhatsApp" }, new[] { "teams", "Teams" },
+        new[] { "facebook", "Facebook Messenger" }, new[] { "gmail", "Gmail" },
+    };
+
+    static readonly Dictionary<string, string> How = new Dictionary<string, string>
+    {
+        { "whatsapp", "Vai abrir uma janela com um QR code. No celular: WhatsApp > "
+            + "Configurações (ou ⋮) > Dispositivos conectados > Conectar dispositivo, e aponte "
+            + "a câmera para o QR code." },
+        { "teams", "Vai abrir a página de login da Microsoft. Entre com sua conta e confirme o "
+            + "código, se pedir." },
+        { "facebook", "Vai abrir o login do Facebook. Entre com sua conta. Se pedir o PIN das "
+            + "conversas protegidas, digite também." },
+    };
+
+    readonly List<Row> rows = new List<Row>();
+    ComboBox service;
+    TextBox contact;
+    Label result;
+
+    public MessagesForm(string root)
+        : base(root, "Mensagens e e-mail do Nyx", "Mensagens e e-mail",
+               "O login é feito por você, na janela do navegador. Senhas, QR code e códigos "
+               + "nunca passam pelo Claude.")
+    {
+        int y = 96;
+        foreach (var info in Services)
+        {
+            var row = new Row { Key = info[0], Name = info[1] };
+            row.Dot = Theme.Label("●", 0, y + 5, 22, 24, Theme.Muted);
+            var name = Theme.Label(row.Name, 24, y + 6, 150, 24, Theme.Text);
+            row.State = Theme.Label("verificando...", 178, y + 6, 170, 24, Theme.Muted);
+            row.Connect = Lockable(Theme.Button("Conectar", 355, y, 100));
+            row.Disconnect = Lockable(Theme.Button("Desconectar", 462, y, 110));
+            var captured = row;
+            row.Connect.Click += delegate { Connect(captured); };
+            row.Disconnect.Click += delegate { Disconnect(captured); };
+            Page.Controls.AddRange(new Control[] { row.Dot, name, row.State, row.Connect,
+                                                   row.Disconnect });
+            rows.Add(row);
+            y += 48;
+        }
+        Page.Controls.Add(new Label { Bounds = new Rectangle(0, 298, 575, 1),
+                                      BackColor = Color.FromArgb(48, 60, 88) });
+        Page.Controls.Add(Theme.Label("Testar o envio", 0, 310, 300, 24, Theme.Accent));
+        var names = new List<string>();
+        foreach (var info in Services) names.Add(info[1]);
+        service = Theme.Combo(0, 340, 190, names.ToArray());
+        Page.Controls.Add(Theme.Label("Contato, grupo ou e-mail:", 205, 344, 160, 22, Theme.Muted));
+        contact = Theme.Input(368, 341, 204);
+        Page.Controls.Add(service);
+        Page.Controls.Add(contact);
+        var send = Lockable(Theme.PrimaryButton("Enviar mensagem de teste", 0, 384, 230));
+        send.Click += delegate { SendTest(); };
+        var refresh = Lockable(Theme.Button("Atualizar", 240, 384, 110));
+        refresh.Click += delegate { RefreshAll(); };
+        result = Theme.Label("No Gmail, deixe o contato vazio para mandar para você mesmo.",
+                             0, 428, 575, 44, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { send, refresh, result });
+        Finish();
+        Shown += delegate { RefreshAll(); };
+    }
+
+    static void ShowState(Row row, string state)
+    {
+        switch (state)
+        {
+            case "logado": row.State.Text = "✓ conectado"; row.State.ForeColor = Theme.Success;
+                           row.Dot.ForeColor = Theme.Success; break;
+            case "precisa_pin": row.State.Text = "pede o PIN"; row.State.ForeColor = Theme.Accent;
+                                row.Dot.ForeColor = Theme.Accent; break;
+            case "recusado": row.State.Text = "senha recusada"; row.State.ForeColor = Theme.Error;
+                             row.Dot.ForeColor = Theme.Error; break;
+            case "deslogado": row.State.Text = "não conectado"; row.State.ForeColor = Theme.Muted;
+                              row.Dot.ForeColor = Theme.Muted; break;
+            default: row.State.Text = state; row.State.ForeColor = Theme.Muted;
+                     row.Dot.ForeColor = Theme.Muted; break;
+        }
+    }
+
+    async void RefreshAll()
+    {
+        var jobs = new List<Task>();
+        foreach (var row in rows) jobs.Add(RefreshOne(row));
+        await Task.WhenAll(jobs.ToArray());
+    }
+
+    async Task RefreshOne(Row row)
+    {
+        Say(row.State, "verificando...", Theme.Muted);
+        var answer = await Api.Call(Root, new[] { "status", row.Key }, null);
+        if (IsDisposed) return;
+        if (Api.Failed(answer)) Say(row.State, "não verificado", Theme.Muted);
+        else ShowState(row, Api.Text(answer, "estado"));
+    }
+
+    async void Connect(Row row)
+    {
+        if (row.Key == "gmail")
+        {
+            using (var form = new GmailForm(Root)) form.ShowDialog(this);
+            await RefreshOne(row);
+            return;
+        }
+        if (MessageBox.Show(this, How[row.Key], Text, MessageBoxButtons.OKCancel,
+                            MessageBoxIcon.Information) != DialogResult.OK) return;
+        SetBusy(true);
+        Say(row.State, "aguardando você...", Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "conectar", row.Key }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer))
+        {
+            Say(row.State, "não verificado", Theme.Muted);
+            Alert(Api.Text(answer, "erro"), true);
+            return;
+        }
+        ShowState(row, Api.Text(answer, "estado"));
+        if (Api.Text(answer, "estado") == "logado") Alert(row.Name + " conectado.", false);
+        else Alert("Não terminou a tempo. Clique em Conectar de novo.", true);
+    }
+
+    async void Disconnect(Row row)
+    {
+        if (MessageBox.Show(this, "Desconectar o " + row.Name + " deste computador?\n"
+                            + "O assistente não vai mais ler nem enviar mensagens nele.", Text,
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        SetBusy(true);
+        var answer = await Api.Call(Root, new[] { "desconectar", row.Key }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Alert(Api.Text(answer, "erro"), true); return; }
+        ShowState(row, "deslogado");
+        Alert(Api.Text(answer, "aviso"), false);
+    }
+
+    async void SendTest()
+    {
+        var info = Services[service.SelectedIndex];
+        var target = contact.Text.Trim();
+        if (target.Length == 0 && info[0] != "gmail")
+        {
+            Say(result, "Digite o nome do contato ou grupo.", Theme.Accent);
+            return;
+        }
+        var where = target.Length > 0 ? target : "você mesmo";
+        if (MessageBox.Show(this, "Enviar uma mensagem de teste para \"" + where + "\" no "
+                            + info[1] + "?", Text, MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Question) != DialogResult.Yes) return;
+        SetBusy(true);
+        Say(result, "Enviando e conferindo se saiu... (pode levar até 30 segundos)", Theme.Accent);
+        var args = target.Length > 0 ? new[] { "testar", info[0], target }
+                                     : new[] { "testar", info[0] };
+        var answer = await Api.Call(Root, args, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer))
+            Say(result, "✗ Não enviou: " + Api.Text(answer, "erro"), Theme.Error);
+        else if (Api.Flag(answer, "confirmado"))
+            Say(result, "✓ Enviada e confirmada em \"" + Api.Text(answer, "enviado_para") + "\".",
+                 Theme.Success);
+        else
+            Say(result, "✗ NÃO consegui confirmar o envio para \""
+                 + Api.Text(answer, "enviado_para") + "\". Confira no aplicativo.", Theme.Error);
+    }
+}
+
+class GmailForm : NyxDialog
+{
+    readonly TextBox address, password;
+    readonly Label status;
+    readonly Button save;
+
+    public GmailForm(string root)
+        : base(root, "Conectar o Gmail", "Conectar o Gmail",
+               "O Nyx usa uma senha de app, não a senha normal da conta.")
+    {
+        Page.Controls.Add(Theme.Label(
+            "1. Sua conta Google precisa da verificação em duas etapas ligada.\r\n"
+            + "2. Abra a página de senhas de app, crie uma com o nome Nyx e copie as 16 letras.\r\n"
+            + "3. Cole abaixo. A senha fica criptografada só neste computador; o Nyx nunca a "
+            + "envia para o Claude.", 0, 96, 575, 100, Theme.Text));
+        var open = Theme.Button("Abrir a página de senhas de app", 0, 206, 280);
+        open.Click += delegate { Telas.OpenUrl("https://myaccount.google.com/apppasswords"); };
+        Page.Controls.Add(open);
+        Page.Controls.Add(Theme.Label("E-mail do Gmail:", 0, 268, 150, 24, Theme.Text));
+        address = Theme.Input(160, 265, 400);
+        Page.Controls.Add(Theme.Label("Senha de app:", 0, 308, 150, 24, Theme.Text));
+        password = Theme.Input(160, 305, 400, true);
+        save = Theme.PrimaryButton("Testar e salvar", 0, 356, 200);
+        save.Click += delegate { Save(); };
+        status = Theme.Label("", 0, 404, 575, 60, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { address, password, save, status });
+        Finish();
+    }
+
+    async void Save()
+    {
+        var email = address.Text.Trim();
+        var secret = password.Text;
+        password.Clear();                     // off the screen right away
+        if (email.Length == 0 || secret.Trim().Length == 0)
+        {
+            Say(status, "Preencha o e-mail e a senha de app.", Theme.Accent);
+            return;
+        }
+        save.Enabled = false;
+        Say(status, "Testando o login...", Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "gmail-salvar" },
+            new Dictionary<string, object> { { "endereco", email }, { "senha", secret } });
+        if (IsDisposed) return;
+        save.Enabled = true;
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        Alert("Gmail conectado.", false);
+        Close();
+    }
+}
+
+// ---------- spoken password ----------
+
+class PasswordForm : NyxDialog
+{
+    TextBox current, fresh, again;
+    Label currentLabel, status;
+    Button save, test;
+
+    public PasswordForm(string root)
+        : base(root, "Senha falada do Nyx", "Senha falada",
+               "O Nyx pede esta senha, falada, antes de ações sensíveis. Escolha duas ou três "
+               + "palavras comuns, sem números (mínimo de 8 letras). Só o resumo criptográfico "
+               + "fica neste PC.")
+    {
+        currentLabel = Theme.Label("Senha atual:", 0, 112, 150, 24, Theme.Text);
+        current = Theme.Input(160, 109, 300, true);
+        Page.Controls.Add(Theme.Label("Nova senha:", 0, 152, 150, 24, Theme.Text));
+        fresh = Theme.Input(160, 149, 300, true);
+        Page.Controls.Add(Theme.Label("Repita:", 0, 192, 150, 24, Theme.Text));
+        again = Theme.Input(160, 189, 300, true);
+        save = Lockable(Theme.PrimaryButton("Salvar senha", 0, 240, 170));
+        save.Click += delegate { Save(); };
+        test = Lockable(Theme.Button("Testar pela voz", 180, 240, 170));
+        test.Click += delegate { TestByVoice(); };
+        status = Theme.Label("", 0, 292, 575, 120, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { currentLabel, current, fresh, again, save, test,
+                                               status });
+        currentLabel.Visible = current.Visible = false;
+        Finish();
+        Shown += async delegate
+        {
+            var answer = await Api.Call(Root, new[] { "senha-estado" }, null);
+            if (IsDisposed || Api.Failed(answer)) return;
+            bool exists = Api.Flag(answer, "configurada");
+            currentLabel.Visible = current.Visible = exists;
+            test.Enabled = exists;
+            Say(status, exists ? "Já existe uma senha. Para trocar, digite a atual e a nova."
+                                : "Ainda sem senha.", Theme.Muted);
+        };
+    }
+
+    async void Save()
+    {
+        var input = new Dictionary<string, object> {
+            { "atual", current.Text }, { "nova", fresh.Text }, { "repita", again.Text } };
+        SetBusy(true);
+        var answer = await Api.Call(Root, new[] { "senha-definir" }, input);
+        if (IsDisposed) return;
+        SetBusy(false);
+        current.Clear(); fresh.Clear(); again.Clear();
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        currentLabel.Visible = current.Visible = true;
+        Say(status, "✓ Senha cadastrada. O assistente vai pedi-la na próxima chamada. "
+                     + "Clique em \"Testar pela voz\" para conferir se ele entende você.",
+             Theme.Success);
+    }
+
+    async void TestByVoice()
+    {
+        SetBusy(true);
+        var normalFont = status.Font;
+        Say(status, "⏳ Carregando o reconhecimento de voz... AINDA NÃO FALE. Espere o aviso "
+                     + "verde \"FALE AGORA\" (e um bipe).", Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "senha-testar" }, null, delegate(string ev)
+        {
+            if (ev != "gravando" || IsDisposed) return;
+            BeginInvoke(new Action(delegate
+            {
+                status.Font = new Font(normalFont.FontFamily, 13f, FontStyle.Bold);
+                Say(status, "🎤 FALE AGORA!\r\nDiga a senha em voz alta. Você tem 8 segundos.",
+                    Theme.Success);
+            }));
+        });
+        if (IsDisposed) return;
+        status.Font = normalFont;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        var heard = Api.Text(answer, "ouvido");
+        if (heard.Length == 0) Say(status, "Não ouvi nada. Tente de novo.", Theme.Accent);
+        else if (Api.Flag(answer, "confere"))
+            Say(status, "✓ Entendi: \"" + heard + "\" — a senha confere.", Theme.Success);
+        else Say(status, "Entendi: \"" + heard + "\" — não confere. Tente de novo ou troque a senha.",
+                  Theme.Accent);
+    }
+}
+
+// ---------- extra connectors ----------
+
+class ConnectorsForm : NyxDialog
+{
+    ListBox list;
+    TextBox name, value;
+    ComboBox kind;
+    CheckBox confirm;
+    Label status;
+    string file = "";
+    readonly List<string> names = new List<string>();
+
+    public ConnectorsForm(string root)
+        : base(root, "Conectores do Nyx", "Conectores extras",
+               "Ligue qualquer servidor MCP ao assistente. As mudanças valem na próxima vez "
+               + "que você chamar o Nyx.")
+    {
+        list = new ListBox { Bounds = new Rectangle(0, 96, 575, 110), BackColor = Theme.Panel,
+                             ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
+        var remove = Lockable(Theme.Button("Remover o selecionado", 0, 212, 210));
+        remove.Click += delegate { Remove(); };
+        var open = Lockable(Theme.Button("Abrir o arquivo (avançado)", 220, 212, 230));
+        open.Click += delegate { OpenFile(); };
+        Page.Controls.Add(new Label { Bounds = new Rectangle(0, 262, 575, 1),
+                                      BackColor = Color.FromArgb(48, 60, 88) });
+        Page.Controls.Add(Theme.Label("Adicionar um conector", 0, 272, 300, 24, Theme.Accent));
+        Page.Controls.Add(Theme.Label("Nome:", 0, 306, 60, 24, Theme.Text));
+        name = Theme.Input(60, 303, 160);
+        kind = Theme.Combo(235, 302, 337, "Programa (comando)", "Endereço (URL)");
+        Page.Controls.Add(Theme.Label("Comando ou URL:", 0, 342, 130, 24, Theme.Text));
+        value = Theme.Input(130, 339, 442);
+        confirm = Theme.Check("Pedir confirmação por voz antes de usar", 0, 376, 400);
+        confirm.Checked = true;
+        var add = Lockable(Theme.PrimaryButton("Adicionar", 0, 410, 140));
+        add.Click += delegate { Add(); };
+        status = Theme.Label("", 150, 410, 425, 60, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { list, remove, open, name, kind, value, confirm, add,
+                                               status });
+        Finish();
+        Shown += delegate { Reload(Api.Call(Root, new[] { "conectores-listar" }, null)); };
+    }
+
+    async void Reload(Task<Dictionary<string, object>> job)
+    {
+        SetBusy(true);
+        var answer = await job;
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        file = Api.Text(answer, "arquivo");
+        list.Items.Clear();
+        names.Clear();
+        var items = answer.ContainsKey("itens") ? answer["itens"] as IEnumerable : null;
+        if (items != null)
+            foreach (Dictionary<string, object> item in items)
+            {
+                names.Add(Api.Text(item, "nome"));
+                list.Items.Add(Api.Text(item, "nome") + "  —  " + Api.Text(item, "alvo")
+                               + (Api.Flag(item, "confirmar") ? "  (pede confirmação)" : ""));
+            }
+        if (list.Items.Count == 0) list.Items.Add("(nenhum conector extra)");
+        var problems = answer.ContainsKey("problemas") ? answer["problemas"] as IEnumerable : null;
+        var text = new StringBuilder();
+        if (problems != null) foreach (var problem in problems) text.AppendLine("• " + problem);
+        if (text.Length > 0) Say(status, text.ToString(), Theme.Accent);
+    }
+
+    void Add()
+    {
+        var input = new Dictionary<string, object> {
+            { "nome", name.Text.Trim() }, { "tipo", kind.SelectedIndex == 1 ? "endereco" : "programa" },
+            { "valor", value.Text.Trim() }, { "confirmar", confirm.Checked } };
+        var job = Api.Call(Root, new[] { "conectores-adicionar" }, input);
+        AddThen(job);
+    }
+
+    async void AddThen(Task<Dictionary<string, object>> job)
+    {
+        SetBusy(true);
+        var answer = await job;
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        name.Clear(); value.Clear();
+        Say(status, "✓ Adicionado.", Theme.Success);
+        Reload(Task.FromResult(answer));
+    }
+
+    void Remove()
+    {
+        int index = list.SelectedIndex;
+        if (index < 0 || index >= names.Count) return;
+        if (MessageBox.Show(this, "Remover o conector \"" + names[index] + "\"?", Text,
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        Reload(Api.Call(Root, new[] { "conectores-remover", names[index] }, null));
+    }
+
+    void OpenFile()
+    {
+        if (file.Length == 0) file = Path.Combine(Telas.DataDir, "connectors.json");
+        try
+        {
+            if (!File.Exists(file))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, "{\r\n  \"mcpServers\": {}\r\n}\r\n");
+            }
+            Process.Start(new ProcessStartInfo("notepad.exe", Api.Quote(file))
+                          { UseShellExecute = false });
+        }
+        catch (Exception error) { Alert(error.Message, true); }
+    }
+}
+
+// ---------- name and form of address ----------
+
+class NameForm : NyxDialog
+{
+    TextBox name, address;
+    Label status;
+    Button save;
+
+    public NameForm(string root)
+        : base(root, "Tratamento", "Tratamento",
+               "Como o assistente te chama. O nome dele é sempre Nyx. "
+               + "Depois de salvar, reinicie o Nyx.")
+    {
+        Page.Controls.Add(Theme.Label("Nome do assistente:", 0, 112, 190, 24, Theme.Text));
+        name = Theme.Input(200, 109, 300);
+        name.Text = "Nyx";
+        name.ReadOnly = true;                              // fixed: nobody renames the assistant
+        name.TabStop = false;
+        Page.Controls.Add(Theme.Label("Como te chamar:", 0, 152, 190, 24, Theme.Text));
+        address = Theme.Input(200, 149, 300);
+        Page.Controls.Add(Theme.Label("(deixe vazio para nenhum tratamento)", 200, 178, 370, 20,
+                                      Theme.Muted));
+        save = Theme.PrimaryButton("Salvar", 0, 230, 140);
+        save.Click += delegate { Save(); };
+        status = Theme.Label("", 0, 275, 575, 70, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { name, address, save, status });
+        Finish();
+        Shown += async delegate
+        {
+            var answer = await Api.Call(Root, new[] { "config-ler" }, null);
+            if (IsDisposed || Api.Failed(answer)) return;
+            address.Text = Api.Text(answer, "tratamento");
+        };
+    }
+
+    async void Save()
+    {
+        var input = new Dictionary<string, object> {
+            { "tratamento", address.Text.Trim().Length == 0 ? "-" : address.Text.Trim() } };
+        save.Enabled = false;
+        Say(status, "Salvando e gerando a saudação... Se as vozes locais ainda não estiverem neste PC, "
+                     + "elas são baixadas agora (cerca de 350 MB): pode levar alguns minutos.",
+            Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "config-gravar" }, input);
+        if (IsDisposed) return;
+        save.Enabled = true;
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        var warning = Api.Text(answer, "aviso");
+        Say(status, "✓ Salvo. Chame com \"Olá Nyx\". Reinicie o Nyx para valer."
+                     + (warning.Length > 0 ? "\r\n" + warning : ""), Theme.Success);
+    }
+}
+
+// ---------- permissions ----------
+
+class PermissionsForm : NyxDialog
+{
+    static readonly string[] ChoiceIds = { "liberar", "confirmar", "bloquear" };
+    static readonly string[] ChoiceNames = { "Liberado", "Pede confirmação", "Bloqueado" };
+
+    readonly List<string> ids = new List<string>();
+    readonly List<ComboBox> combos = new List<ComboBox>();
+    Label ownCount;
+    Label status;
+    Button save;
+
+    public PermissionsForm(string root)
+        : base(root, "Permissões do Nyx", "Permissões",
+               "O que o Nyx faz sozinho, o que ele pede confirmação por voz e o que nunca faz. "
+               + "Vale na próxima vez que você chamar o Nyx.")
+    {
+        Page.Controls.Add(Theme.Label("Conferindo...", 0, 100, 575, 24, Theme.Muted));
+        save = Theme.PrimaryButton("Salvar", 0, 440, 140);
+        save.Enabled = false;
+        save.Click += delegate { Save(); };
+        status = Theme.Label("", 150, 444, 425, 30, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { save, status });
+        Finish();
+        Shown += async delegate
+        {
+            var answer = await Api.Call(Root, new[] { "permissoes-ler" }, null);
+            if (IsDisposed) return;
+            if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+            Build(answer);
+        };
+    }
+
+    void Build(Dictionary<string, object> answer)
+    {
+        Page.SuspendLayout();
+        for (int i = Page.Controls.Count - 1; i >= 0; i--)
+        {
+            var label = Page.Controls[i] as Label;
+            if (label != null && label.Text == "Conferindo...") Page.Controls.RemoveAt(i);
+        }
+        int y = 92;
+        var items = answer["itens"] as IEnumerable;
+        foreach (Dictionary<string, object> item in items)
+        {
+            var title = Theme.Label(Api.Text(item, "titulo"), 0, y, 370, 20, Theme.Text);
+            title.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            var description = Theme.Label(Api.Text(item, "descricao"), 0, y + 18, 370, 18, Theme.Muted);
+            description.Font = new Font("Segoe UI", 8f);
+            var combo = Theme.Combo(385, y + 4, 190);
+            var allowed = new List<string>();
+            foreach (var option in (IEnumerable)item["opcoes"]) allowed.Add(option.ToString());
+            foreach (var id in ChoiceIds)
+                if (allowed.Contains(id)) combo.Items.Add(ChoiceNames[Array.IndexOf(ChoiceIds, id)]);
+            var current = Array.IndexOf(ChoiceIds, Api.Text(item, "valor"));
+            combo.SelectedItem = ChoiceNames[current < 0 ? 1 : current];
+            ids.Add(Api.Text(item, "id"));
+            combos.Add(combo);
+            Page.Controls.AddRange(new Control[] { title, description, combo });
+            y += 40;
+        }
+        foreach (Dictionary<string, object> fixedItem in (IEnumerable)answer["fixos"])
+        {
+            var line = Theme.Label(Api.Text(fixedItem, "titulo") + ": " + Api.Text(fixedItem, "valor")
+                                   + ". " + Api.Text(fixedItem, "descricao"), 0, y, 575, 18,
+                                   Theme.Muted);
+            line.Font = new Font("Segoe UI", 8f);
+            Page.Controls.Add(line);
+            y += 18;
+        }
+        var ownTitle = Theme.Label("Minhas regras", 0, y + 6, 160, 20, Theme.Accent);
+        ownCount = Theme.Label(OwnSummary(answer), 165, y + 6, 250, 20, Theme.Muted);
+        var own = Theme.Button("Abrir a tabela", 430, y, 145);
+        own.Height = 26;
+        own.Click += delegate { OpenOwnRules(); };
+        Page.Controls.AddRange(new Control[] { ownTitle, ownCount, own });
+        save.Enabled = true;
+        Page.ResumeLayout();
+    }
+
+    static string OwnSummary(Dictionary<string, object> answer)
+    {
+        int count = 0;
+        var list = answer.ContainsKey("proprias") ? answer["proprias"] as IEnumerable : null;
+        if (list != null) foreach (var item in list) count++;
+        return count == 0 ? "nenhuma ainda" : count + (count == 1 ? " regra" : " regras");
+    }
+
+    async void OpenOwnRules()
+    {
+        using (var form = new RulesForm(Root)) form.ShowDialog(this);
+        var answer = await Api.Call(Root, new[] { "permissoes-ler" }, null);
+        if (IsDisposed || Api.Failed(answer)) return;
+        ownCount.Text = OwnSummary(answer);
+    }
+
+    async void Save()
+    {
+        var rules = new Dictionary<string, object>();
+        for (int i = 0; i < ids.Count; i++)
+        {
+            var index = Array.IndexOf(ChoiceNames, combos[i].SelectedItem as string);
+            rules[ids[i]] = ChoiceIds[index < 0 ? 1 : index];
+        }
+        var input = new Dictionary<string, object> { { "regras", rules } };
+        save.Enabled = false;
+        var answer = await Api.Call(Root, new[] { "permissoes-gravar" }, input);
+        if (IsDisposed) return;
+        save.Enabled = true;
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        Say(status, "✓ Salvo. Chame o Nyx de novo para valer.", Theme.Success);
+    }
+}
+
+// ---------- own rules table ----------
+
+class RulesForm : NyxDialog
+{
+    DataGridView grid;
+    Label status;
+    Button save;
+    DataGridViewComboBoxColumn doColumn;
+
+    public RulesForm(string root)
+        : base(root, "Minhas regras do Nyx", "Minhas regras",
+               "Cada linha: o que você pede e o que o Nyx faz. Escolha o comportamento na lista; "
+               + "não dá para escrever outro. Valem na próxima vez que você chamar o Nyx.")
+    {
+        grid = new DataGridView
+        {
+            Bounds = new Rectangle(0, 96, 575, 226),
+            BackgroundColor = Theme.Panel, GridColor = Color.FromArgb(48, 60, 88),
+            BorderStyle = BorderStyle.FixedSingle, EnableHeadersVisualStyles = false,
+            AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false, RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+            ColumnHeadersHeight = 30, RowTemplate = { Height = 30 }
+        };
+        grid.DefaultCellStyle.BackColor = Theme.Panel;
+        grid.DefaultCellStyle.ForeColor = Theme.Text;
+        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(48, 60, 88);
+        grid.DefaultCellStyle.SelectionForeColor = Theme.Text;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = Theme.Background;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Accent;
+        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Background;
+        var action = new DataGridViewTextBoxColumn
+        {
+            HeaderText = "Quando eu pedir...", Width = 320, MaxInputLength = 120,
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        };
+        doColumn = new DataGridViewComboBoxColumn
+        {
+            HeaderText = "O Nyx deve...", Width = 250, FlatStyle = FlatStyle.Flat,
+            DisplayMember = "Nome", ValueMember = "Id",
+            SortMode = DataGridViewColumnSortMode.NotSortable
+        };
+        grid.Columns.Add(action);
+        grid.Columns.Add(doColumn);
+        grid.DataError += delegate(object sender, DataGridViewDataErrorEventArgs e) { e.ThrowException = false; };
+        var add = Lockable(Theme.Button("Adicionar regra", 0, 394, 150));
+        add.Click += delegate
+        {
+            int index = grid.Rows.Add("", doColumn.Items.Count > 1 ? "confirmar" : null);
+            grid.CurrentCell = grid.Rows[index].Cells[0];
+            grid.BeginEdit(true);
+        };
+        var remove = Lockable(Theme.Button("Remover a selecionada", 160, 394, 200));
+        remove.Click += delegate
+        {
+            if (grid.CurrentRow != null) grid.Rows.RemoveAt(grid.CurrentRow.Index);
+        };
+        save = Lockable(Theme.PrimaryButton("Salvar", 435, 394, 140));
+        save.Click += delegate { Save(); };
+        var limits = Theme.Label("As regras só mudam como o Nyx age no que ele já sabe fazer: terminal, "
+            + "navegador, arquivos, mensagens, e-mail, celular e Steam. Elas não criam habilidade nova. "
+            + "Se você pedir algo fora disso, ele avisa e deixa um pedido detalhado para o Claude Code "
+            + "incluir no programa.", 0, 328, 575, 60, Theme.Accent);
+        limits.Font = new Font("Segoe UI", 8.5f);
+        status = Theme.Label("Exemplo: \"abrir o Steam\" -> Fazer direto.", 0, 440, 330, 40, Theme.Muted);
+        var requests = Theme.Button("Ver pedidos para o Claude", 345, 436, 230);
+        requests.Click += delegate { OpenRequests(); };
+        Page.Controls.AddRange(new Control[] { grid, limits, add, remove, save, status, requests });
+        Finish();
+        Shown += async delegate
+        {
+            var answer = await Api.Call(Root, new[] { "permissoes-ler" }, null);
+            if (IsDisposed || Api.Failed(answer)) return;
+            var choices = new List<object>();
+            foreach (Dictionary<string, object> choice in (IEnumerable)answer["fazeres"])
+                choices.Add(new { Id = Api.Text(choice, "id"), Nome = Api.Text(choice, "nome") });
+            doColumn.DataSource = choices;
+            foreach (Dictionary<string, object> item in (IEnumerable)answer["proprias"])
+                grid.Rows.Add(Api.Text(item, "acao"), Api.Text(item, "fazer"));
+        };
+    }
+
+    // Requests the assistant wrote for features it lacks: the user hands them to Claude Code.
+    void OpenRequests()
+    {
+        var file = Path.Combine(Telas.DataDir, "requests_for_claude.md");
+        try
+        {
+            if (!File.Exists(file))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, "# Pedidos para o Claude incluir no programa do Nyx" + Environment.NewLine
+                    + Environment.NewLine + "Ainda não há pedidos. Quando o Nyx não conseguir fazer algo, "
+                    + "ele escreve aqui o que falta, com detalhes. Copie e cole no Claude Code."
+                    + Environment.NewLine);
+            }
+            Process.Start(new ProcessStartInfo("notepad.exe", Api.Quote(file)) { UseShellExecute = false });
+        }
+        catch (Exception error) { Alert(error.Message, true); }
+    }
+
+    async void Save()
+    {
+        grid.EndEdit();
+        var list = new List<object>();
+        foreach (DataGridViewRow row in grid.Rows)
+        {
+            var action = Convert.ToString(row.Cells[0].Value).Trim();
+            var what = Convert.ToString(row.Cells[1].Value);
+            if (action.Length == 0) continue;
+            if (what.Length == 0)
+            {
+                Say(status, "✗ Escolha o que o Nyx deve fazer em: " + action, Theme.Error);
+                return;
+            }
+            list.Add(new Dictionary<string, object> { { "acao", action }, { "fazer", what } });
+        }
+        save.Enabled = false;
+        var answer = await Api.Call(Root, new[] { "permissoes-proprias" },
+                                    new Dictionary<string, object> { { "proprias", list } });
+        if (IsDisposed) return;
+        save.Enabled = true;
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        Say(status, "✓ Salvo. Chame o Nyx de novo para valer.", Theme.Success);
+    }
+}
+
+// ---------- Android phone (scrcpy) ----------
+
+class PhoneForm : NyxDialog
+{
+    readonly TextBox connectAddress, pairAddress, code;
+    readonly Label stateLine, detailLine, hintLine, checkedLine;
+    readonly Button mirror;
+    readonly Timer timer;
+    string serial = "";
+    bool busy;
+
+    public PhoneForm(string root)
+        : base(root, "Celular do Nyx", "Celular",
+               "No celular: Opções do desenvolvedor > Depuração por Wi-Fi. PC e celular no mesmo "
+               + "Wi-Fi.")
+    {
+        var card = new Panel { Bounds = new Rectangle(0, 82, 575, 142), BackColor = Theme.Panel };
+        stateLine = Theme.Label("●  Conferindo...", 12, 8, 550, 28, Theme.Muted);
+        stateLine.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
+        detailLine = Theme.Label("", 14, 38, 548, 22, Theme.Text);
+        hintLine = Theme.Label("", 14, 60, 548, 40, Theme.Muted);
+        var refresh = Lockable(Theme.Button("Atualizar", 14, 102, 120));
+        refresh.Click += delegate { Ask("Conferindo...", new[] { "phone-status" }, null); };
+        mirror = Theme.Button("Espelhar tela", 142, 102, 140);
+        mirror.Visible = false;
+        mirror.Click += delegate { Mirror(); };
+        checkedLine = Theme.Label("", 292, 110, 270, 22, Theme.Muted);
+        card.Controls.AddRange(new Control[] { stateLine, detailLine, hintLine, refresh, mirror,
+                                               checkedLine });
+        Page.Controls.Add(card);
+
+        Page.Controls.Add(Theme.Label("Conectar (no dia a dia)", 0, 236, 575, 22, Theme.Accent));
+        Page.Controls.Add(Theme.Label("IP:porta do topo da tela \"Depuração por Wi-Fi\". Ela muda "
+            + "quando você religa.", 0, 258, 575, 22, Theme.Muted));
+        connectAddress = Theme.Input(0, 286, 290);
+        var connect = Lockable(Theme.PrimaryButton("Conectar", 300, 282, 170));
+        connect.Click += delegate { Connect(); };
+
+        Page.Controls.Add(new Label { Bounds = new Rectangle(0, 328, 575, 1),
+                                      BackColor = Color.FromArgb(48, 60, 88) });
+        Page.Controls.Add(Theme.Label("Parear (só na primeira vez)", 0, 338, 575, 22, Theme.Accent));
+        Page.Controls.Add(Theme.Label("Toque em \"Parear dispositivo com código\" e copie o que a "
+            + "janelinha mostrar. A porta dela é outra.", 0, 360, 575, 40, Theme.Muted));
+        Page.Controls.Add(Theme.Label("IP:porta", 0, 400, 200, 20, Theme.Text));
+        Page.Controls.Add(Theme.Label("Código (6 números)", 210, 400, 150, 20, Theme.Text));
+        pairAddress = Theme.Input(0, 422, 200);
+        code = Theme.Input(210, 422, 140);
+        var pair = Lockable(Theme.Button("Parear", 360, 418, 110));
+        pair.Click += delegate { Pair(); };
+        var qr = Lockable(Theme.Button("QR code", 476, 418, 99));
+        qr.Click += delegate { PairByQr(); };
+        Page.Controls.AddRange(new Control[] { connectAddress, connect, pairAddress, code, pair, qr });
+
+        // Keeps the card true while the window is open (the phone sleeps, the Wi-Fi drops).
+        timer = new Timer { Interval = 8000 };
+        timer.Tick += delegate { Ask(null, new[] { "phone-status" }, null); };
+        Shown += delegate { Ask("Conferindo...", new[] { "phone-status" }, null); timer.Start(); };
+        FormClosed += delegate { timer.Dispose(); };
+        Finish();
+    }
+
+    // One sentence and a color for each state of panel_api.py phone-*; shared with the panel.
+    public static string Headline(Dictionary<string, object> answer, out Color color)
+    {
+        color = Theme.Error;
+        if (Api.Failed(answer)) return "Erro";
+        switch (Api.Text(answer, "state"))
+        {
+            case "connected": color = Theme.Success; return "Conectado";
+            case "paired": color = Theme.Accent; return "Pareado, mas não conectado";
+            case "disconnected": color = Theme.Muted; return "Desconectado";
+            case "missing": color = Theme.Muted; return "Falta o scrcpy";
+            default: return "Erro";
+        }
+    }
+
+    // `waiting` is null for the silent periodic check, which must not lock the buttons.
+    async void Ask(string waiting, string[] args, object input)
+    {
+        if (busy) return;
+        busy = true;
+        if (waiting != null)
+        {
+            SetBusy(true);
+            Say(stateLine, "●  " + waiting, Theme.Accent);
+        }
+        var answer = await Api.Call(Root, args, input);
+        busy = false;
+        if (IsDisposed) return;
+        SetBusy(false);
+        // A failed attempt (wrong port, wrong code) stays on screen until the next action.
+        if (waiting == null && stateLine.Tag != null
+            && Api.Text(answer, "state") != "connected") return;
+        stateLine.Tag = Api.Text(answer, "state") == "error" && args[0] != "phone-status"
+                        ? "keep" : null;
+        Show(answer);
+    }
+
+    void Show(Dictionary<string, object> answer)
+    {
+        Color color;
+        var headline = Headline(answer, out color);
+        Say(stateLine, "●  " + headline, color);
+        var connected = Api.Text(answer, "state") == "connected";
+        var model = Api.Text(answer, "model");
+        var address = Api.Text(answer, "address");
+        if (connected) detailLine.Text = model + "  —  " + address;
+        else if (Api.Text(answer, "state") == "paired" && address.Length > 0)
+            detailLine.Text = (model.Length > 0 ? model + "  —  " : "") + "último endereço: " + address;
+        else detailLine.Text = "";
+        var message = Api.Failed(answer) ? Api.Text(answer, "erro") : Api.Text(answer, "message");
+        var hint = Api.Text(answer, "hint");
+        if (connected) hintLine.Text = "Pronto para usar. Pode pedir ao Nyx por voz.";
+        else
+        {
+            // Without a detail line, the explanation takes its place.
+            if (detailLine.Text.Length == 0) { detailLine.Text = message; hintLine.Text = hint; }
+            else hintLine.Text = message + " " + hint;
+        }
+        serial = connected ? Api.Text(answer, "serial") : "";
+        mirror.Visible = connected;
+        var last = Api.Text(answer, "last_address");
+        // Never overwrites what the user typed.
+        if (last.Length > 0 && !connectAddress.Modified) connectAddress.Text = last;
+        checkedLine.Text = "conferido às " + DateTime.Now.ToString("HH:mm:ss");
+    }
+
+    void Connect()
+    {
+        var address = connectAddress.Text.Trim();
+        Ask("Conectando...", address.Length == 0 ? new[] { "phone-status" }
+                             : new[] { "phone-connect", address }, null);
+    }
+
+    void Pair()
+    {
+        if (busy) return;
+        var data = new Dictionary<string, object>
+            { { "address", pairAddress.Text.Trim() }, { "code", code.Text.Trim() } };
+        code.Clear();
+        Ask("Pareando...", new[] { "phone-pair" }, data);
+    }
+
+    void PairByQr()
+    {
+        timer.Stop();                       // one conversation with adb at a time
+        using (var window = new QrForm(Root)) window.ShowDialog(this);
+        stateLine.Tag = null;
+        Ask("Conferindo...", new[] { "phone-status" }, null);
+        timer.Start();
+    }
+
+    // The scrcpy package from winget carries adb.exe too.
+    static string ToolsDir()
+    {
+        var packages = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            @"Microsoft\WinGet\Packages");
+        if (!Directory.Exists(packages)) return null;
+        DirectoryInfo best = null;
+        foreach (var package in new DirectoryInfo(packages).GetDirectories("Genymobile.scrcpy*"))
+            foreach (var dir in package.GetDirectories("scrcpy-*"))
+                if (best == null || dir.LastWriteTime > best.LastWriteTime) best = dir;
+        return best == null ? null : best.FullName;
+    }
+
+    void Mirror()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Path.Combine(ToolsDir(), "scrcpy.exe"),
+                                               "--serial " + Api.Quote(serial))
+                          { UseShellExecute = false, CreateNoWindow = true });
+        }
+        catch (Exception error) { Say(hintLine, "✗ " + error.Message, Theme.Error); }
+    }
+}
+
+// Shows the pairing QR code and waits (panel_api.py phone-qr) for the phone to scan it.
+class QrForm : NyxDialog
+{
+    readonly PictureBox picture;
+    readonly Label status;
+
+    public QrForm(string root)
+        : base(root, "Parear com QR code", "Parear com QR code",
+               "No celular: Depuração por Wi-Fi > \"Parear dispositivo com QR code\" e aponte a "
+               + "câmera para o código abaixo.")
+    {
+        picture = new PictureBox { Bounds = new Rectangle(140, 94, 300, 300), BackColor = Color.White,
+                                   SizeMode = PictureBoxSizeMode.CenterImage };
+        status = Theme.Label("Gerando o código...", 0, 404, 575, 72, Theme.Accent);
+        status.TextAlign = ContentAlignment.TopCenter;
+        Page.Controls.AddRange(new Control[] { picture, status });
+        Shown += delegate { Wait(); };
+        Finish();
+    }
+
+    async void Wait()
+    {
+        var answer = await Api.Call(Root, new[] { "phone-qr" }, null, delegate(string rows)
+        {
+            if (IsHandleCreated && !IsDisposed)
+                BeginInvoke((Action)delegate
+                {
+                    picture.Image = Draw(rows.Split(','), picture.Width);
+                    Say(status, "Esperando o celular ler o código (até 2 minutos). Depois de ler, "
+                                + "deixe a tela do celular ligada.", Theme.Accent);
+                });
+        });
+        if (IsDisposed) return;
+        Color color;
+        var headline = PhoneForm.Headline(answer, out color);
+        var message = Api.Failed(answer) ? Api.Text(answer, "erro") : Api.Text(answer, "message");
+        if (Api.Text(answer, "state") == "connected")
+            Say(status, "✓ Pareado e conectado: " + Api.Text(answer, "model"), color);
+        else Say(status, headline + ". " + message + " " + Api.Text(answer, "hint"), color);
+        picture.Visible = false;
+    }
+
+    // Black squares on white with the quiet margin the camera needs.
+    static Bitmap Draw(string[] rows, int size)
+    {
+        int cell = Math.Max(1, size / (rows.Length + 8));
+        int side = cell * rows.Length;
+        var image = new Bitmap(side, side);
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.White);
+            for (int y = 0; y < rows.Length; y++)
+                for (int x = 0; x < rows[y].Length; x++)
+                    if (rows[y][x] == '1') g.FillRectangle(Brushes.Black, x * cell, y * cell, cell, cell);
+        }
+        return image;
+    }
+}

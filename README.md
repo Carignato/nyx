@@ -6,9 +6,9 @@ Nyx é um assistente de voz em português para Windows. Você diz **"Olá Nyx"**
 pedido, e ele age no computador usando o Claude Agent SDK. Com **conectores**, ele também
 lê a web, controla um celular Android, lê e manda mensagens e cuida do seu Gmail.
 
-![Guia do que falar](guia/guia.png)
+![Guia do que falar](guide/guide.png)
 
-**Antes de usar, leia [docs/SEGURANCA.md](docs/SEGURANCA.md).** O assistente executa
+**Antes de usar, leia [docs/SECURITY.md](docs/SECURITY.md).** O assistente executa
 comandos na sua máquina.
 
 ## O que faz
@@ -25,13 +25,13 @@ comandos na sua máquina.
 Requisitos: Windows 10 ou 11 (x64), microfone e o [Claude Code](https://claude.com/claude-code)
 com a conta conectada. Placa NVIDIA é recomendada para o Whisper.
 
-1. Baixe `Nyx-Instalador.exe` na página de **Releases**.
+1. Baixe `Nyx-Installer.exe` na página de **Releases**.
 2. Dê um duplo clique e siga as telas. O arquivo não é assinado: confira o SHA-256 da
    Release e, se bater, clique em **Mais informações > Executar assim mesmo**.
 3. Ao terminar, use o **Painel do Nyx** (menu Iniciar > Nyx) para entrar na conta, criar a
    senha falada e iniciar o assistente.
 
-Prefere instalar à mão? Veja [docs/CONFIGURACAO.md](docs/CONFIGURACAO.md).
+Prefere instalar à mão? Veja [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## O que falar
 
@@ -64,18 +64,18 @@ O instalador baixa o modelo (cerca de 350 MB).
 | Áudio do microfone | Fica no PC |
 | Texto do pedido, telas, páginas e resultados de conectores | Anthropic |
 | Voz falada | Fica no PC: as vozes são locais |
-| O que você conta na entrevista "Faça a Nyx te conhecer" | `sobre_mim.md` no PC; o texto vai à Anthropic junto com as conversas |
+| O que você conta na entrevista "Faça a Nyx te conhecer" | `about_me.md` no PC; o texto vai à Anthropic junto com as conversas |
 | Senha falada | Fica no PC |
 
 ## Saiba mais
 
-- [Conectores](docs/CONECTORES.md): Obscura, Firecrawl, celular, mensagens, Gmail e como
+- [Conectores](docs/CONNECTORS.md): Obscura, Firecrawl, celular, mensagens, Gmail e como
   ligar qualquer conector MCP.
-- [Configuração e uso](docs/CONFIGURACAO.md): painel e atalhos, voz, tratamento, a
+- [Configuração e uso](docs/CONFIGURATION.md): painel e atalhos, voz, tratamento, a
   carinha, instalação manual.
-- [Desenvolvimento](docs/DESENVOLVIMENTO.md): gerar o instalador, estrutura, testes e
+- [Desenvolvimento](docs/DEVELOPMENT.md): gerar o instalador, estrutura, testes e
   limitações.
-- [Arquitetura](docs/ARQUITETURA.md) e [Segurança](docs/SEGURANCA.md).
+- [Arquitetura](docs/ARCHITECTURE.md) e [Segurança](docs/SECURITY.md).
 
 ## Licenças de terceiros
 

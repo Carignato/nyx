@@ -3,7 +3,7 @@
 The account is linked with a Google "app password", typed by the user in
 the Nyx panel (Start menu > Nyx > Conectar mensagens). It is stored in %LOCALAPPDATA%\\Nyx\\gmail.json, encrypted by Windows
 (secret_store.py), and only this process decrypts it: it never goes to Claude, to the voice
-service or to the logs. conversa.py blocks any tool that touches that file.
+service or to the logs. conversation.py blocks any tool that touches that file.
 
 User-facing messages stay in Portuguese because Nyx speaks Portuguese.
 """

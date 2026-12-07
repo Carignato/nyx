@@ -1,15 +1,16 @@
 """Listens to the microphone offline and opens conversation mode when it hears "Olá Nyx".
 
 This script does not use the network. The audio stays only in memory and is discarded.
-conversa.py, opened after the wake call, uses the network (see the top of that file).
+conversation.py, opened after the wake call, uses the network (see the top of that file).
 
   python nyx.py --instalar   starts with Windows
   python nyx.py --remover    removes it from startup
 
-The reply (resposta.mp3) was generated once with the local Kokoro voice:
-  configurar.cmd (which also sets how the assistant addresses you)
+The reply (reply.mp3) was generated once with the local Kokoro voice:
+  configure.cmd (which also sets how the assistant addresses you)
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
+import legacy_names  # noqa: F401  (moves files saved under the old Portuguese names)
 import array
 import ctypes
 import json
@@ -25,10 +26,13 @@ from collections import deque
 from pathlib import Path
 
 import config
-import estado
+import state
 
 PASTA = Path(__file__).resolve().parent
-RESPOSTA = PASTA / "resposta.mp3"
+RESPOSTA = PASTA / "reply.mp3"
+ACORDANDO = PASTA / "waking.mp3"         # "Um minuto, estou acordando": used when there is a password
+SENHA = Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "password.json"
+PAUSA = 3                    # conversation.py exit code for "modo pausa"
 TAXA = 16000
 BLOCO = 4000                 # 0,25 s
 VOLUME_MINIMO = 120          # RMS (0-32767); lower it if the microphone is too quiet
@@ -54,6 +58,8 @@ class Detector:
         self.ruido = VOLUME_MINIMO / 3
         self.silencio = 0
         self.ativo = False
+        self.ola = 0.0                      # when a lone "olá" was heard: the name may come right after
+        self.pico = 0.0                     # loudest block of the current utterance (diagnosis)
 
     def reiniciar(self):
         self.rec.Reset()
@@ -78,6 +84,7 @@ class Detector:
             self.anteriores.clear()
 
         self.silencio = 0 if com_som else self.silencio + 1
+        self.pico = max(self.pico, rms)
         if self.rec.AcceptWaveform(bloco):
             texto = json.loads(self.rec.Result())["text"]
         elif self.silencio >= SILENCIO_FINAL:
@@ -90,6 +97,17 @@ class Detector:
             return False
         if self.silencio >= SILENCIO_FINAL:
             self.reiniciar()
+        if texto:
+            # Only words of the small wake grammar reach this log: never what was really said.
+            logging.info("Ouvi: %r (volume %d, ruído %d)", texto, self.pico, self.ruido)
+            self.pico = 0.0
+        # "olá" and the name split by a short pause arrive as two results.
+        if texto.endswith("olá"):
+            self.ola = time.time()
+            return False
+        if texto in config.CHAMADOS and time.time() - self.ola < 2.5:
+            self.ola = 0.0
+            return True
         return bool(GATILHO.search(texto))
 
 
@@ -117,7 +135,7 @@ def preparar():
     python = Path(sys.executable).with_name("python.exe")
     inicio = time.time()
     processo = subprocess.Popen(
-        [str(python), str(PASTA / "conversa.py"), "--espera"], cwd=PASTA,
+        [str(python), str(PASTA / "conversation.py"), "--espera"], cwd=PASTA,
         stdin=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
     processo.inicio = inicio
     return processo
@@ -138,11 +156,15 @@ def conversar(processo):
         processo.kill()
         processo = preparar()
     avisar(processo, "ir")
-    tocar(RESPOSTA)
+    # With a password, "o que deseja" only comes after it is accepted.
+    tocar(ACORDANDO if SENHA.exists() and ACORDANDO.exists() else RESPOSTA)
     avisar(processo, "saudou")
     codigo = processo.wait()
-    if codigo:
-        logging.error("Conversa terminou com erro %s (veja conversa.log)", codigo)
+    if codigo == PAUSA:
+        logging.info("Modo pausa pedido por voz")
+    elif codigo:
+        logging.error("Conversa terminou com erro %s (veja conversation.log)", codigo)
+    return codigo == PAUSA
 
 
 def ouvir():
@@ -164,33 +186,33 @@ def ouvir():
             with sd.RawInputStream(samplerate=TAXA, blocksize=BLOCO, dtype="int16",
                                    channels=1, callback=ao_capturar):
                 logging.info("Ouvindo")
-                estado.definir("pausada" if pausada else "dormindo")
+                state.definir("pausada" if pausada else "dormindo")
                 # No audio for 5 s = microphone gone; reopens.
                 while True:
                     bloco = fila.get(timeout=5)
-                    ordem = estado.comando("acordar", "pausar", "retomar")   # comes from the mouse, on the face
+                    ordem = state.comando("acordar", "pausar", "retomar")   # comes from the mouse, on the face
                     if ordem == "pausar":
                         pausada = True
-                        estado.definir("pausada")
+                        state.definir("pausada")
                     elif ordem == "retomar":
                         pausada = False
                         detector.reiniciar()
-                        estado.definir("dormindo")
+                        state.definir("dormindo")
                     elif ordem == "acordar" and not pausada:
                         break
                     if not pausada and detector.processar(bloco):
                         break
             logging.info("Gatilho detectado")
-            estado.definir("acordando")
-            conversar(conversa)
-            estado.definir("dormindo")
+            state.definir("acordando")
+            pausada = conversar(conversa)
+            state.definir("pausada" if pausada else "dormindo")
             conversa = preparar()
             with fila.mutex:     # do not hear the end of the conversation
                 fila.queue.clear()
             detector.reiniciar()
         except Exception as erro:
             logging.warning("Microfone indisponível: %r", erro)
-            estado.definir("erro")
+            state.definir("erro")
             time.sleep(10)
             # Recarrega a lista de dispositivos do PortAudio.
             sd._terminate()
@@ -198,8 +220,8 @@ def ouvir():
 
 
 def abrir_carinha():
-    """Liga a carinha na tela (Nyx-Carinha.exe, ao lado da pasta do assistente), se existir."""
-    exe = PASTA.parent / "Nyx-Carinha.exe"
+    """Liga a carinha na tela (Nyx-Face.exe, ao lado da pasta do assistente), se existir."""
+    exe = PASTA.parent / "Nyx-Face.exe"
     if not exe.exists():
         return
     try:
@@ -239,7 +261,7 @@ def main():
     logging.basicConfig(filename=PASTA / "nyx.log", filemode="w",
                         level=logging.INFO, encoding="utf-8",
                         format="%(asctime)s %(message)s")
-    estado.definir("dormindo")
+    state.definir("dormindo")
     abrir_carinha()
     try:
         ouvir()
