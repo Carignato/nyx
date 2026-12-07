@@ -63,8 +63,3 @@ fixe a versão e use `"confirmar": true` nos que enviam, compram ou alteram dado
 - Se tiver servidor SSH na máquina: use chave em vez de senha, um usuário sem privilégio de
   administrador, restrinja a origem no firewall ou desligue o serviço.
 
-## Antes de publicar um commit
-
-Nunca versione `.env`, `password.json`, `connectors.json`, perfis de navegador (inclusive os de
-mensagens), `gmail.json`, `*.lock`, `*.connected`, `*.log` ou `*.jsonl`. Eles já
-estão no `.gitignore`. Confira com `git status` antes de cada envio.
