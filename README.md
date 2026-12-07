@@ -1,84 +1,97 @@
-<p align="center"><img src="assets/logo.png" width="260" alt="Logo do Nyx"></p>
+<p align="center">
+  <a href="README.md"><img src="https://img.shields.io/badge/English-1f6feb?style=for-the-badge" alt="English"></a>
+  <a href="README.pt-BR.md"><img src="https://img.shields.io/badge/Portugu%C3%AAs-555555?style=for-the-badge" alt="Português"></a>
+</p>
+
+<p align="center"><img src="assets/logo.png" width="260" alt="Nyx logo"></p>
 
 # Nyx
 
-Nyx é um assistente de voz em português para Windows. Você diz **"Olá Nyx"**, fala o
-pedido, e ele age no computador usando o Claude Agent SDK. Com **conectores**, ele também
-lê a web, controla um celular Android, lê e manda mensagens e cuida do seu Gmail.
+Nyx is a Portuguese-language voice assistant for Windows. You say **"Olá Nyx"**, speak your
+request, and it acts on the computer using the Claude Agent SDK. With **connectors**, it also
+reads the web, controls an Android phone, reads and sends messages and handles your Gmail.
 
-![Guia do que falar](guide/guide.png)
+![Guide to what you can say (in Portuguese)](guide/guide.png)
 
-**Antes de usar, leia [docs/SECURITY.md](docs/SECURITY.md).** O assistente executa
-comandos na sua máquina.
+**Before using it, read [docs/SECURITY.md](docs/SECURITY.md) (in Portuguese).** The assistant
+runs commands on your machine.
 
-## O que faz
+## What it does
 
-- Escuta o chamado sem rede (Vosk) e transcreve a fala no próprio PC (Whisper).
-- Pede uma senha falada a cada chamada (opcional, recomendada).
-- Executa comandos no PowerShell e controla o Chrome e a Steam.
-- Pede "confirmo" antes de excluir ou enviar.
-- Mostra uma **carinha** na tela (a onça do logo) que dorme, acorda, ouve, pensa e fala
-  junto com ele.
+- Listens for the wake phrase offline (Vosk) and transcribes speech on your own PC (Whisper).
+- Asks for a spoken password on every call (optional, recommended).
+- Runs PowerShell commands and controls Chrome and Steam.
+- Asks for "confirmo" ("I confirm") before deleting or sending.
+- Shows a **face** on the screen (the jaguar from the logo) that sleeps, wakes up, listens,
+  thinks and talks along with it.
 
-## Instalação
+## Installation
 
-Requisitos: Windows 10 ou 11 (x64), microfone e o [Claude Code](https://claude.com/claude-code)
-com a conta conectada. Placa NVIDIA é recomendada para o Whisper.
+Requirements: Windows 10 or 11 (x64), a microphone and [Claude Code](https://claude.com/claude-code)
+signed in to your account. An NVIDIA card is recommended for Whisper.
 
-1. Baixe `Nyx-Installer.exe` na página de **Releases**.
-2. Dê um duplo clique e siga as telas. O arquivo não é assinado: confira o SHA-256 da
-   Release e, se bater, clique em **Mais informações > Executar assim mesmo**.
-3. Ao terminar, use o **Painel do Nyx** (menu Iniciar > Nyx) para entrar na conta, criar a
-   senha falada e iniciar o assistente.
+The installer and the app screens are in Portuguese.
 
-Prefere instalar à mão? Veja [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+1. Download `Nyx-Installer.exe` from the **Releases** page.
+2. Double-click it and follow the screens. The file is not signed: check the SHA-256 from the
+   Release and, if it matches, click **More info > Run anyway** (**Mais informações > Executar
+   assim mesmo** on a Portuguese Windows).
+3. When it finishes, use the **Painel do Nyx** (Nyx Panel, Start menu > Nyx) to sign in to
+   your account, create the spoken password and start the assistant.
 
-## O que falar
+Prefer to install by hand? See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) (in Portuguese).
 
-| Quero | Falo |
+## What to say
+
+Commands are spoken in Portuguese.
+
+| I want to | I say |
 |---|---|
-| Chamar | "Olá Nyx" (pronuncie "niks"), depois a senha |
-| Abrir um site | "Abre o site [nome]" |
-| Mandar mensagem | "Manda no WhatsApp para [contato]: [texto]", depois "confirmo" |
-| Ver e-mails | "Tenho e-mail novo?" |
-| Parar | "Pare" (ou "Pare Nyx" enquanto ele fala) |
-| Autorizar | "Confirmo" |
-| Encerrar | "Tchau Nyx" |
+| Call it | "Olá Nyx" (pronounced "niks"), then the password |
+| Open a website | "Abre o site [name]" |
+| Send a message | "Manda no WhatsApp para [contact]: [text]", then "confirmo" |
+| Check email | "Tenho e-mail novo?" |
+| Stop | "Pare" (or "Pare Nyx" while it is talking) |
+| Authorize | "Confirmo" |
+| End the conversation | "Tchau Nyx" |
 
-A imagem no topo traz a lista maior de comandos.
+The image at the top has the longer list of commands.
 
-## Vozes
+## Voices
 
-As duas vozes rodam no seu PC, sem internet e sem enviar o texto a ninguém:
+Both voices run on your PC, with no internet and without sending the text to anyone:
 
-- **Português do Brasil**: a voz feminina `af_bella` do Kokoro. Tem um pouco de sotaque estrangeiro, mas é muito mais
-  rápida que as vozes online (como a da Microsoft, que dependem da sua conexão).
-- **Inglês**: a mesma voz.
+- **Brazilian Portuguese**: Kokoro's female voice `af_bella`. It has a slight foreign accent,
+  but it is much faster than online voices (such as Microsoft's, which depend on your
+  connection).
+- **English**: the same voice.
 
-O instalador baixa o modelo (cerca de 350 MB).
+The installer downloads the model (about 350 MB).
 
-## Privacidade
+## Privacy
 
-| Dado | Para onde vai |
+| Data | Where it goes |
 |---|---|
-| Áudio do microfone | Fica no PC |
-| Texto do pedido, telas, páginas e resultados de conectores | Anthropic |
-| Voz falada | Fica no PC: as vozes são locais |
-| O que você conta na entrevista "Faça a Nyx te conhecer" | `about_me.md` no PC; o texto vai à Anthropic junto com as conversas |
-| Senha falada | Fica no PC |
+| Microphone audio | Stays on the PC |
+| Request text, screens, pages and connector results | Anthropic |
+| Spoken voice | Stays on the PC: the voices are local |
+| What you tell in the "Faça a Nyx te conhecer" (get to know me) interview | `about_me.md` on the PC; the text goes to Anthropic along with the conversations |
+| Spoken password | Stays on the PC |
 
-## Saiba mais
+## Learn more
 
-- [Conectores](docs/CONNECTORS.md): Obscura, Firecrawl, celular, mensagens, Gmail e como
-  ligar qualquer conector MCP.
-- [Configuração e uso](docs/CONFIGURATION.md): painel e atalhos, voz, tratamento, a
-  carinha, instalação manual.
-- [Desenvolvimento](docs/DEVELOPMENT.md): gerar o instalador, estrutura, testes e
-  limitações.
-- [Arquitetura](docs/ARCHITECTURE.md) e [Segurança](docs/SECURITY.md).
+These documents are in Portuguese.
 
-## Licenças de terceiros
+- [Connectors](docs/CONNECTORS.md): Obscura, Firecrawl, phone, messages, Gmail and how to
+  plug in any MCP connector.
+- [Configuration and use](docs/CONFIGURATION.md): panel and shortcuts, voice, form of
+  address, the face, manual installation.
+- [Development](docs/DEVELOPMENT.md): building the installer, structure, tests and
+  limitations.
+- [Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md).
 
-`firecrawl/obscura.patch` modifica código do Firecrawl e segue a licença dele (AGPL-3.0).
-Obscura (Apache-2.0), scrcpy (Apache-2.0), os modelos Vosk e Whisper e os pacotes Python
-têm licenças próprias e não são redistribuídos aqui.
+## Third-party licenses
+
+`firecrawl/obscura.patch` modifies Firecrawl code and follows its license (AGPL-3.0).
+Obscura (Apache-2.0), scrcpy (Apache-2.0), the Vosk and Whisper models and the Python
+packages have their own licenses and are not redistributed here.
