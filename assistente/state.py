@@ -1,6 +1,7 @@
 """Writes Nyx's state to state.txt (Nyx folder in LOCALAPPDATA), for the on-screen face.
 
-States: dormindo, acordando, ouvindo, pensando, trabalhando, falando, erro, pausada.
+States: dormindo, acordando, ouvindo, pensando, trabalhando, falando, erro, pausada,
+mudo (microphone cut inside a conversation; "microfone" in command.txt turns it back on).
 While working, the file may carry a second word with what is being done ("trabalhando navegador"),
 which the face turns into an animated icon (see `classificar`).
 Only the face (Nyx-Face.exe) reads that file; failing here must never take the conversation down.
@@ -60,7 +61,7 @@ def definir(nome, atividade=""):
 
 
 def comando(*aceitos, validade=3.0):
-    """Order given with the mouse on the face: acordar, pausar, retomar or parar.
+    """Order given with the mouse on the face: acordar, pausar, retomar, parar or microfone.
 
     Returns the order if it is among `aceitos` (and deletes it). An old order, which nobody
     handled in time, is discarded: it must not fire minutes later.

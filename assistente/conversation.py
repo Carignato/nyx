@@ -28,6 +28,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from browser import Navegador
+import agent_session
+import face
 from phone import Celular
 from messages import Mensagens, descrever_envio, servico_da_ferramenta
 from gmail import SENDING_ACTIONS, Gmail
@@ -120,17 +122,31 @@ SO_MODELO = set("""haiku sonnet opus modelo modelos usando usa esta voce qual au
     ao pelo esse este entao""".split())
 LIMITE_CONTEXTO = 40000           # tokens; above this the session starts over from scratch
 BLOCO = 1600                      # 0,1 s
-FIM_DE_FALA = 5                   # silence blocks (0.5 s); raise it if it cuts your speech
-FIM_DE_FALA_EN = 20               # in English you think the sentence through: waits 2 s if it looks incomplete
-FIM_DE_FALA_EN_FRASE = 7          # in English, a sentence that already ends in . ? ! is cut at 0.7 s
+# Seconds of silence that end an utterance. The user changes it in listening.json ("pause_seconds").
+PAUSE_SECONDS = 1.8
+LISTENING_FILE = Path(os.environ.get("NYX_LISTENING")
+                      or Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "listening.json")
 ADIANTAR = 3                      # with this much silence (0.3 s) the transcription already starts
-ESPERA_CONVERSA = 120             # seconds without speech until it ends
+ESPERA_CONVERSA = 180             # seconds without speech for her until the microphone is cut
+MUTED_MINUTES = 30                # the unlocked conversation waits this long with the microphone cut
+FOLLOW_UP_SECONDS = 8             # after she speaks, the next utterance needs no name
+QUESTION_FOLLOW_UP_SECONDS = 20   # the same when she asked something
+# Ctrl+Alt+M turns the cut microphone back on (Ctrl+Alt+X already means "stop").
+TECLAS_MICROFONE = (0x11, 0x12, 0x4D)
 ESPERA_CONFIRMACAO = 15
 ESPERA_SENHA = 10
 TENTATIVAS_SENHA = 3
 DESPEDIDAS = {"tchau", "ate mais", "encerrar", "encerrar conversa", "pode encerrar",
               *(f"{d} {n}" for d in ("tchau", "ate mais") for n in config.NOMES)}
+# The question voice_rules.md makes Claude ask before writing down a request (normalized text).
+PERGUNTA_ANOTAR = ("quer que eu anote o pedido", "want me to write down the request")
 CONFIRMACOES = {"confirmo", "sim confirmo", "eu confirmo", "confirmado"}
+# A bare "sim" or "não" often opens a longer sentence: waits a bit more than for "confirmo".
+SHORT_ANSWERS = {"sim", "nao", "ok", "pode", "isso", "yes", "no"}
+# An utterance that stops on one of these words is not finished yet.
+DANGLING_WORDS = set("""e ou mas que porque pra para de do da no na em com o a um uma os as se
+    quando como entao tipo ai por pelo pela ao meu minha seu sua and or but because so the an
+    to of in on with if when my your um uh""".split())
 _NOME = config.CHAMADOS[0]
 FRASES_PARAR = [f"pare {_NOME}", f"para {_NOME}", f"{_NOME} pare", f"{_NOME} para",
                 f"chega {_NOME}", f"{_NOME} chega", "pare", "para", "chega", _NOME, "[unk]"]
@@ -168,11 +184,17 @@ DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-
 # Short phrases are kept on disk and play without waiting for the voice service.
 DESPEDIDA = config.com_tratamento("Até mais")
 EM_ESPERA = config.com_tratamento("Vou voltar a ficar em espera")
+MICROFONE_CORTADO = ("Vou cortar o microfone por privacidade. Para voltar, clique duas vezes "
+                     "na carinha ou aperte Control Alt M.")
+MICROFONE_LIGADO = "Microfone ligado."
+POIS_NAO = config.com_tratamento("Pois não")
+ESCUTO_TUDO = "Certo. Até o fim da conversa respondo mesmo sem ouvir meu nome."
+SO_COM_NOME = "Certo. Fora da resposta logo depois da minha fala, só respondo quando ouvir meu nome."
 PAUSANDO = ("Modo pausa. Paro de ouvir o microfone. Para voltar, clique com o botão direito "
             "na carinha e escolha Retomar a escuta.")
 LIBERADO = config.liberado()
 FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta, tente falar novamente após o bipe.", LIBERADO, "Pronto.","Um momento.", "Está autorizado.", "Não vou fazer.",
-                  DESPEDIDA, EM_ESPERA,
+                  DESPEDIDA, EM_ESPERA, MICROFONE_CORTADO, MICROFONE_LIGADO, POIS_NAO,
                   "De nada.", "Esforço baixo.", "Esforço médio.", "Esforço alto.",
                   "Esforço extra alto.", "Esforço máximo.", "Esforço automático.",
                   "Modelo Haiku.", "Modelo Sonnet.", "Modelo Opus.", "Modelo automático.")
@@ -190,6 +212,11 @@ PEDE_MODO_JOGO = re.compile(
 # Pause: stops listening to the microphone until "Retomar a escuta" on the face's menu.
 PEDE_PAUSA = re.compile(r"\bmodo (de )?pausa\b|\bpaus\w* (a )?escuta\b|\bpaus\w* o microfone\b"
                         r"|\bpar\w* de (me )?(escutar|ouvir)\b|\bdeslig\w* o microfone\b")
+PEDE_CARINHA = re.compile(r"\b(mostr\w*|abr[aei]\w*|reabr\w*|volt[ae]\w*|tra[gz]\w*|exib\w*|"
+                          r"aparec\w*|cade|perdi|sumiu)\b.*\bcarinha\b|\bcarinha\b.*\b(sumiu|"
+                          r"desapareceu|volt[ae]\w*)\b")
+NAO_E_MOSTRAR = re.compile(r"\b(nao|fech\w*|escond\w*|tir[ae]\w*|mud\w*|troc\w*|cor|olhos?|"
+                           r"tamanho)\b")
 SAIDA_PAUSA = 3                   # exit code: nyx.py goes to "pausada"
 REGRAS_ATENDENTE = """Você atende o usuário por voz enquanto outro agente executa o pedido dele.
 Cada mensagem traz entre colchetes o pedido em andamento e o que o agente faz agora.
@@ -207,6 +234,13 @@ APOIO_PARAR = (set("ai agora por favor ja de falar pode isso a boca".split())
 VARIANTES_NOME = ({palavra for n in config.NOMES for palavra in n.split()}
                   | set("onyx onix mix vix mics nyks niques claudio claude cloud nick".split()))
 JANELA_PARAR = 2.0                # seconds of audio analyzed at a time
+# Words that only call her ("Nyx", "ei Nyx"): answered locally with "Pois não".
+SO_CHAMADO = set("ei oi ola hey alo e ai".split())
+# Turn the name requirement off or on for the rest of the conversation.
+PEDE_ESCUTAR_TUDO = re.compile(r"\b(escut\w*|ouv\w*|respond\w*) (a )?tudo\b"
+                               r"|\bsem (precisar )?(eu )?(falar|dizer|chamar)( (o|pelo) (seu )?nome)?\b")
+PEDE_SO_COM_NOME = re.compile(r"\bso (com|quando|se) (eu )?(o )?(seu )?(nome|falar|disser|chamar)\b"
+                              r"|\b(escut\w*|ouv\w*|respond\w*) so (com|quando|se)\b")
 FANTASMAS = ("amara org", "legendas pela comunidade", "inscreva se no canal")
 
 
@@ -237,7 +271,77 @@ def limpar_para_voz(texto):
     return re.sub(r"[*`#_|>]+", " ", texto).strip()
 
 
+def listening_setting(key, default, low, high):
+    """Number from listening.json, clamped; read at every use so an edit applies at once."""
+    try:
+        value = float(json.loads(LISTENING_FILE.read_text(encoding="utf-8-sig"))[key])
+        return min(max(value, low), high)
+    except (OSError, ValueError, KeyError, TypeError):
+        return default
+
+
+def pause_setting():
+    """Base pause in seconds."""
+    return listening_setting("pause_seconds", PAUSE_SECONDS, 0.8, 5.0)
+
+
+def require_name_setting():
+    """listening.json "require_name": false lets every utterance through, as before."""
+    try:
+        return json.loads(LISTENING_FILE.read_text(encoding="utf-8-sig")).get("require_name") is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def cita_o_nome(texto):
+    """Does the utterance call her? Accepts how Whisper tends to write "Nyx" ("Nix", "Onyx")."""
+    return bool(set(normalizar(texto).split()) & VARIANTES_NOME)
+
+
+def so_chamou(texto):
+    """Only the name, maybe with "ei"/"oi": "Nyx?", "Ei, Nix"."""
+    palavras = set(normalizar(texto).split())
+    return bool(palavras & VARIANTES_NOME) and palavras <= VARIANTES_NOME | SO_CHAMADO
+
+
+def tela_bloqueada():
+    """True when Windows is locked (the input desktop is the secure one)."""
+    user32 = ctypes.windll.user32
+    user32.OpenInputDesktop.restype = ctypes.c_void_p
+    mesa = user32.OpenInputDesktop(0, False, 0x0100)      # DESKTOP_SWITCHDESKTOP
+    if not mesa:
+        return True
+    user32.CloseDesktop(ctypes.c_void_p(mesa))
+    return False
+
+
+def pause_blocks(text, english, base):
+    """Silent blocks (0.1 s) that end the utterance, judged by what was transcribed so far.
+
+    `text` is None when there is no early transcription to judge by.
+    """
+    seconds = base
+    if text:
+        words = normalizar(text)
+        ending = text.rstrip()
+        if words in CONFIRMACOES or e_despedida(text) or e_ordem_de_parar(text):
+            seconds = 0.7
+        elif words in SHORT_ANSWERS:
+            seconds = 1.0
+        elif ending.endswith(("?", "!")):
+            seconds = base - 0.5
+        # Whisper may close an unfinished sentence with a period: the last word counts first.
+        elif ending.endswith(("...", "…", ",")) or set(words.split()[-1:]) & DANGLING_WORDS:
+            seconds = base + 0.7
+        elif ending.endswith("."):
+            seconds = base - 0.5
+        elif english:             # in English you think the sentence through
+            seconds = base + 0.7
+    return round(seconds * TAXA / BLOCO)
+
+
 class Microfone:
+    silence_seconds = PAUSE_SECONDS   # silence that ended the last utterance
     parcial = None                    # function that starts transcribing before the end
     adiantado = None                  # Future of that transcription, if it is still valid
     idioma = None                     # function that returns "pt"/"en" for the last transcribed utterance
@@ -247,9 +351,34 @@ class Microfone:
         self.copia = None             # fila do Interruptor
         self.fila = queue.Queue(maxsize=100)
         self.volumes = deque(maxlen=100)
-        self.fluxo = sd.RawInputStream(samplerate=TAXA, blocksize=BLOCO, dtype="int16",
-                                       channels=1, callback=self._capturar)
-        self.fluxo.start()
+        self.fluxo = None
+        self.ligar()
+
+    def ligar(self):
+        """Opens the microphone (again, after `cortar`)."""
+        import sounddevice as sd
+        if self.fluxo is not None:
+            return
+        try:
+            fluxo = sd.RawInputStream(samplerate=TAXA, blocksize=BLOCO, dtype="int16",
+                                      channels=1, callback=self._capturar)
+        except sd.PortAudioError:
+            sd._terminate()           # the devices may have changed while it was closed
+            sd._initialize()
+            fluxo = sd.RawInputStream(samplerate=TAXA, blocksize=BLOCO, dtype="int16",
+                                      channels=1, callback=self._capturar)
+        fluxo.start()
+        self.fluxo = fluxo
+
+    def cortar(self):
+        """Closes the microphone device: nothing is captured until `ligar`."""
+        if self.fluxo is not None:
+            self.fluxo.close()
+            self.fluxo = None
+        for fila in (self.fila, self.copia):
+            if fila is not None:
+                with fila.mutex:
+                    fila.queue.clear()
 
     def _capturar(self, dados, quadros, tempo, status):
         for fila in (self.fila, self.copia):
@@ -258,13 +387,6 @@ class Microfone:
                     fila.put_nowait(bytes(dados))
             except queue.Full:
                 pass
-
-    def _frase_completa(self):
-        """The early transcription is already done and ends like a finished sentence."""
-        futuro = self.adiantado
-        if not futuro or not futuro.done() or futuro.exception():
-            return False
-        return futuro.result().rstrip().endswith((".", "?", "!"))
 
     def gravar(self, espera, mudo=None, fim=None):
         """Returns the PCM of an utterance, or None if nobody speaks within `espera` seconds.
@@ -277,6 +399,8 @@ class Microfone:
         anteriores, fala = deque(maxlen=5), []
         self.adiantado = None
         seguidos = silencio = blocos = 0
+        base = pause_setting()
+        shortest = round(min(0.7, base) * TAXA / BLOCO)
         while True:
             if not fala and fim and fim():
                 return None
@@ -306,17 +430,20 @@ class Microfone:
                     self.adiantado = None       # you kept talking: the early transcription is no longer valid
                 elif silencio == ADIANTAR and self.parcial:
                     self.adiantado = self.parcial(b"".join(fala))
-                limite = FIM_DE_FALA
-                if self.idioma and silencio >= FIM_DE_FALA and self.adiantado:
-                    try:    # the early transcription already says whether you are speaking English
-                        self.adiantado.result(timeout=2)
-                    except Exception:
-                        pass
-                if self.idioma and self.idioma() == "en":
-                    limite = FIM_DE_FALA_EN_FRASE if self._frase_completa() else FIM_DE_FALA_EN
-                if silencio >= limite or len(fala) * BLOCO / TAXA >= 60:
-                    if silencio < limite:
+                ended = False
+                if silencio >= shortest:
+                    text = None
+                    if self.adiantado:
+                        try:    # the early transcription says how the sentence stands
+                            text = self.adiantado.result(timeout=2)
+                        except Exception:
+                            pass
+                    english = bool(self.idioma) and self.idioma() == "en"
+                    ended = silencio >= pause_blocks(text, english, base)
+                if ended or len(fala) * BLOCO / TAXA >= 60:
+                    if not ended:
                         self.adiantado = None
+                    self.silence_seconds = silencio * BLOCO / TAXA
                     return b"".join(fala)
 
 
@@ -412,6 +539,7 @@ class Voz:
         self.audios = asyncio.Queue(maxsize=1)
         self.geracao = 0              # changes when told to be quiet
         self.fim_da_fala = None
+        self.silence_seconds = PAUSE_SECONDS
         self.modo = None              # "en": English only, until the user asks for Portuguese
         self.usuario_en = False       # the user's last utterance was in English
         self.dizendo = ""
@@ -510,7 +638,7 @@ class Voz:
                         if self.fim_da_fala:
                             logging.info("Atraso até a voz: %.1f s (mais %.1f s de silêncio)",
                                          time.time() - self.fim_da_fala,
-                                         FIM_DE_FALA * BLOCO / TAXA)
+                                         self.silence_seconds)
                             self.fim_da_fala = None
                         marcar("som_inicio")
                         self.dizendo = texto
@@ -789,6 +917,13 @@ def pede_modo_jogo(texto):
     return bool(PEDE_MODO_JOGO.fullmatch(normalizar(texto)))
 
 
+def asks_for_face(texto):
+    """"Eu perdi a carinha", "mostra a carinha de novo": handled here, without Claude."""
+    pedido = normalizar(texto)
+    return (len(pedido.split()) <= 14 and bool(PEDE_CARINHA.search(pedido))
+            and not NAO_E_MOSTRAR.search(pedido))
+
+
 def com_data(texto, nota=""):
     """Adds date and time to the request, so Claude does not need a tool."""
     agora = datetime.now()
@@ -936,10 +1071,15 @@ class Conversa:
         self.pedido, self.pedido_inicio = "", 0.0
         self.atividade, self.atividade_desde = "pensando", 0.0
         self.pedidos = []             # requests made during another one, in order
+        self.esperando_resposta = False   # Claude asked something this session has to hear back
         self.confirmacao = None       # (Future, time) while waiting for the "confirmo"
         self.fim_ultima = 0.0
         self.saudar = None            # who plays the greeting; None = this process
         self.pausar = False           # "modo pausa": nyx.py stops listening after this conversation
+        self.inicio_ultima = 0.0      # when the last utterance started
+        self.janela = (0.0, 0.0)      # an utterance starting inside it needs no name
+        self.perguntou = False        # her last answer ended in a question
+        self.escuta_tudo = None       # True/False said by voice; None = listening.json
 
     def uso_total(self):
         return somar_uso(self.uso_anterior, self.uso_sessao, self.uso_atendente)
@@ -1026,29 +1166,57 @@ class Conversa:
         except Exception as erro:
             logging.warning("Não troquei modelo ou esforço: %r", erro)
 
-    async def ouvir(self, espera, ocupado=False):
+    def abrir_janela(self, pergunta=False):
+        """She just spoke: for a few seconds the answer needs no name."""
+        segundos = QUESTION_FOLLOW_UP_SECONDS if pergunta else FOLLOW_UP_SECONDS
+        agora = time.time()
+        # Speech that began a moment before (while her echo died out) still counts.
+        self.janela = (agora - 1.0, agora + listening_setting(
+            "question_follow_up_seconds" if pergunta else "follow_up_seconds", segundos, 0, 120))
+
+    def para_mim(self, texto):
+        """Is this utterance for her? Filtered here, before Claude or any command sees it."""
+        if CONHECER or not (require_name_setting() if self.escuta_tudo is None
+                            else not self.escuta_tudo):
+            return True
+        abriu, fecha = self.janela
+        if abriu <= self.inicio_ultima <= fecha or cita_o_nome(texto):
+            return True
+        if e_ordem_de_parar(texto):           # "pare" always works
+            return True
+        espera = self.confirmacao             # the "confirmo" she asked for
+        return bool(self.esperando_resposta or (espera and not espera[0].done()))
+
+    async def ouvir(self, espera, ocupado=False, bip=True):
         if ocupado:                   # no beep; ignores its own voice; stops if the request ends
             tarefa = self.tarefa
             pcm = await asyncio.to_thread(self.mic.gravar, None, mudo=self.voz.tocando,
                                           fim=tarefa.done)
         else:
-            winsound.Beep(880, 120)   # "you may speak" signal
+            if bip:
+                winsound.Beep(880, 120)   # "you may speak" signal
             pcm = await asyncio.to_thread(self.mic.gravar, espera)
         if pcm is None:
             return None
         self.fim_ultima = time.time()
+        self.inicio_ultima = self.fim_ultima - len(pcm) / 2 / TAXA
         if self.voz and not ocupado:
             self.voz.fim_da_fala = self.fim_ultima
+            self.voz.silence_seconds = self.mic.silence_seconds
         marcar("fala_durante" if ocupado else "fala_fim",
-               audio=round(len(pcm) / 2 / TAXA, 1), silencio_antes=FIM_DE_FALA * BLOCO / TAXA)
+               audio=round(len(pcm) / 2 / TAXA, 1), silencio_antes=getattr(self.mic, "silence_seconds", None))
         adiantado = getattr(self.mic, "adiantado", None)
         if adiantado:
             texto = await asyncio.wrap_future(adiantado)
         else:
             texto = await asyncio.to_thread(self.transcritor.texto, pcm)
+        return texto
+
+    @staticmethod
+    def registrar_fala(texto):
+        """Logs an utterance accepted as meant for her (ignored ones never reach the logs)."""
         logging.info("Você: %s", texto)
         marcar("transcrito", texto=texto)
-        return texto
 
     async def ouvir_confirmacao(self):
         """Waits for the next utterance, delivered by the main loop. None if the deadline passes."""
@@ -1236,6 +1404,14 @@ class Conversa:
         if self.gerando:
             await cliente.interrupt()
 
+    def dizer(self, parte):
+        """Speaks a piece of Claude's answer; "IGNORAR" (not meant for her) stays silent."""
+        if normalizar(parte) == "ignorar":
+            logging.info("Claude achou que a fala não era para ela")
+            return False
+        self.voz.falar(parte)
+        return True
+
     async def responder(self, cliente, pergunta):
         from claude_agent_sdk import ResultMessage
         from claude_agent_sdk.types import StreamEvent
@@ -1249,6 +1425,7 @@ class Conversa:
         self.interruptor.ligar()
         vigia = asyncio.create_task(self._vigiar(cliente))
         pendente, comecou, falou = "", False, False
+        dito = ""
         async for msg in cliente.receive_response():
             if (isinstance(msg, StreamEvent) and msg.parent_tool_use_id is None
                     and not parou.is_set() and not self.negado):
@@ -1264,7 +1441,9 @@ class Conversa:
                                        else "Um momento.")
                         falou = True
                 if evento.get("type") == "content_block_delta":
-                    pendente += evento["delta"].get("text", "")
+                    trecho = evento["delta"].get("text", "")
+                    pendente += trecho
+                    dito += trecho
                     # Speaks each sentence as soon as it is complete.
                     partes = re.split(r"(?<=[.!?])\s+|\n+", pendente)
                     pendente = partes.pop()
@@ -1275,11 +1454,10 @@ class Conversa:
                             pendente = pendente[virgula + 2:]
                     comecou = comecou or bool(partes)
                     for parte in partes:
-                        self.voz.falar(parte)
-                        falou = True
+                        falou = self.dizer(parte) or falou
                 elif evento.get("type") == "content_block_stop" and pendente:
-                    self.voz.falar(pendente)
-                    pendente, falou = "", True
+                    falou = self.dizer(pendente) or falou
+                    pendente = ""
             elif isinstance(msg, ResultMessage) and msg.usage:
                 u = msg.usage
                 marcar("resposta_fim", api_ms=msg.duration_api_ms, total_ms=msg.duration_ms,
@@ -1295,6 +1473,10 @@ class Conversa:
                 logging.error("Erro do Claude: %s %s", msg.subtype, msg.result)
                 self.voz.falar("O Claude retornou um erro. Veja o log.")
         self.gerando = False
+        feito = normalizar(dito)
+        self.esperando_resposta = (not parou.is_set()
+                                   and any(p in feito for p in PERGUNTA_ANOTAR))
+        self.perguntou = not parou.is_set() and dito.rstrip().endswith("?")
         await self.voz.terminar()
         self.interruptor.desligar()
         if parou.is_set():
@@ -1332,8 +1514,12 @@ class Conversa:
             return cliente
         self.tarefa.result()          # a request error goes up to the general handler
         self.tarefa = None
+        self.abrir_janela(self.perguntou or self.esperando_resposta)
         if self.interruptor.disparou.is_set():
             self.pedidos.clear()
+        if self.esperando_resposta:
+            # The "sim"/"não" has to reach this same session: no new session or queued request yet.
+            return cliente
         uso = (await cliente.get_context_usage()).get("totalTokens", 0)
         if uso > LIMITE_CONTEXTO:
             logging.info("Contexto em %s tokens: começando sessão nova", uso)
@@ -1377,10 +1563,83 @@ class Conversa:
         elif normalizar(resposta) != "ignorar":
             self.voz.falar(resposta)
 
+    def ajuste_de_atencao(self, texto):
+        """"Nyx" alone, and turning the name requirement off or on. None if it is not that."""
+        if so_chamou(texto):
+            return POIS_NAO
+        pedido = normalizar(texto)
+        if len(pedido.split()) > 12:
+            return None
+        if PEDE_SO_COM_NOME.search(pedido):
+            self.escuta_tudo = False
+            return SO_COM_NOME
+        if PEDE_ESCUTAR_TUDO.search(pedido):
+            self.escuta_tudo = True
+            return ESCUTO_TUDO
+        return None
+
+    async def cortar_microfone(self):
+        """After a long silence: closes the microphone and keeps the conversation.
+
+        Ctrl+Alt+M or the face turn it back on without the wake call or the password. False when
+        the conversation ended instead: Windows was locked or the cut lasted too long.
+        """
+        self.voz.falar(MICROFONE_CORTADO)
+        await self.voz.terminar()
+        self.mic.cortar()
+        state.definir("mudo")
+        logging.info("Microfone cortado por inatividade")
+        tecla = ctypes.windll.user32.GetAsyncKeyState
+        limite = time.time() + 60 * listening_setting("muted_minutes", MUTED_MINUTES, 1, 240)
+        while True:
+            if state.comando("microfone"):
+                origem = "carinha"
+                break
+            if all(tecla(k) & 0x8000 for k in TECLAS_MICROFONE):
+                origem = "atalho"
+                break
+            if time.time() > limite or tela_bloqueada():
+                # Somebody else could turn it back on: the next time asks for "Olá Nyx" and the password.
+                logging.info("Conversa encerrada com o microfone cortado (%s)",
+                             "tela bloqueada" if time.time() <= limite else "tempo esgotado")
+                return False
+            await asyncio.sleep(0.05)
+        await asyncio.to_thread(self.mic.ligar)
+        logging.info("Microfone ligado de novo (%s)", origem)
+        state.definir("ouvindo")
+        self.voz.falar(MICROFONE_LIGADO)
+        await self.voz.terminar()
+        self.abrir_janela(pergunta=True)
+        return True
+
     def resposta_sem_claude(self, texto):
+        if asks_for_face(texto):
+            return face.show()
         if pergunta_de_tokens(texto):
             return frase_de_tokens(self.uso_total(), "modelo" in normalizar(texto))
         return self.comando_de_ajuste(texto) or resposta_local(texto)
+
+    async def open_agent(self, task):
+        """Claude Code with the nyx-agent: always asks out loud first. Returns what happened."""
+        # It is about changing this program: the "programa" row of the table, never released.
+        if permissions.decisao("programa") == permissions.BLOQUEAR:
+            result = "Isso está bloqueado nas permissões."
+        else:
+            result = agent_session.problem()
+        if not result:
+            about = f" com a tarefa: {task}" if task else ""
+            self.voz.falar(f"Vou abrir o Claude Code com o agente da Nyx{about}. "
+                           "Posso fazer? Diga confirmo.")
+            await self.voz.terminar()
+            reply = await self.ouvir(ESPERA_CONFIRMACAO)
+            if reply:
+                self.registrar_fala(reply)
+            result = (agent_session.open_session(task)
+                      if normalizar(reply or "") in CONFIRMACOES else "Não vou fazer.")
+        logging.info("Agente da Nyx: %s", result)
+        self.voz.falar(result)
+        await self.voz.terminar()
+        return result
 
     async def durante_tarefa(self, texto):
         """Handles an utterance heard while a request is running. True ends the conversation."""
@@ -1399,6 +1658,9 @@ class Conversa:
             return despedida
         if pergunta_situacao(texto):
             self.voz.falar(self.situacao())
+            return False
+        if agent_session.requested_task(texto) is not None:
+            self.voz.falar("Estou no meio de uma tarefa. Peça o agente quando ela acabar.")
             return False
         if pede_pausa(texto):
             self.voz.falar("Estou no meio de uma tarefa. Peça a pausa quando ela acabar.")
@@ -1465,10 +1727,14 @@ class Conversa:
             if CONHECER:
                 self.iniciar(cliente, "Comece a entrevista agora.")
             ultima_fala = time.time()
+            self.abrir_janela(pergunta=True)        # "o que deseja?"
+            heard = []      # what was said, for "passa isso para o agente"
+            bip = True
             while True:
                 if self.tarefa and self.tarefa.done():
                     cliente = await self.concluir(cliente)
                     ultima_fala = time.time()
+                    bip = True
                 if (CONHECER and not self.ocupado() and self.interruptor.disparou.is_set()
                         and e_pare(self.interruptor.ouvido_parar)):
                     # "pare" over the speech: in the interview this ends it for good.
@@ -1477,15 +1743,33 @@ class Conversa:
                 if self.ocupado():
                     texto = await self.ouvir(None, ocupado=True)
                 else:
-                    # Noise without words does not renew the conversation deadline.
-                    resta = ESPERA_CONVERSA - (time.time() - ultima_fala)
-                    texto = await self.ouvir(resta) if resta > 0 else None
+                    # Noise, and talk that is not for her, do not renew the deadline.
+                    espera = listening_setting("mute_after_seconds", ESPERA_CONVERSA, 30, 3600)
+                    resta = espera - (time.time() - ultima_fala)
+                    texto = await self.ouvir(resta, bip=bip) if resta > 0 else None
                     if texto is None:
-                        self.voz.falar(EM_ESPERA)
-                        break
+                        if CONHECER:
+                            self.voz.falar(EM_ESPERA)
+                            break
+                        if not await self.cortar_microfone():
+                            break
+                        ultima_fala = time.time()
+                        bip = True
+                        continue
+                bip = False
                 if not texto:
                     continue
+                # First: a request that just ended opens the follow-up window.
                 cliente = await self.concluir(cliente)
+                if not self.para_mim(texto):
+                    # Not even the text goes to the log: it may be a conversation with someone else.
+                    logging.info("Fala sem o nome, ignorada (%d palavras)", len(texto.split()))
+                    marcar("ignorada")
+                    if not self.ocupado():
+                        state.definir("ouvindo")
+                    continue
+                self.registrar_fala(texto)
+                bip = True
                 if self.ocupado():
                     if await self.durante_tarefa(texto):
                         await asyncio.wait([self.tarefa], timeout=10)
@@ -1501,6 +1785,16 @@ class Conversa:
                 if e_despedida(texto):
                     self.voz.falar(DESPEDIDA)
                     break
+                # Before the other commands: the task may mention pause, the face and so on.
+                task = None if CONHECER else agent_session.requested_task(texto)
+                if task is None:
+                    heard = (heard + [texto])[-5:]
+                else:
+                    task = agent_session.with_context(task, heard)
+                    self.locais.append(await self.open_agent(task))
+                    ultima_fala = time.time()
+                    self.abrir_janela()
+                    continue
                 if pede_pausa(texto) and not CONHECER:
                     self.pausar = True
                     self.voz.falar(PAUSANDO)
@@ -1509,13 +1803,15 @@ class Conversa:
                     state.definir("trabalhando", "jogo")     # gamepad on the face
                     local = await asyncio.to_thread(game_mode.ativar)
                 else:
-                    local = self.resposta_sem_claude(texto)
+                    local = self.ajuste_de_atencao(texto) or self.resposta_sem_claude(texto)
                 if local:
                     self.locais.append(local)
                     await self.falar_interrompivel(local)
                     ultima_fala = time.time()
+                    self.abrir_janela(local == POIS_NAO)
                     continue
                 self.iniciar(cliente, texto)
+                self.abrir_janela()     # a correction right after the request needs no name
             await self.voz.terminar()
         finally:
             preparo.cancel()

@@ -136,7 +136,8 @@ def preparar():
     inicio = time.time()
     processo = subprocess.Popen(
         [str(python), str(PASTA / "conversation.py"), "--espera"], cwd=PASTA,
-        stdin=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
+        stdin=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW,
+        env={**os.environ, "NYX_PID": str(os.getpid())})    # face.py ties the face to it
     processo.inicio = inicio
     return processo
 

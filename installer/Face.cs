@@ -24,6 +24,19 @@ static class Programa
 {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
+    // face.log says why the face left the screen.
+    public static void Registrar(string texto)
+    {
+        try
+        {
+            var dados = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? ".", "Nyx");
+            Directory.CreateDirectory(dados);
+            File.AppendAllText(Path.Combine(dados, "face.log"), DateTime.Now + " " + texto + Environment.NewLine);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -51,16 +64,11 @@ static class Programa
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += delegate(object o, ThreadExceptionEventArgs e)
             {
-                try
-                {
-                    var dados = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? ".", "Nyx");
-                    Directory.CreateDirectory(dados);
-                    File.AppendAllText(Path.Combine(dados, "face.log"), DateTime.Now + " " + e.Exception + Environment.NewLine);
-                }
-                catch (IOException) { }
+                Registrar(e.Exception.ToString());
                 Environment.Exit(1);                          // a face that cannot draw must not hang around
             };
             Application.EnableVisualStyles();
+            Registrar("opened, pid " + System.Diagnostics.Process.GetCurrentProcess().Id + ", --pai " + pai);
             Application.Run(new Janela(pai, pos, demo));
         }
         return 0;
@@ -77,9 +85,9 @@ class Cena
     static readonly RectangleF Painel = new RectangleF(8, 8, 144, 176);
     const float RaioPainel = 30f;
     public static readonly string[] Estados =
-        { "dormindo", "acordando", "ouvindo", "pensando", "trabalhando", "falando", "erro", "pausada" };
+        { "dormindo", "acordando", "ouvindo", "pensando", "trabalhando", "falando", "erro", "pausada", "mudo" };
     static readonly string[] Nomes =
-        { "Dormindo", "Acordando", "Ouvindo", "Pensando", "Trabalhando", "Falando", "Sem microfone", "Pausada" };
+        { "Dormindo", "Acordando", "Ouvindo", "Pensando", "Trabalhando", "Falando", "Sem microfone", "Pausada", "Microfone cortado" };
 
     // Nyx palette (same values as Theme.cs and the logo).
     static readonly Color Marinho = Color.FromArgb(16, 22, 36);
@@ -97,11 +105,12 @@ class Cena
         Color.FromArgb(255, 238, 214),    // falando: warm white
         Color.FromArgb(235, 105, 105),    // erro: Theme.Error
         Color.FromArgb(150, 160, 182),    // pausada: Theme.Muted
+        Color.FromArgb(186, 150, 230),    // mudo: soft violet (awake, microphone cut)
     };
     // How alive the circuits look in each state.
     // How strongly the tint colors the navy background (the cream of "falando" would turn it grey).
-    static readonly float[] Mistura = { 0.18f, 0.30f, 0.26f, 0.26f, 0.26f, 0.10f, 0.26f, 0.08f };
-    static readonly float[] Vida = { 0.25f, 1f, 0.7f, 0.85f, 1f, 0.9f, 0.6f, 0.12f };
+    static readonly float[] Mistura = { 0.18f, 0.30f, 0.26f, 0.26f, 0.26f, 0.10f, 0.26f, 0.08f, 0.12f };
+    static readonly float[] Vida = { 0.25f, 1f, 0.7f, 0.85f, 1f, 0.9f, 0.6f, 0.12f, 0.3f };
     static readonly PointF[][] Trilhas =
     {
         new[] { new PointF(8, 40), new PointF(30, 40), new PointF(44, 54), new PointF(44, 72) },
@@ -138,7 +147,7 @@ class Cena
     public void Inclinar(float graus) { alvoInclina = graus; }
     double t, tEstado;                       // total time and time in this state (s)
     float[] tom = new float[3];              // current tint (smoothed)
-    float[] peso = new float[8];             // how much each state's weather shows (cross-fade)
+    float[] peso = new float[9];             // how much each state's weather shows (cross-fade)
     float vida = 0.25f;                      // how alive the circuits look (smoothed)
     float voz;                               // 0..1 how open the mouth is while talking
     float abertura = 0f;                     // eyelids: 0 closed, 1 open
@@ -146,6 +155,8 @@ class Cena
     double proximoPiscar = 2.5, proximoOlhar = 1.5, piscadaDesde = -1;
     readonly Random acaso = new Random();
     Bitmap camada;                           // the scene is drawn here, then clipped to the rounded panel
+    readonly Selva selva = new Selva();      // "mudo": the full-body jaguar scenes
+    float naSelva;                           // 0 face .. 1 jungle (smoothed; the switch fades through dark)
 
     public Cena()
     {
@@ -163,6 +174,7 @@ class Cena
         if (i == Estado) return;
         Estado = i;
         tEstado = 0;
+        if (Estado == 8 && naSelva < 0.5f) selva.Comecar();
     }
 
     public void Avancar(double dt)
@@ -176,6 +188,8 @@ class Cena
         for (int i = 0; i < peso.Length; i++)
             peso[i] += ((i == Estado ? 1f : 0f) - peso[i]) * k;
         vida += (Vida[Estado] - vida) * k;
+        naSelva += ((Estado == 8 ? 1f : 0f) - naSelva) * (float)(1 - Math.Exp(-dt * 4));
+        if (Estado == 8) selva.Avancar(dt);
         bool quer = Atividade != "" && (Estado == 3 || Estado == 4 || Estado == 5);
         if (quer && !queria) seguraAte = t + 1.6;                        // quick tools still get seen
         queria = quer;
@@ -271,7 +285,11 @@ class Cena
             gc.ScaleTransform(f, f);
             Qualidade(gc);
             Cenario(gc);
-            Onca(gc);
+            if (naSelva > 0.5f) selva.Desenhar(gc, t, Tom(255)); else Onca(gc);
+            float troca = 1 - Math.Abs(2 * naSelva - 1);          // face <-> jungle: fade through dark
+            if (troca > 0.01f)
+                using (var noite = new SolidBrush(Color.FromArgb((int)(255 * Math.Min(1f, troca * 1.15f)), Marinho)))
+                    gc.FillRectangle(noite, 0, 0, L, A);
             Extras(gc);
             Etiqueta(gc);
         }
@@ -610,6 +628,8 @@ class Cena
         }
     }
 
+    public static void CoracaoPublico(Graphics g, float x, float y, float s, Color c) { Coracao(g, x, y, s, c); }
+
     static SolidBrush Branco(int a) { return new SolidBrush(Color.FromArgb(a, 255, 255, 255)); }
 
     // Six eye styles to choose from (face.ini: olho=1..6). x, y = center, h = how open.
@@ -735,6 +755,14 @@ class Cena
         switch (Estado)
         {
             case 7:   // paused: a microphone crossed out
+            case 8:   // microphone cut inside a conversation: same icon, over the jungle scenes
+                if (Estado == 8)                                          // a dark badge keeps it readable over any scene
+                    using (var fundo = new SolidBrush(Color.FromArgb(215, 12, 17, 28)))
+                    using (var borda = new Pen(Color.FromArgb(200, Laranja), 1.4f))
+                    {
+                        g.FillEllipse(fundo, cx - 16, 7, 32, 32);
+                        g.DrawEllipse(borda, cx - 16, 7, 32, 32);
+                    }
                 using (var pincel = new SolidBrush(Color.FromArgb(225, Creme)))
                 using (var corpo = Retangulo(new RectangleF(cx - 4.5f, 12, 9, 15), 4.5f))
                     g.FillPath(pincel, corpo);
@@ -900,7 +928,7 @@ class Cena
         Bloco(g, Cor(Marinho, 55), 0, 4.6f, 8, 2.2f, 1.1f);
         float cx = (float)(Math.Sin(t * 1.7) * 7), cy = (float)(3 + Math.Cos(t * 2.3) * 3);
         double c = (t * 0.85) % 1.0;
-        if (c < 0.4)
+        if (c > 0.05 && c < 0.4)       // GDI+ throws OutOfMemory on a pen drawing a near-zero ellipse
             using (var anel = Traco(Cor(Laranja, (int)(230 * (1 - c / 0.4))), 1.2f))
                 g.DrawEllipse(anel, cx - (float)c * 18, cy - (float)c * 18, (float)c * 36, (float)c * 36);
         var seta = new[] { new PointF(cx, cy), new PointF(cx, cy + 8), new PointF(cx + 2, cy + 6.2f),
@@ -1036,8 +1064,9 @@ class Cena
         Bloco(g, Cor(Tom(255), (int)(110 + 40 * Math.Sin(t * 4))), -6, -10.5f, 12, 19, 1.8f);
         Disco(g, Cor(Creme, 255), 0, 11, 1);
         double p = (t * 1.2) % 1.0;
-        using (var anel = Traco(Cor(Creme, (int)(230 * (1 - p))), 1.4f))
-            g.DrawEllipse(anel, -(float)p * 7, 0 - (float)p * 7, (float)p * 14, (float)p * 14);
+        if (p > 0.05)                  // same GDI+ failure as in the browser icon
+            using (var anel = Traco(Cor(Creme, (int)(230 * (1 - p))), 1.4f))
+                g.DrawEllipse(anel, -(float)p * 7, 0 - (float)p * 7, (float)p * 14, (float)p * 14);
         Disco(g, Cor(Creme, 255), 0, 0, 1.6f);
         g.Restore(antes);
         for (int i = 0; i < 3; i++)
@@ -1287,6 +1316,37 @@ class Cena
             }
             folha.Save(Path.Combine(pasta, "reactions.png"), ImageFormat.Png);
         }
+        CapturarSelva(pasta);
+    }
+
+    // Microphone cut: six frames of each jungle scene, one scene per row (jungle.png).
+    public static void CapturarSelva(string pasta)
+    {
+        float f = 2f;
+        int w = (int)(L * f), h = (int)(A * f), n = Selva.Cenas.Length, cols = 6;
+        using (var folha = new Bitmap(w * cols, h * n))
+        using (var gf = Graphics.FromImage(folha))
+        {
+            gf.Clear(Color.FromArgb(52, 54, 64));
+            for (int i = 0; i < n; i++)
+                for (int k = 0; k < cols; k++)
+                {
+                    var cena = new Cena();
+                    cena.Definir("mudo");
+                    for (int q = 0; q < 60; q++) cena.Avancar(1 / 30.0);
+                    double d = Selva.Duracao[i];
+                    cena.selva.Forcar(i, 0.6 + (d - 1.2) * k / (cols - 1));
+                    using (var quadro = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+                    using (var g = Graphics.FromImage(quadro))
+                    {
+                        g.Clear(Color.Transparent);
+                        g.ScaleTransform(f, f);
+                        cena.Desenhar(g, f);
+                        gf.DrawImage(quadro, k * w, i * h);
+                    }
+                }
+            folha.Save(Path.Combine(pasta, "jungle.png"), ImageFormat.Png);
+        }
     }
 }
 
@@ -1354,7 +1414,11 @@ class Janela : Form
         var acordar = new ToolStripMenuItem("Acordar agora (como dizer Olá Nyx)");
         acordar.Click += delegate { Comando("acordar"); };
         var pausar = new ToolStripMenuItem("Pausar a escuta");
-        pausar.Click += delegate { Comando(cena.Nome == "pausada" ? "retomar" : "pausar"); };
+        pausar.Click += delegate
+        {
+            // "mudo": the conversation cut the microphone; "microfone" turns it back on.
+            Comando(cena.Nome == "mudo" ? "microfone" : cena.Nome == "pausada" ? "retomar" : "pausar");
+        };
         menu.Items.Add(acordar);
         menu.Items.Add(pausar);
         menu.Items.Add(new ToolStripSeparator());
@@ -1374,13 +1438,14 @@ class Janela : Form
             tamanhos.DropDownItems.Add(nomes[i], null, delegate { Redimensionar(v); });
         }
         menu.Items.Add(tamanhos);
-        menu.Items.Add("Fechar a carinha", null, delegate { Close(); });
+        menu.Items.Add("Fechar a carinha", null, delegate { Encerrar("closed from its menu"); });
         menu.Opening += delegate
         {
             acordar.Enabled = !demo && cena.Nome == "dormindo";
             bool pausada = cena.Nome == "pausada";
-            pausar.Text = pausada ? "Retomar a escuta" : "Pausar a escuta";
-            pausar.Enabled = !demo && (pausada || cena.Nome == "dormindo");
+            bool mudo = cena.Nome == "mudo";
+            pausar.Text = mudo ? "Ligar o microfone" : pausada ? "Retomar a escuta" : "Pausar a escuta";
+            pausar.Enabled = !demo && (pausada || mudo || cena.Nome == "dormindo");
             for (int i = 0; i < olhos.DropDownItems.Count; i++)
                 ((ToolStripMenuItem)olhos.DropDownItems[i]).Checked = Cena.EstiloOlho == i + 1;
         };
@@ -1489,12 +1554,30 @@ class Janela : Form
         LerEstado();
         Interagir(dt);
         cena.Avancar(dt);
-        Pintar();
+        // A frame that GDI+ refuses to draw is skipped: it must not take the face off the screen.
+        try { Pintar(); }
+        catch (OutOfMemoryException e) { FalhaDeDesenho(e); }
+        catch (ArgumentException e) { FalhaDeDesenho(e); }
+        catch (ExternalException e) { FalhaDeDesenho(e); }
         if (++verificacoes % 30 == 0 && pai != 0)
         {
-            try { if (Process.GetProcessById(pai).HasExited) Close(); }
-            catch (ArgumentException) { Close(); }             // no such process any more
+            try { if (Process.GetProcessById(pai).HasExited) Encerrar("nyx.py (--pai) ended"); }
+            catch (ArgumentException) { Encerrar("nyx.py (--pai) ended"); }   // no such process any more
         }
+    }
+
+    int falhas;
+    string motivo;
+
+    void FalhaDeDesenho(Exception e)
+    {
+        if (++falhas <= 3) Programa.Registrar("frame skipped (" + cena.Nome + "): " + e);
+    }
+
+    void Encerrar(string porque)
+    {
+        motivo = porque;
+        Close();
     }
 
     void Pintar()
@@ -1611,6 +1694,7 @@ class Janela : Form
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         if (e.Button == MouseButtons.Left && cena.Nome == "dormindo") Comando("acordar");
+        if (e.Button == MouseButtons.Left && cena.Nome == "mudo") Comando("microfone");
         base.OnMouseDoubleClick(e);
     }
 
@@ -1623,6 +1707,1010 @@ class Janela : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         relogio.Stop();
+        Programa.Registrar("closed: " + (motivo ?? e.CloseReason.ToString()));
         base.OnFormClosed(e);
+    }
+}
+
+// ---- Microphone cut ("mudo"): the jaguar in the jungle ----
+// While the microphone is cut the face gives way to a full-body jaguar in the same low-poly
+// style as the logo (flat orange facets, navy edges, circuit traces in the state's tint),
+// living little scenes in a random rotation. Pure vector drawing in the 160x192 logical canvas.
+
+// Where every part of the jaguar is. Coordinates in the body frame: facing right, y down,
+// body center at 0,0, standing paws at y = 24.
+class Pose
+{
+    public float X, Y, Ang, Esc = 1f, Lado = 1f;    // Ang in degrees, + = nose down; Lado -1 faces left
+    public float CabX, CabY, CabAng, CabEsc = 1f;     // head offset and tilt (+ = nose down)
+    public PointF[] Pata = new PointF[4];             // paw targets: front near, front far, hind near, hind far
+    public PointF Punho = new PointF(0, -3.5f);       // wrist relative to the front paw
+    public PointF Jarrete = new PointF(-4, -9.5f);    // hock relative to the hind paw
+    // CaudaVel must stay constant within a scene (the wave phase is t * CaudaVel); Agita adds a quick tip twitch.
+    public float CaudaAng = 125, CaudaCurva = 7, CaudaOnda = 9, CaudaVel = 2.2f, Agita;
+    public float Olho = 1f, Boca, Orelha, Respira;
+    public bool Filhote;
+
+    public Pose()
+    {
+        Pata[0] = new PointF(18, 24); Pata[1] = new PointF(22, 24);
+        Pata[2] = new PointF(-21, 24); Pata[3] = new PointF(-17, 24);
+    }
+
+    public Pose Copia()
+    {
+        var c = (Pose)MemberwiseClone();
+        c.Pata = (PointF[])Pata.Clone();
+        return c;
+    }
+
+    static float L(float a, float b, float u) { return a + (b - a) * u; }
+    static PointF L(PointF a, PointF b, float u) { return new PointF(L(a.X, b.X, u), L(a.Y, b.Y, u)); }
+
+    public static Pose Mistura(Pose a, Pose b, float u)
+    {
+        if (u <= 0) return a.Copia();
+        if (u >= 1) return b.Copia();
+        var p = a.Copia();
+        p.X = L(a.X, b.X, u); p.Y = L(a.Y, b.Y, u); p.Ang = L(a.Ang, b.Ang, u); p.Esc = L(a.Esc, b.Esc, u);
+        p.CabX = L(a.CabX, b.CabX, u); p.CabY = L(a.CabY, b.CabY, u); p.CabAng = L(a.CabAng, b.CabAng, u);
+        p.CabEsc = L(a.CabEsc, b.CabEsc, u);
+        for (int i = 0; i < 4; i++) p.Pata[i] = L(a.Pata[i], b.Pata[i], u);
+        p.Punho = L(a.Punho, b.Punho, u); p.Jarrete = L(a.Jarrete, b.Jarrete, u);
+        p.CaudaAng = L(a.CaudaAng, b.CaudaAng, u); p.CaudaCurva = L(a.CaudaCurva, b.CaudaCurva, u);
+        p.CaudaOnda = L(a.CaudaOnda, b.CaudaOnda, u); p.Agita = L(a.Agita, b.Agita, u);
+        p.Olho = L(a.Olho, b.Olho, u); p.Boca = L(a.Boca, b.Boca, u); p.Orelha = L(a.Orelha, b.Orelha, u);
+        p.Respira = L(a.Respira, b.Respira, u);
+        return p;
+    }
+
+    // Body frame -> canvas (same order as the drawing transform).
+    public PointF Mundo(float lx, float ly)
+    {
+        float x = lx * Esc, y = ly * Esc;
+        double a = Ang * Math.PI / 180;
+        float rx = (float)(x * Math.Cos(a) - y * Math.Sin(a)), ry = (float)(x * Math.Sin(a) + y * Math.Cos(a));
+        return new PointF(X + Lado * rx, Y + ry);
+    }
+
+    // Canvas -> body frame.
+    public PointF Local(float wx, float wy)
+    {
+        float dx = (wx - X) * Lado, dy = wy - Y;
+        double a = -Ang * Math.PI / 180;
+        float rx = (float)(dx * Math.Cos(a) - dy * Math.Sin(a)), ry = (float)(dx * Math.Sin(a) + dy * Math.Cos(a));
+        return new PointF(rx / Esc, ry / Esc);
+    }
+
+    // A point of the head (head frame: pivot at the neck, nose toward +x) in the body frame.
+    public PointF Cabeca(float hx, float hy)
+    {
+        double a = CabAng * Math.PI / 180;
+        float x = hx * CabEsc, y = hy * CabEsc;
+        return new PointF(26 + CabX + (float)(x * Math.Cos(a) - y * Math.Sin(a)),
+                          -10 + CabY + (float)(x * Math.Sin(a) + y * Math.Cos(a)));
+    }
+
+    // Puts a paw on a canvas point; `plano` lays the foot flat on the ground (sitting, lying).
+    public void Apoiar(int i, float wx, float wy)
+    {
+        Pata[i] = Local(wx, wy);
+    }
+
+    // A vector given in canvas directions, turned into the body frame (no translation).
+    public PointF Direcao(float wx, float wy)
+    {
+        double a = -Ang * Math.PI / 180;
+        wx *= Lado;
+        return new PointF((float)(wx * Math.Cos(a) - wy * Math.Sin(a)), (float)(wx * Math.Sin(a) + wy * Math.Cos(a)));
+    }
+}
+
+class Selva
+{
+    public static readonly string[] Cenas = { "filhotes", "arvore", "andando", "galho", "espreguica", "borboleta" };
+    public static readonly double[] Duracao = { 14, 14.5, 13, 13, 12.5, 13 };
+    const float G = 146;                                  // ground line
+    public int Atual = -1;
+    public double Tc;                                     // seconds into the current scene
+    readonly Random acaso = new Random();
+
+    public void Comecar()
+    {
+        Atual = acaso.Next(Cenas.Length);
+        Tc = 0;
+    }
+
+    public void Forcar(int cena, double tc) { Atual = cena; Tc = tc; }
+
+    public void Avancar(double dt)
+    {
+        if (Atual < 0) Comecar();
+        Tc += dt;
+        if (Tc < Duracao[Atual]) return;
+        int nova;
+        do nova = acaso.Next(Cenas.Length); while (nova == Atual);
+        Atual = nova;
+        Tc = 0;
+    }
+
+    // ---- palette ----
+    static readonly Color C1 = Color.FromArgb(255, 186, 92), C2 = Color.FromArgb(249, 164, 60),
+        C3 = Color.FromArgb(238, 142, 42), C4 = Color.FromArgb(222, 122, 34), C5 = Color.FromArgb(200, 100, 28),
+        C6 = Color.FromArgb(176, 84, 24),
+        Cr1 = Color.FromArgb(252, 242, 224), Cr2 = Color.FromArgb(236, 222, 200), Cr3 = Color.FromArgb(212, 196, 174),
+        Longe1 = Color.FromArgb(166, 88, 44), Longe2 = Color.FromArgb(118, 66, 54),    // far legs sink into the navy
+        Mancha = Color.FromArgb(232, 52, 28, 16), Miolo = Color.FromArgb(214, 150, 64, 20),
+        Tinta = Color.FromArgb(24, 32, 51),
+        F1 = Color.FromArgb(38, 70, 82), F2 = Color.FromArgb(28, 54, 68), F3 = Color.FromArgb(50, 88, 96), F4 = Color.FromArgb(22, 40, 56),
+        T1 = Color.FromArgb(104, 90, 104), T2 = Color.FromArgb(80, 68, 84), T3 = Color.FromArgb(58, 50, 66),
+        Chao1 = Color.FromArgb(34, 50, 66), Chao2 = Color.FromArgb(44, 62, 78);
+
+    static float Suave(double v)
+    {
+        v = Math.Max(0, Math.Min(1, v));
+        return (float)(v * v * (3 - 2 * v));
+    }
+    // 0 before a, rises over r, 1 until b, falls over r.
+    static float Janela(double x, double a, double b, double r)
+    {
+        return Math.Min(Suave((x - a) / r), 1 - Suave((x - b) / r));
+    }
+    static float Lerp(float a, float b, float u) { return a + (b - a) * u; }
+
+    // ---- the scene ----
+    public void Desenhar(Graphics g, double t, Color tinta)
+    {
+        if (Atual < 0) Comecar();
+        double T = Tc;
+        switch (Atual)
+        {
+            case 0: Filhotes(g, T, tinta); break;
+            case 1: Arvore(g, T, tinta); break;
+            case 2: Andando(g, T, tinta); break;
+            case 3: Galho(g, T, tinta); break;
+            case 4: Espreguica(g, T, tinta); break;
+            default: Borboleta(g, T, tinta); break;
+        }
+        Vagalumes(g, t, tinta);
+        // Between scenes: a short fade through the night.
+        double d = Duracao[Atual];
+        float escuro = (float)Math.Max(0, Math.Max(1 - T / 0.45, 1 - (d - T) / 0.45));
+        if (escuro > 0.01f)
+            using (var noite = new SolidBrush(Color.FromArgb((int)(255 * Math.Min(1f, escuro)), 16, 22, 36)))
+                g.FillRectangle(noite, 0, 0, Cena.L, Cena.A);
+    }
+
+    // ---- gait ----
+    // Offset of one paw at gait phase f: on the ground for 62% of the cycle, then a lifted swing.
+    static PointF Passo(double f, float passada, float alto)
+    {
+        f -= Math.Floor(f);
+        if (f < 0.62) return new PointF(passada / 2 - passada * (float)(f / 0.62), 0);
+        double q = (f - 0.62) / 0.38;
+        return new PointF(-passada / 2 + passada * Suave(q), -alto * (float)Math.Sin(q * Math.PI));
+    }
+    static readonly double[] Atraso = { 0.25, 0.75, 0, 0.5 };    // lateral-sequence walk
+
+    // Standing/walking on a surface 24 units under the body; amp 0 = standing still.
+    static Pose Andar(float x, float y, double fase, float amp, float passada, float alto)
+    {
+        var p = new Pose();
+        p.X = x; p.Y = y - 0.9f * amp * (float)Math.Abs(Math.Sin(fase * Math.PI * 2));
+        for (int i = 0; i < 4; i++)
+        {
+            var o = Passo(fase + Atraso[i], passada, alto);
+            p.Pata[i] = new PointF(p.Pata[i].X + o.X * amp, p.Pata[i].Y + o.Y * amp);
+        }
+        p.CabY = 0.8f * amp * (float)Math.Sin(fase * Math.PI * 4 + 1);
+        return p;
+    }
+
+    // Distance covered by time T under speed v(t).
+    static float Distancia(Func<double, double> v, double T)
+    {
+        double s = 0, h = 1 / 60.0;
+        for (double x = 0; x < T; x += h) s += v(x) * Math.Min(h, T - x);
+        return (float)s;
+    }
+
+    const float Altura = 25.6f;                          // body center above the ground when standing
+
+    static Pose Esfinge(float x, float chao, float lado)  // lying like a sphinx, front paws forward
+    {
+        var p = new Pose();
+        p.X = x; p.Y = chao - 11; p.Lado = lado;
+        p.Pata[0] = new PointF(33, 9.4f); p.Pata[1] = new PointF(37, 9.4f);
+        p.Pata[2] = new PointF(-6, 9.4f); p.Pata[3] = new PointF(-2, 9.4f);
+        p.Punho = new PointF(-4, -1); p.Jarrete = new PointF(-11, -1.5f);
+        p.CaudaAng = 172; p.CaudaCurva = 4; p.CaudaOnda = 10;
+        return p;
+    }
+
+    static Pose Sentada(float x, float chao, float lado)
+    {
+        var p = new Pose();
+        p.X = x; p.Y = chao - 19; p.Ang = -38; p.Lado = lado;
+        float px = x + lado * 12;
+        p.Apoiar(0, px - lado * 1, chao - 1.6f);
+        p.Apoiar(1, px + lado * 3, chao - 1.6f);
+        p.Apoiar(2, x - lado * 4, chao - 1.6f);
+        p.Apoiar(3, x - lado * 0, chao - 1.6f);
+        p.Jarrete = p.Direcao(-lado * 11, -1.5f);
+        p.Punho = p.Direcao(0, -3.5f);
+        p.CabAng = 34;
+        p.CaudaAng = 212; p.CaudaCurva = 3; p.CaudaOnda = 5;
+        return p;
+    }
+
+    // ---- scenes ----
+
+    // Walks across, stops in the middle to look around and yawn, walks out.
+    void Andando(Graphics g, double T, Color tinta)
+    {
+        Ceu(g, tinta);
+        Moita(g, 22, G + 2, 1.1f, 0);
+        Moita(g, 136, G + 2, 0.9f, 1);
+        Chao(g, G);
+        Func<double, double> v = x => 22 * (1 - Janela(x, 4.4, 8.6, 0.9));
+        float d = Distancia(v, T), amp = (float)v(T) / 22f;
+        var p = Andar(-46 + d, G - Altura, d / (12 / 0.62), amp, 12, 4.5f);
+        float parado = 1 - amp;
+        p.CabAng = parado * (float)(-10 * Math.Sin((T - 4.4) * 1.3));
+        float bocejo = Janela(T, 6.2, 7.2, 0.35);
+        p.Boca = bocejo; p.CabAng -= 18 * bocejo;
+        p.Olho = Piscar(T, 1.7) * (1 - bocejo);
+        p.CaudaOnda = 9 + 10 * parado;
+        p.Orelha = Janela(T, 5.2, 5.4, 0.08);
+        Onca(g, p, T, tinta, true, true);
+    }
+
+    // Walks to a tree, climbs it, steps onto a branch and lies down there.
+    void Arvore(Graphics g, double T, Color tinta)
+    {
+        Ceu(g, tinta);
+        Chao(g, G);
+        Tronco(g, 26, 52, -10, G + 4);
+        Ramo(g, 46, 88, 156, 80, 11);
+        Copa(g, 30, 14, 34, 0);
+        Copa(g, 150, 64, 24, 1);
+        float galho = 87.5f;                                    // top of the branch near the trunk
+        Pose p;
+        if (T < 2.2)
+        {
+            float d = Distancia(Chegada, T);
+            p = Andar(-38 + d, G - Altura, d / (12 / 0.62), (float)Chegada(T) / 24f, 12, 4.5f);
+        }
+        else if (T < 3.1)
+        {
+            float u = Suave((T - 2.2) / 0.9);
+            var a = Andar(-38 + Distancia(Chegada, 2.2), G - Altura, 0, 0, 12, 4);
+            var b = Escalar(24, G - 34, 0, 0);
+            p = Pose.Mistura(a, b, u);
+        }
+        else if (T < 7.6)
+        {
+            Func<double, double> v = x => 6.2 * Janela(x, 3.1, 7.3, 0.3);
+            float d = Distancia(v, T);
+            p = Escalar(24, G - 34 - d, d / (10 / 0.62), Math.Min(1f, (float)v(T) / 6.2f));
+        }
+        else if (T < 8.7)
+        {
+            float u = Suave((T - 7.6) / 1.1);
+            Func<double, double> v = x => 6.2 * Janela(x, 3.1, 7.3, 0.3);
+            float topo = G - 34 - Distancia(v, 7.6);
+            var a = Escalar(24, topo, 0, 0);
+            var b = Andar(58, galho - 12 * (8f / 110) - Altura, 0, 0, 12, 4);
+            p = Pose.Mistura(a, b, u);
+            p.Y -= 8 * (float)Math.Sin(u * Math.PI);
+        }
+        else if (T < 10.4)
+        {
+            Func<double, double> v = s => 26 * Janela(s, 8.7, 10.1, 0.3);
+            float d = Distancia(v, T);
+            float x = 58 + d, chao = galho - (x - 46) * (8f / 110);
+            p = Andar(x, chao - Altura, (d) / (12 / 0.62), (float)v(T) / 26f, 12, 4.5f);
+        }
+        else
+        {
+            Func<double, double> v = s => 26 * Janela(s, 8.7, 10.1, 0.3);
+            float x = 58 + Distancia(v, 10.4), chao = galho - (x - 46) * (8f / 110);
+            var a = Andar(x, chao - Altura, 0, 0, 12, 4);
+            var b = Esfinge(x, chao, 1);
+            b.CaudaAng = 100; b.CaudaCurva = -2; b.CaudaOnda = 7;
+            p = Pose.Mistura(a, b, Suave((T - 10.4) / 0.9));
+            p.CabAng = -8 * (float)Math.Sin((T - 10.4) * 1.1) * Suave((T - 11.2) / 0.5);
+            p.Respira = 0.8f * (float)Math.Sin(T * 2.4);
+        }
+        p.Olho = Math.Min(p.Olho, Piscar(T, 0.6));
+        Onca(g, p, T, tinta, true, true);
+    }
+
+    static double Chegada(double x) { return 24 * Janela(x, -1, 1.85, 0.35); }   // walks in, stops at the trunk
+
+    // Climbing pose: body nose-up against the trunk, paws gripping it.
+    static Pose Escalar(float x, float y, double fase, float amp)
+    {
+        var p = new Pose();
+        p.X = x; p.Y = y; p.Ang = -80;
+        float[] base_ = { 17, 21, -19, -15 };
+        for (int i = 0; i < 4; i++)
+        {
+            var o = Passo(fase + Atraso[i], 10, 5);
+            p.Pata[i] = new PointF(base_[i] + o.X * amp, 15 + o.Y * amp);
+        }
+        p.CabAng = 40;                                          // looks ahead (up the tree)
+        p.CaudaAng = 105; p.CaudaCurva = 3; p.CaudaOnda = 12;
+        return p;
+    }
+
+    // Napping on a branch: legs and tail dangling, z's.
+    void Galho(Graphics g, double T, Color tinta)
+    {
+        Ceu(g, tinta);
+        Copa(g, 24, 30, 30, 2);
+        Copa(g, 118, 18, 28, 0);
+        Tronco(g, 132, 156, -10, 200);
+        var p = new Pose();
+        p.X = 70; p.Y = 99 - 9.5f;
+        p.Ang = -2;
+        float r = (float)Math.Sin(T * 1.6);
+        p.Respira = 1.1f * r;
+        for (int i = 0; i < 4; i++)
+        {
+            float balanco = 1.6f * (float)Math.Sin(T * 1.1 + i * 1.3);
+            float[] bx = { 22, 15, -14, -21 };
+            float[] by = { 31, 24, 31, 24 };
+            p.Pata[i] = new PointF(bx[i] + balanco, by[i]);
+        }
+        p.Punho = new PointF(1, -3.5f);
+        p.CabAng = 26; p.CabY = 5; p.CabX = -1;
+        float espia = Janela(T, 7.4, 9.0, 0.25);
+        p.Olho = 0.5f * espia * Piscar(T, 0.3);
+        p.CabAng -= 8 * espia;
+        p.Orelha = Math.Max(Janela(T, 4.3, 4.55, 0.06), Janela(T, 10.2, 10.45, 0.06));
+        p.CaudaAng = 98; p.CaudaCurva = -3; p.CaudaOnda = 14; p.CaudaVel = 1.1f;
+        Onca(g, p, T, tinta, true, false);
+        Ramo(g, -4, 101, 140, 96, 12);
+        Onca(g, p, T, tinta, false, true);
+        var nariz = p.Mundo(p.Cabeca(18, -8).X, p.Cabeca(18, -8).Y);
+        Zs(g, T, nariz.X + 4, nariz.Y - 6, 1 - espia);
+    }
+
+    // Stretch: play bow with a yawn, back-leg stretch, then sits down.
+    void Espreguica(Graphics g, double T, Color tinta)
+    {
+        Ceu(g, tinta);
+        Moita(g, 140, G + 2, 1f, 2);
+        Moita(g, 14, G + 2, 0.8f, 0);
+        Chao(g, G);
+        float x0 = 74;
+        var pe = Andar(x0, G - Altura, 0, 0, 12, 4);
+        var arco = new Pose();
+        arco.X = x0 + 2; arco.Y = G - 21; arco.Ang = 16;
+        arco.Apoiar(0, x0 + 33, G - 1.6f); arco.Apoiar(1, x0 + 37, G - 1.6f);
+        arco.Apoiar(2, x0 - 20, G - 1.6f); arco.Apoiar(3, x0 - 16, G - 1.6f);
+        arco.Punho = arco.Direcao(-4, -1);
+        arco.CabAng = -30; arco.CaudaAng = 200; arco.CaudaCurva = 6; arco.CaudaOnda = 12;
+        var estica = Andar(x0, G - Altura, 0, 0, 12, 4);
+        estica.Ang = -5; estica.Y -= 1;
+        estica.Pata[2] = new PointF(-44, 21);
+        estica.Jarrete = new PointF(-8, -6);
+        estica.CabAng = -6;
+        var senta = Sentada(x0 - 4, G, 1);
+
+        Pose p;
+        if (T < 1.4) p = pe;
+        else if (T < 2.6) p = Pose.Mistura(pe, arco, Suave((T - 1.4) / 1.2));
+        else if (T < 5.2) p = arco.Copia();
+        else if (T < 6.3) p = Pose.Mistura(arco, pe, Suave((T - 5.2) / 1.1));
+        else if (T < 7.1) p = Pose.Mistura(pe, estica, Suave((T - 6.3) / 0.8));
+        else if (T < 8.6) p = estica.Copia();
+        else if (T < 9.4) p = Pose.Mistura(estica, pe, Suave((T - 8.6) / 0.8));
+        else p = Pose.Mistura(pe, senta, Suave((T - 9.6) / 1.1));
+        float bocejo = Janela(T, 3.0, 4.6, 0.45);
+        p.Boca = bocejo;
+        p.CabAng -= 14 * bocejo;
+        p.Olho = Math.Min(1 - bocejo, Piscar(T, 0.9));
+        if (T > 7.1 && T < 8.6)                                     // the stretched leg trembles a little
+            p.Pata[2] = new PointF(p.Pata[2].X + 0.6f * (float)Math.Sin(T * 30), p.Pata[2].Y);
+        if (T > 10.8) p.Olho = Math.Min(p.Olho, 1 - 0.6f * Janela(T, 11.2, 12.4, 0.4));   // content, eyes half closed
+        Onca(g, p, T, tinta, true, true);
+    }
+
+    // Stalks a butterfly, wiggles, pounces and misses; the butterfly then lands on her nose.
+    void Borboleta(Graphics g, double T, Color tinta)
+    {
+        Ceu(g, tinta);
+        Moita(g, 140, G + 2, 1.1f, 1);
+        Chao(g, G);
+        var agacha = new Pose();
+        agacha.X = 46; agacha.Y = G - 17;
+        agacha.Pata[0] = new PointF(24, 15.4f); agacha.Pata[1] = new PointF(28, 15.4f);
+        agacha.Pata[2] = new PointF(-17, 15.4f); agacha.Pata[3] = new PointF(-13, 15.4f);
+        agacha.Punho = new PointF(-3, -2.5f); agacha.Jarrete = new PointF(-9, -4.5f);
+        agacha.CaudaAng = 168; agacha.CaudaCurva = 2; agacha.CaudaOnda = 7;
+        var salto = new Pose();
+        salto.Pata[0] = new PointF(36, -4); salto.Pata[1] = new PointF(38, 0);
+        salto.Pata[2] = new PointF(-40, 14); salto.Pata[3] = new PointF(-36, 17);
+        salto.Punho = new PointF(-3, 1); salto.Jarrete = new PointF(-6, -2);
+        salto.CaudaAng = 170; salto.CaudaCurva = -3; salto.CaudaOnda = 4;
+
+        // The butterfly.
+        PointF b;
+        if (T < 7.3) b = new PointF(102 + 20 * (float)Math.Sin(T * 0.9), 82 + 14 * (float)Math.Sin(T * 1.7 + 0.5) - 6 * (float)Math.Sin(T * 3.1));
+        else if (T < 9.6)
+        {
+            var a = new PointF(102 + 20 * (float)Math.Sin(7.3 * 0.9), 82 + 14 * (float)Math.Sin(7.3 * 1.7 + 0.5) - 6 * (float)Math.Sin(7.3 * 3.1));
+            float u = Suave((T - 7.3) / 1.0);
+            b = new PointF(Lerp(a.X, 128, u) + 4 * (float)Math.Sin(T * 5), Lerp(a.Y, 48, u) + 3 * (float)Math.Sin(T * 7));
+        }
+        else b = PointF.Empty;                                      // set after the pose (lands on the nose)
+
+        Pose p;
+        float xSalto = 92;
+        if (T < 7.3)
+        {
+            p = agacha.Copia();
+            float rebola = Janela(T, 5.6, 7.2, 0.2);
+            p.Ang = -4 * rebola;
+            p.X += 1.6f * rebola * (float)Math.Sin(T * 24);
+            p.Agita = 16 * rebola;
+        }
+        else if (T < 8.4)
+        {
+            float u = (float)((T - 7.3) / 1.1);
+            var ar = salto.Copia();
+            ar.X = Lerp(46, xSalto, u); ar.Y = Lerp(G - 17, G - Altura, u) - 40 * (float)Math.Sin(u * Math.PI);
+            ar.Ang = u < 0.75f ? Lerp(-26, 16, u / 0.75f) : Lerp(16, 0, Suave((u - 0.75) / 0.25));
+            float dobra = Suave((u - 0.72) / 0.28);
+            var pousa = Andar(xSalto, G - Altura, 0, 0, 12, 4);
+            pousa.X = ar.X; pousa.Y = ar.Y; pousa.Ang = ar.Ang;
+            p = Pose.Mistura(ar, pousa, dobra);
+            p.CabAng = -10;
+            if (u < 0.15f)                                          // launch: unfold from the crouch
+            {
+                p = Pose.Mistura(agacha, p, Suave(u / 0.15));
+            }
+        }
+        else if (T < 9.4)
+        {
+            p = Andar(xSalto, G - Altura, 0, 0, 12, 4);
+            p.Y += 3 * (float)Math.Exp(-(T - 8.4) * 6) * (float)Math.Sin((T - 8.4) * 20);
+            p.CabAng = -10 - 10 * Suave((T - 8.4) / 0.5);
+        }
+        else
+        {
+            var a = Andar(xSalto, G - Altura, 0, 0, 12, 4);
+            a.CabAng = -20;
+            var s = Sentada(xSalto - 4, G, 1);
+            p = Pose.Mistura(a, s, Suave((T - 9.4) / 0.9));
+        }
+
+        // Where the head looks: at the butterfly.
+        if (T >= 9.6)
+        {
+            var nariz = p.Mundo(p.Cabeca(20, -4).X, p.Cabeca(20, -4).Y);
+            var alto = new PointF(128, 48);
+            float u = Suave((T - 9.6) / 1.6);
+            b = new PointF(Lerp(alto.X, nariz.X, u) + 6 * (1 - u) * (float)Math.Sin(T * 5), Lerp(alto.Y, nariz.Y - 3, u) + 4 * (1 - u) * (float)Math.Sin(T * 7));
+        }
+        float olhar = T < 7.3 ? 1f : T < 8.4 ? 1 - Suave((T - 7.3) / 0.3) : Suave((T - 8.8) / 0.6);
+        if (olhar > 0)
+        {
+            var piv = p.Mundo(p.Cabeca(0, 0).X, p.Cabeca(0, 0).Y);
+            double ang = Math.Atan2(b.Y - piv.Y, (b.X - piv.X) * p.Lado) * 180 / Math.PI - p.Ang;
+            float alvo = (float)Math.Max(-45, Math.Min(30, ang));
+            p.CabAng = Lerp(p.CabAng, alvo, olhar);
+        }
+        float pousada = T > 11.2 ? 1f : 0f;
+        p.Olho = Math.Min(Piscar(T, 1.3), 1f);
+        Onca(g, p, T, tinta, true, true);
+        Borboleta(g, b, T, tinta, pousada);
+    }
+
+    // A mother lying down with two cubs: one plays with her tail on her back, the other pounces
+    // at her face and gets a lick.
+    void Filhotes(Graphics g, double T, Color tinta)
+    {
+        Ceu(g, tinta);
+        Moita(g, 144, G + 2, 0.9f, 2);
+        Chao(g, G);
+        var mae = Esfinge(108, G, -1);
+        mae.CaudaAng = 205; mae.CaudaCurva = 9; mae.CaudaOnda = 12; mae.CaudaVel = 2.0f;
+        mae.Respira = 0.6f * (float)Math.Sin(T * 2);
+
+        // Cub A: a hop forward, a swat at her nose, a lick, a hop back.
+        double c = T % 4.6;
+        float xa = 18, ya = G - 12.8f;
+        var filA = new Pose();
+        filA.Filhote = true; filA.Esc = 0.5f; filA.CabEsc = 1.5f; filA.CaudaAng = 200; filA.CaudaOnda = 14; filA.CaudaVel = 4;
+        float pulo = 0, frente = 0;
+        if (c < 1.0) { frente = 0; filA.Ang = 0; filA.Y = 3 * Janela(c, 0.2, 0.9, 0.2); }    // crouch, wiggle
+        else if (c < 1.5) { float u = (float)((c - 1.0) / 0.5); frente = Suave(u); pulo = (float)Math.Sin(u * Math.PI) * 14; }
+        else if (c < 3.4) frente = 1;
+        else if (c < 3.9) { float u = (float)((c - 3.4) / 0.5); frente = 1 - Suave(u); pulo = (float)Math.Sin(u * Math.PI) * 8; }
+        filA.X = xa + 10 * frente;
+        filA.Y += ya - pulo;
+        if (c > 0.2 && c < 0.9) filA.X += 0.8f * (float)Math.Sin(c * 40);
+        if (pulo > 0.05f)                                           // legs stretch out in the air
+        {
+            var ar = new Pose();
+            ar.Pata[0] = new PointF(26, 14); ar.Pata[1] = new PointF(28, 16);
+            ar.Pata[2] = new PointF(-26, 16); ar.Pata[3] = new PointF(-22, 18);
+            float u = Math.Min(1f, pulo / 5);
+            for (int i = 0; i < 4; i++)
+                filA.Pata[i] = new PointF(Lerp(filA.Pata[i].X, ar.Pata[i].X, u), Lerp(filA.Pata[i].Y, ar.Pata[i].Y, u));
+        }
+        float tapa = c > 1.7 && c < 3.2 ? Janela(c % 0.75, 0.05, 0.45, 0.12) : 0;
+        if (tapa > 0) { filA.Pata[0] = new PointF(26 + 6 * tapa, 24 - 22 * tapa); filA.CabAng = -14 * tapa; }
+        filA.Olho = c > 2.6 && c < 3.3 ? 0 : Piscar(T + 0.4, 0.2);   // eyes shut while licked
+
+        // Mother: watches cub A, licks it.
+        float lambe = c > 2.5 && c < 3.4 ? Janela(c, 2.5, 3.3, 0.2) : 0;
+        mae.CabAng = 6 + 16 * lambe - 6 * Janela(c, 1.0, 2.3, 0.3);
+        mae.CabX = -3 * lambe;
+        mae.Boca = 0.25f * lambe;
+        mae.Olho = Math.Min(Piscar(T, 0.8), 1 - 0.7f * lambe);
+        mae.Orelha = Janela(T % 5.0, 4.2, 4.4, 0.06);
+
+        // Cub B on her back, swatting at the tip of her tail.
+        var ponta = mae.Mundo(LinhaCauda(mae, T)[9].X, LinhaCauda(mae, T)[9].Y);
+        var filB = new Pose();
+        filB.Filhote = true; filB.Esc = 0.5f; filB.CabEsc = 1.5f;
+        float costas = mae.Mundo(-8, -12 - mae.Respira).Y;
+        filB.X = 118; filB.Y = costas - 12.6f;
+        filB.Ang = -10;
+        filB.CaudaAng = 190; filB.CaudaOnda = 18; filB.CaudaVel = 5;
+        double cb = (T + 0.9) % 1.9;
+        float golpe = Janela(cb, 0.3, 0.9, 0.2);
+        if (golpe > 0)
+        {
+            var alvo = filB.Local(ponta.X, ponta.Y);
+            filB.Pata[0] = new PointF(Lerp(18, alvo.X, golpe * 0.8f), Lerp(24, alvo.Y, golpe * 0.8f));
+        }
+        var cabB = filB.Mundo(filB.Cabeca(0, 0).X, filB.Cabeca(0, 0).Y);
+        filB.CabAng = (float)Math.Max(-50, Math.Min(10, Math.Atan2(ponta.Y - cabB.Y, ponta.X - cabB.X) * 180 / Math.PI - filB.Ang));
+        filB.Olho = Piscar(T + 1.1, 0.2);
+
+        Onca(g, mae, T, tinta, true, true);
+        Onca(g, filB, T, tinta, true, true);
+        Onca(g, filA, T, tinta, true, true);
+        if (lambe > 0.3f)                                           // a little heart for the lick
+            Cena.CoracaoPublico(g, filA.X + 4, filA.Y - 22 - 6 * lambe, 3.4f, Color.FromArgb((int)(220 * lambe), 255, 126, 130));
+    }
+
+    // Blinks: 1 open, dips to 0 for a moment every few seconds.
+    static float Piscar(double T, double fase)
+    {
+        double c = (T + fase) % 3.7;
+        return c < 0.16 ? (float)Math.Abs(Math.Cos(c / 0.16 * Math.PI)) : 1f;
+    }
+
+    // ---- the jaguar ----
+    static float Comp(PointF a, PointF b) { return (float)Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y)); }
+    static PointF Mais(PointF a, PointF b) { return new PointF(a.X + b.X, a.Y + b.Y); }
+    static PointF Menos(PointF a, PointF b) { return new PointF(a.X - b.X, a.Y - b.Y); }
+    static PointF Ate(PointF de, PointF para, float l)
+    {
+        float d = Comp(de, para);
+        if (d < 0.001f) return new PointF(de.X, de.Y + l);
+        return new PointF(de.X + (para.X - de.X) / d * l, de.Y + (para.Y - de.Y) / d * l);
+    }
+
+    // Two-bone inverse kinematics: where the middle joint goes. lado picks the bending side.
+    static PointF IK(PointF a, PointF alvo, float l1, float l2, int lado)
+    {
+        float dx = alvo.X - a.X, dy = alvo.Y - a.Y;
+        float d = (float)Math.Sqrt(dx * dx + dy * dy);
+        float dc = Math.Max(Math.Abs(l1 - l2) + 0.5f, Math.Min(l1 + l2 - 0.3f, d));
+        double base_ = Math.Atan2(dy, dx);
+        double c = (l1 * l1 + dc * dc - l2 * l2) / (2 * l1 * dc);
+        double ang = base_ + lado * Math.Acos(Math.Max(-1, Math.Min(1, c)));
+        return new PointF(a.X + l1 * (float)Math.Cos(ang), a.Y + l1 * (float)Math.Sin(ang));
+    }
+
+    static void Tri(Graphics g, Color c, Pen aresta, PointF a, PointF b, PointF d)
+    {
+        var pts = new[] { a, b, d };
+        using (var pincel = new SolidBrush(c)) g.FillPolygon(pincel, pts);
+        g.DrawPolygon(aresta, pts);
+    }
+
+    // A limb bone as a tapered quad split along its length: lit half up, shaded half down.
+    static void Osso(Graphics g, PointF a, PointF b, float wa, float wb, Color claro, Color escuro, Pen aresta)
+    {
+        float dx = b.X - a.X, dy = b.Y - a.Y, d = (float)Math.Sqrt(dx * dx + dy * dy);
+        if (d < 0.05f) return;
+        float nx = -dy / d, ny = dx / d;
+        if (ny > 0 || (ny == 0 && nx > 0)) { nx = -nx; ny = -ny; }
+        var a1 = new PointF(a.X + nx * wa / 2, a.Y + ny * wa / 2);
+        var b1 = new PointF(b.X + nx * wb / 2, b.Y + ny * wb / 2);
+        var a2 = new PointF(a.X - nx * wa / 2, a.Y - ny * wa / 2);
+        var b2 = new PointF(b.X - nx * wb / 2, b.Y - ny * wb / 2);
+        using (var pincel = new SolidBrush(claro)) g.FillPolygon(pincel, new[] { a1, b1, b, a });
+        using (var pincel = new SolidBrush(escuro)) g.FillPolygon(pincel, new[] { a, b, b2, a2 });
+        g.DrawPolygon(aresta, new[] { a1, b1, b2, a2 });
+        using (var pincel = new SolidBrush(escuro))                // round the joint so bones join cleanly
+            g.FillEllipse(pincel, b.X - wb / 2, b.Y - wb / 2, wb, wb);
+    }
+
+    static void Pata(Graphics g, PointF p, Color claro, Color escuro, Pen aresta)
+    {
+        var pts = new[] { new PointF(p.X - 3.2f, p.Y - 2.6f), new PointF(p.X + 2.6f, p.Y - 3.2f), new PointF(p.X + 5.6f, p.Y - 0.4f),
+                          new PointF(p.X + 5.2f, p.Y + 1.6f), new PointF(p.X - 3.2f, p.Y + 1.6f) };
+        using (var pincel = new SolidBrush(claro)) g.FillPolygon(pincel, pts);
+        using (var pincel = new SolidBrush(escuro))
+            g.FillPolygon(pincel, new[] { pts[0], pts[2], pts[3], pts[4] });
+        g.DrawPolygon(aresta, pts);
+        using (var dedo = new Pen(Color.FromArgb(120, 16, 22, 36), 0.6f))
+        {
+            g.DrawLine(dedo, p.X + 1.6f, p.Y + 1.5f, p.X + 2.2f, p.Y - 0.6f);
+            g.DrawLine(dedo, p.X + 3.6f, p.Y + 1.5f, p.X + 4.0f, p.Y - 0.2f);
+        }
+    }
+
+    // An angular ring with a dark dot inside: a jaguar rosette, low-poly.
+    static void Roseta(Graphics g, float x, float y, float r)
+    {
+        using (var pincel = new SolidBrush(Miolo)) g.FillEllipse(pincel, x - r * 0.55f, y - r * 0.55f, r * 1.1f, r * 1.1f);
+        using (var lapis = new Pen(Mancha, Math.Max(0.8f, r * 0.42f)) { LineJoin = LineJoin.Miter })
+            g.DrawPolygon(lapis, new[] { new PointF(x - r * 0.1f, y - r), new PointF(x + r * 1.1f, y - r * 0.3f),
+                                         new PointF(x + r * 0.6f, y + r * 0.9f), new PointF(x - r * 0.7f, y + r * 0.8f),
+                                         new PointF(x - r * 1.1f, y - r * 0.2f) });
+        using (var pincel = new SolidBrush(Mancha)) g.FillEllipse(pincel, x - r * 0.22f, y - r * 0.22f, r * 0.44f, r * 0.44f);
+    }
+
+    static void Pinta(Graphics g, float x, float y, float r)
+    {
+        using (var pincel = new SolidBrush(Mancha)) g.FillEllipse(pincel, x - r, y - r, r * 2, r * 2);
+    }
+
+    void Perna(Graphics g, Pose p, int i, bool longe, Pen aresta)
+    {
+        Color claro = longe ? Longe1 : C3, escuro = longe ? Longe2 : C5;
+        PointF alvo = p.Pata[i];
+        if (i < 2)
+        {
+            var J = i == 0 ? new PointF(13, -3) : new PointF(17, -4);
+            var W = Mais(alvo, p.Punho);
+            var E = IK(J, W, 12.5f, 12f, 1);
+            var W2 = Ate(E, W, 12f);
+            var P = Menos(W2, p.Punho);
+            Osso(g, J, E, 9f, 5.4f, longe ? Longe1 : C2, escuro, aresta);
+            Osso(g, E, W2, 5f, 3.8f, claro, escuro, aresta);
+            Osso(g, W2, P, 3.8f, 3.6f, claro, escuro, aresta);
+            Pata(g, P, longe ? Longe1 : C2, escuro, aresta);
+            if (!longe) { Roseta(g, (J.X + E.X) / 2, (J.Y + E.Y) / 2, 1.8f); Pinta(g, (E.X + W2.X) / 2, (E.Y + W2.Y) / 2, 0.8f); }
+        }
+        else
+        {
+            var H = i == 2 ? new PointF(-19, -4) : new PointF(-15, -5);
+            var K0 = Mais(alvo, p.Jarrete);
+            var K = IK(H, K0, 13f, 11.5f, -1);
+            var Hk = Ate(K, K0, 11.5f);
+            var P = Menos(Hk, p.Jarrete);
+            Osso(g, H, K, 13f, 6f, longe ? Longe1 : C2, escuro, aresta);
+            Osso(g, K, Hk, 5f, 3.4f, claro, escuro, aresta);
+            Osso(g, Hk, P, 3.4f, 3.4f, claro, escuro, aresta);
+            Pata(g, P, longe ? Longe1 : C2, escuro, aresta);
+            if (!longe) { Roseta(g, (H.X * 0.6f + K.X * 0.4f), (H.Y * 0.6f + K.Y * 0.4f), 2.2f); Pinta(g, (K.X + Hk.X) / 2, (K.Y + Hk.Y) / 2, 0.8f); }
+        }
+    }
+
+    static PointF[] LinhaCauda(Pose p, double t)
+    {
+        int n = 9;
+        float seg = p.Filhote ? 3.4f : 4.5f;
+        var pts = new PointF[n + 1];
+        pts[0] = new PointF(-26, -7);
+        for (int i = 0; i < n; i++)
+        {
+            double a = (p.CaudaAng + p.CaudaCurva * i
+                        + p.CaudaOnda * Math.Sin(t * p.CaudaVel - i * 0.6) * (0.3 + 0.7 * i / n)
+                        + p.Agita * Math.Sin(t * 11 - i * 0.9) * i * i / (double)(n * n)) * Math.PI / 180;
+            pts[i + 1] = new PointF(pts[i].X + seg * (float)Math.Cos(a), pts[i].Y + seg * (float)Math.Sin(a));
+        }
+        return pts;
+    }
+
+    void Cauda(Graphics g, Pose p, double t, Pen aresta)
+    {
+        var pts = LinhaCauda(p, t);
+        int n = pts.Length - 1;
+        for (int i = 0; i < n; i++)
+        {
+            float wa = 4.2f - 2.0f * i / n, wb = 4.2f - 2.0f * (i + 1) / n;
+            bool preto = i >= n - 2, anel = i == n - 4;
+            Osso(g, pts[i], pts[i + 1], wa, wb, preto ? Color.FromArgb(52, 32, 24) : anel ? Color.FromArgb(120, 62, 26) : C3,
+                 preto ? Color.FromArgb(36, 24, 20) : anel ? Color.FromArgb(92, 48, 22) : C5, aresta);
+            if (!preto && !anel && i % 2 == 1)
+                Pinta(g, (pts[i].X + pts[i + 1].X) / 2, (pts[i].Y + pts[i + 1].Y) / 2, 0.9f);
+        }
+    }
+
+    void Corpo(Graphics g, Pose p, Color tinta, Pen aresta)
+    {
+        float r = p.Respira;
+        var nk = new PointF(21, -12); var sh = new PointF(12, -13 - r); var bk = new PointF(-4, -12 - r);
+        var hp = new PointF(-20, -13 - r * 0.6f); var rp = new PointF(-29, -6); var hb = new PointF(-27, 5);
+        var hk = new PointF(-16, 9); var bl = new PointF(-2, 9 + r * 0.3f); var ch = new PointF(16, 10);
+        var cf = new PointF(26, 0); var c1 = new PointF(-17, -3); var c2 = new PointF(-2, -2); var c3 = new PointF(14, -2);
+        // Belly fur under everything.
+        using (var pincel = new SolidBrush(Cr2))
+            g.FillPolygon(pincel, new[] { hk, bl, ch, new PointF(12, 12.4f), new PointF(-2, 11.8f + r * 0.3f), new PointF(-13, 11.2f) });
+        Tri(g, C2, aresta, hp, rp, c1); Tri(g, C4, aresta, rp, hb, c1); Tri(g, C5, aresta, hb, hk, c1);
+        Tri(g, C1, aresta, hp, bk, c1); Tri(g, C3, aresta, bk, c2, c1); Tri(g, C5, aresta, c1, hk, bl);
+        Tri(g, C4, aresta, c1, bl, c2); Tri(g, C2, aresta, bk, sh, c2); Tri(g, C3, aresta, sh, c3, c2);
+        Tri(g, C4, aresta, c2, c3, ch); Tri(g, C5, aresta, c2, ch, bl); Tri(g, C1, aresta, sh, nk, c3);
+        Tri(g, C3, aresta, nk, cf, c3); Tri(g, Cr1, aresta, c3, cf, ch);
+        if (p.Filhote)
+        {
+            Pinta(g, -18, -6, 1.6f); Pinta(g, -6, -7, 1.6f); Pinta(g, 4, -6, 1.5f); Pinta(g, -12, 2, 1.4f); Pinta(g, 2, 3, 1.4f);
+        }
+        else
+        {
+            float[] rs = { -22, -5, 2.8f, -10, -8, 2.6f, 2, -7, 2.4f, -16, 3, 2.4f, -4, 1.5f, 2.5f, 7, 1, 2f };
+            for (int i = 0; i < rs.Length; i += 3) Roseta(g, rs[i], rs[i + 1] - (rs[i + 1] < 0 ? r * 0.6f : 0), rs[i + 2]);
+        }
+        // Circuit traces, as on the logo, in the state's tint.
+        using (var lapis = new Pen(Color.FromArgb(200, tinta), 0.8f) { LineJoin = LineJoin.Round })
+        using (var no = new SolidBrush(Color.FromArgb(235, tinta)))
+        {
+            g.DrawLines(lapis, new[] { new PointF(18, -11), new PointF(14, -7), new PointF(14, -2.5f) });
+            g.FillEllipse(no, 12.9f, -3.6f, 2.2f, 2.2f);
+            g.DrawLines(lapis, new[] { new PointF(-27, -3), new PointF(-24, 0), new PointF(-16, 0) });
+            g.FillEllipse(no, -17.1f, -1.1f, 2.2f, 2.2f);
+        }
+        using (var contorno = new Pen(Color.FromArgb(90, 16, 22, 36), 0.9f) { LineJoin = LineJoin.Round })
+            g.DrawPolygon(contorno, new[] { nk, sh, bk, hp, rp, hb, hk, new PointF(-13, 11.2f), new PointF(-2, 11.8f), new PointF(12, 12.4f), ch, cf });
+    }
+
+    void Cabeca(Graphics g, Pose p, Pen aresta)
+    {
+        Func<float, float, PointF> H = (x, y) => p.Cabeca(x, y);
+        float ab = p.Boca * 30 * (float)Math.PI / 180;
+        Func<float, float, PointF> M = (x, y) =>                     // the lower jaw, opened around the cheek
+        {
+            float dx = x + 1, dy = y - 3;
+            return p.Cabeca(-1 + dx * (float)Math.Cos(ab) - dy * (float)Math.Sin(ab), 3 + dx * (float)Math.Sin(ab) + dy * (float)Math.Cos(ab));
+        };
+        // Neck.
+        using (var pincel = new SolidBrush(C4))
+            g.FillPolygon(pincel, new[] { new PointF(20, -12), H(-3, -6), H(-1, 3), H(4, 7), new PointF(26, 0), new PointF(16, 6) });
+        Tri(g, C3, aresta, new PointF(20, -12), H(-3, -6), H(-1, 3));
+        // Ear (rounded, as jaguars have), twitching now and then.
+        float o = -p.Orelha * 25 * (float)Math.PI / 180;
+        Func<float, float, PointF> E = (x, y) =>
+        {
+            float dx = x - 2, dy = y + 8;
+            return H(2 + dx * (float)Math.Cos(o) - dy * (float)Math.Sin(o), -8 + dx * (float)Math.Sin(o) + dy * (float)Math.Cos(o));
+        };
+        var orelha = new[] { E(-2.5f, -6), E(-1.5f, -12.5f), E(2.5f, -15.5f), E(6.5f, -13), E(6, -8) };
+        using (var pincel = new SolidBrush(C4)) g.FillPolygon(pincel, orelha);
+        g.DrawPolygon(aresta, orelha);
+        using (var pincel = new SolidBrush(Color.FromArgb(44, 58, 94)))
+            g.FillPolygon(pincel, new[] { E(0, -8.5f), E(0.6f, -12), E(2.8f, -13.6f), E(4.8f, -11.6f), E(4, -8.8f) });
+        // Mouth inside, then the jaw, then the upper head over them.
+        if (p.Boca > 0.03f)
+        {
+            using (var pincel = new SolidBrush(Color.FromArgb(110, 30, 40)))
+                g.FillPolygon(pincel, new[] { H(20, 1.5f), H(10, 2.5f), M(10, 2.5f), M(19, 2) });
+            using (var pincel = new SolidBrush(Color.FromArgb(214, 96, 110)))
+                g.FillPolygon(pincel, new[] { M(11, 3), M(18, 2.6f), M(16, 1.2f) });
+            if (p.Boca > 0.3f)
+                using (var pincel = new SolidBrush(Color.White))
+                {
+                    g.FillPolygon(pincel, new[] { H(19.2f, 1.2f), H(17.6f, 1.2f), H(18.4f, 4.2f) });
+                    g.FillPolygon(pincel, new[] { M(17.4f, 2.4f), M(15.8f, 2.6f), M(16.8f, 0) });
+                }
+        }
+        Tri(g, C5, aresta, M(-1, 3), M(10, 2.5f), M(4, 7));
+        Tri(g, Cr2, aresta, M(10, 2.5f), M(19, 2), M(15, 6.5f));
+        Tri(g, Cr3, aresta, M(10, 2.5f), M(15, 6.5f), M(4, 7));
+        PointF n0 = H(-3, -6), n1 = H(3, -11), n2 = H(11, -10), n3 = H(18, -6), n4 = H(21.5f, -2), n5 = H(20, 1.5f),
+               n8 = H(-1, 3), c = H(7, -3), m = H(15, -1), q = H(10, 2.5f);
+        Tri(g, C2, aresta, n0, n1, c); Tri(g, C1, aresta, n1, n2, c); Tri(g, C3, aresta, n2, m, c);
+        Tri(g, C2, aresta, n2, n3, m); Tri(g, C3, aresta, n3, n4, m); Tri(g, Cr1, aresta, n4, n5, m);
+        Tri(g, Cr2, aresta, m, n5, q); Tri(g, C4, aresta, c, m, q); Tri(g, C5, aresta, c, q, n8);
+        Tri(g, C4, aresta, n8, n0, c);
+        // Spots on the forehead and cheek.
+        float s = p.CabEsc;
+        foreach (var v in new[] { new PointF(1, -7.5f), new PointF(4.5f, -9.4f), new PointF(-0.5f, -2.5f), new PointF(6.5f, -6.6f),
+                                  new PointF(8.6f, -8.8f), new PointF(2.5f, 0.5f) })
+        {
+            var pt = H(v.X, v.Y);
+            Pinta(g, pt.X, pt.Y, 0.85f * s);
+        }
+        // Eye: amber almond with a slit pupil, or a closed line.
+        float olho = Math.Max(0, Math.Min(1, p.Olho)), oe = p.Filhote ? 1.25f : 1f;
+        Func<float, float, PointF> O = (x, y) => H(12 + (x - 12) * oe, -4.6f + (y + 4.6f) * oe);
+        if (olho > 0.15f)
+        {
+            var amendoa = new[] { O(8.6f, -4.5f), O(12, -4.6f - 2.4f * olho), O(15.4f, -4.9f), O(12, -4.6f + 1.6f * olho) };
+            using (var pincel = new SolidBrush(Color.FromArgb(255, 200, 74))) g.FillPolygon(pincel, amendoa);
+            using (var pincel = new SolidBrush(Tinta))
+                g.FillPolygon(pincel, new[] { O(12.6f, -4.6f - 2.2f * olho), O(13.5f, -4.7f), O(12.6f, -4.6f + 1.4f * olho), O(11.8f, -4.7f) });
+            using (var lapis = new Pen(Tinta, 0.7f) { LineJoin = LineJoin.Round }) g.DrawPolygon(lapis, amendoa);
+            using (var pincel = new SolidBrush(Color.FromArgb(230, 255, 255, 255)))
+            {
+                var brilho = O(11.2f, -5.4f);
+                g.FillEllipse(pincel, brilho.X - 0.55f * s, brilho.Y - 0.55f * s, 1.1f * s, 1.1f * s);
+            }
+        }
+        else
+            using (var lapis = new Pen(Tinta, 0.9f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                g.DrawLines(lapis, new[] { O(8.6f, -4.8f), O(12, -3.4f), O(15.4f, -4.6f) });
+        using (var lapis = new Pen(Color.FromArgb(150, 70, 34, 16), 0.9f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            g.DrawLine(lapis, O(9, -8), O(14.5f, -8.4f));
+        // Nose, mouth line, whiskers.
+        using (var pincel = new SolidBrush(Color.FromArgb(40, 34, 44)))
+            g.FillPolygon(pincel, new[] { H(21.8f, -2.6f), H(18.4f, -3.4f), H(19.8f, -0.4f) });
+        if (p.Boca < 0.1f)
+            using (var lapis = new Pen(Color.FromArgb(170, 40, 34, 44), 0.7f) { LineJoin = LineJoin.Round })
+                g.DrawLines(lapis, new[] { H(19.8f, -0.4f), H(19.4f, 2), H(16.5f, 3.4f), H(13.5f, 3.1f) });
+        using (var lapis = new Pen(Color.FromArgb(150, 252, 242, 224), 0.45f))
+        {
+            g.DrawLine(lapis, H(17, 0.6f), H(28, -1.6f));
+            g.DrawLine(lapis, H(17, 1.2f), H(28, 2));
+            g.DrawLine(lapis, H(16.5f, 1.8f), H(26, 5));
+        }
+        using (var contorno = new Pen(Color.FromArgb(90, 16, 22, 36), 0.9f) { LineJoin = LineJoin.Round })
+            g.DrawPolygon(contorno, new[] { n0, n1, n2, n3, n4, n5, M(19, 2), M(15, 6.5f), M(4, 7), n8 });
+    }
+
+    public void Onca(Graphics g, Pose p, double t, Color tinta, bool fundo, bool frente)
+    {
+        var guardado = g.Save();
+        g.TranslateTransform(p.X, p.Y);
+        g.ScaleTransform(p.Lado, 1);
+        g.RotateTransform(p.Ang);
+        g.ScaleTransform(p.Esc, p.Esc);
+        using (var aresta = new Pen(Color.FromArgb(80, 16, 22, 36), 0.6f) { LineJoin = LineJoin.Round })
+        {
+            if (fundo)
+            {
+                Perna(g, p, 3, true, aresta);
+                Perna(g, p, 1, true, aresta);
+                Cauda(g, p, t, aresta);
+            }
+            if (frente)
+            {
+                Corpo(g, p, tinta, aresta);
+                Perna(g, p, 2, false, aresta);
+                Perna(g, p, 0, false, aresta);
+                Cabeca(g, p, aresta);
+            }
+        }
+        g.Restore(guardado);
+    }
+
+    // ---- the jungle ----
+    void Ceu(Graphics g, Color tinta)
+    {
+        // Far jungle: two layers of low-poly hills of foliage.
+        using (var pincel = new SolidBrush(Color.FromArgb(120, F4)))
+            g.FillPolygon(pincel, new[] { new PointF(0, 120), new PointF(22, 96), new PointF(44, 110), new PointF(70, 88),
+                new PointF(96, 104), new PointF(122, 86), new PointF(146, 100), new PointF(160, 92), new PointF(160, 192), new PointF(0, 192) });
+        using (var pincel = new SolidBrush(Color.FromArgb(150, F2)))
+            g.FillPolygon(pincel, new[] { new PointF(0, 132), new PointF(30, 116), new PointF(56, 128), new PointF(84, 112),
+                new PointF(112, 126), new PointF(138, 114), new PointF(160, 122), new PointF(160, 192), new PointF(0, 192) });
+    }
+
+    static void Chao(Graphics g, float y)
+    {
+        using (var pincel = new SolidBrush(Chao1))
+            g.FillRectangle(pincel, 0, y, 160, 192 - y);
+        using (var pincel = new SolidBrush(Chao2))
+            for (int i = 0; i < 8; i++)
+            {
+                float x = i * 21 - 4;
+                g.FillPolygon(pincel, new[] { new PointF(x, y), new PointF(x + 14, y), new PointF(x + 7, y + 6) });
+            }
+        using (var pincel = new SolidBrush(F3))
+            for (int i = 0; i < 9; i++)                             // grass tufts
+            {
+                float x = 6 + (i * 37) % 150;
+                g.FillPolygon(pincel, new[] { new PointF(x - 2.5f, y + 0.5f), new PointF(x - 1, y - 5), new PointF(x + 0.5f, y + 0.5f) });
+                g.FillPolygon(pincel, new[] { new PointF(x, y + 0.5f), new PointF(x + 2.5f, y - 3.5f), new PointF(x + 3, y + 0.5f) });
+            }
+    }
+
+    static void Moita(Graphics g, float x, float y, float s, int tipo)
+    {
+        Color[] cores = { F1, F3, F2, F1, F3 };
+        for (int i = 0; i < 5; i++)
+        {
+            double a = Math.PI * (1.05 + i * 0.22);
+            float l = s * (16 + (i * 7 + tipo * 5) % 9);
+            var ponta = new PointF(x + (float)Math.Cos(a) * l, y + (float)Math.Sin(a) * l);
+            using (var pincel = new SolidBrush(cores[(i + tipo) % cores.Length]))
+                g.FillPolygon(pincel, new[] { new PointF(x - 6 * s, y), ponta, new PointF(x + 6 * s, y) });
+        }
+    }
+
+    static void Tronco(Graphics g, float x0, float x1, float y0, float y1)
+    {
+        float w = x1 - x0;
+        using (var a = new SolidBrush(T1)) g.FillRectangle(a, x0, y0, w * 0.35f, y1 - y0);
+        using (var b = new SolidBrush(T2)) g.FillRectangle(b, x0 + w * 0.35f, y0, w * 0.35f, y1 - y0);
+        using (var c = new SolidBrush(T3)) g.FillRectangle(c, x0 + w * 0.7f, y0, w * 0.3f, y1 - y0);
+        using (var casca = new SolidBrush(Color.FromArgb(70, 16, 22, 36)))
+            for (float y = y0 + 6; y < y1; y += 17)
+            {
+                g.FillPolygon(casca, new[] { new PointF(x0 + w * 0.2f, y), new PointF(x0 + w * 0.45f, y + 9), new PointF(x0 + w * 0.3f, y + 9) });
+                g.FillPolygon(casca, new[] { new PointF(x0 + w * 0.6f, y + 8), new PointF(x0 + w * 0.85f, y + 15), new PointF(x0 + w * 0.7f, y + 16) });
+            }
+    }
+
+    static void Ramo(Graphics g, float x0, float y0, float x1, float y1, float esp)
+    {
+        var topo = new[] { new PointF(x0, y0), new PointF(x1, y1), new PointF(x1, y1 + esp * 0.45f), new PointF(x0, y0 + esp * 0.45f) };
+        var baixo = new[] { new PointF(x0, y0 + esp * 0.45f), new PointF(x1, y1 + esp * 0.45f), new PointF(x1, y1 + esp * 0.8f), new PointF(x0, y0 + esp) };
+        using (var a = new SolidBrush(T1)) g.FillPolygon(a, topo);
+        using (var b = new SolidBrush(T3)) g.FillPolygon(b, baixo);
+        using (var c = new SolidBrush(Color.FromArgb(70, 16, 22, 36)))
+            for (float x = x0 + 14; x < x1 - 6; x += 26)
+            {
+                float y = y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+                g.FillPolygon(c, new[] { new PointF(x, y + esp * 0.3f), new PointF(x + 9, y + esp * 0.5f), new PointF(x + 2, y + esp * 0.7f) });
+            }
+    }
+
+    static void Copa(Graphics g, float cx, float cy, float r, int tipo)
+    {
+        Color[] cores = { F1, F3, F2, F1, F4, F3, F2 };
+        for (int i = 0; i < 7; i++)
+        {
+            double a = i * Math.PI * 2 / 7 + tipo;
+            double b = a + Math.PI * 2 / 7 + 0.25;
+            float ra = r * (0.75f + 0.25f * ((i * 3 + tipo) % 4) / 3f);
+            using (var pincel = new SolidBrush(cores[(i + tipo) % cores.Length]))
+                g.FillPolygon(pincel, new[] { new PointF(cx, cy),
+                    new PointF(cx + (float)Math.Cos(a) * ra, cy + (float)Math.Sin(a) * ra),
+                    new PointF(cx + (float)Math.Cos(b) * ra * 0.9f, cy + (float)Math.Sin(b) * ra * 0.9f) });
+        }
+    }
+
+    static void Vagalumes(Graphics g, double t, Color tinta)
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            float v = (float)Math.Max(0, Math.Sin(t * 1.3 + i * 2.1));
+            if (v < 0.05f) continue;
+            float x = 16 + (i * 47) % 128 + 5 * (float)Math.Sin(t * 0.7 + i);
+            float y = 48 + (i * 29) % 70 + 4 * (float)Math.Cos(t * 0.9 + i * 1.7);
+            using (var halo = new SolidBrush(Color.FromArgb((int)(60 * v), tinta))) g.FillEllipse(halo, x - 3, y - 3, 6, 6);
+            using (var miolo = new SolidBrush(Color.FromArgb((int)(230 * v), 255, 244, 200))) g.FillEllipse(miolo, x - 1, y - 1, 2, 2);
+        }
+    }
+
+    static void Zs(Graphics g, double T, float x, float y, float forca)
+    {
+        if (forca < 0.05f) return;
+        using (var fonte = new Font("Segoe UI", 8f, FontStyle.Bold, GraphicsUnit.Point))
+            for (int i = 0; i < 3; i++)
+            {
+                double p = (T * 0.35 + i / 3.0) % 1.0;
+                using (var pincel = new SolidBrush(Color.FromArgb((int)(Math.Sin(p * Math.PI) * 230 * forca), 240, 243, 250)))
+                    g.DrawString(i == 0 ? "z" : "Z", fonte, pincel, x + (float)p * 16, y - (float)p * 24);
+            }
+    }
+
+    static void Borboleta(Graphics g, PointF b, double T, Color tinta, float pousada)
+    {
+        float bate = (float)Math.Abs(Math.Cos(T * (pousada > 0 ? 3 : 15)));
+        float a = 0.25f + 0.75f * bate;
+        var claro = Color.FromArgb(245, Math.Min(255, tinta.R + 40), Math.Min(255, tinta.G + 40), Math.Min(255, tinta.B + 20));
+        var escuro = Color.FromArgb(245, tinta);
+        for (int lado = -1; lado <= 1; lado += 2)
+        {
+            using (var pincel = new SolidBrush(claro))
+                g.FillPolygon(pincel, new[] { b, new PointF(b.X + lado * 7 * a, b.Y - 7), new PointF(b.X + lado * 8 * a, b.Y - 0.5f) });
+            using (var pincel = new SolidBrush(escuro))
+                g.FillPolygon(pincel, new[] { b, new PointF(b.X + lado * 6 * a, b.Y + 1), new PointF(b.X + lado * 3.5f * a, b.Y + 5.5f) });
+        }
+        using (var lapis = new Pen(Color.FromArgb(240, 40, 34, 44), 1.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            g.DrawLine(lapis, b.X, b.Y - 3, b.X, b.Y + 3.5f);
     }
 }

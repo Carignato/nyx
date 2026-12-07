@@ -28,10 +28,39 @@ senha ou sessão são sempre bloqueados. O padrão é pedir confirmação.
 
 Em **Minhas regras** você descreve uma ação em texto e escolhe o que ela deve fazer (pedir
 confirmação, fazer direto, fazer e avisar ou não fazer). Essas linhas são instruções para o
-modelo: não criam habilidade nova. Quando falta uma habilidade, a Nyx anota o pedido em
+modelo: não criam habilidade nova. Quando falta uma habilidade, a Nyx pergunta "Quer que eu anote o pedido?" e só com um sim anota em
 `%LOCALAPPDATA%\Nyx\requests_for_claude.md` (botão **Ver pedidos para o Claude**).
 
 Tudo fica em `%LOCALAPPDATA%\Nyx\permissions.json`.
+
+## Zoom e desconexão do celular
+
+Peça "dá um zoom na imagem" (ou "diminui o zoom"): a Nyx faz o gesto de pinça usando o
+servidor do scrcpy. "Desconecta o celular" corta só a ligação do computador (adb). A depuração
+por Wi-Fi continua ligada no aparelho. Para voltar, peça "conecta o celular" ou use
+**Parear celular** no Painel.
+
+## A carinha sumiu
+
+Diga "mostra a carinha". Se ela estava fechada, volta no lugar de antes; se estava aberta e
+fora de vista, vai para o canto da tela principal.
+
+## Agente da Nyx no Claude Code
+
+Diga "aciona o agente da Nyx" (pode juntar a tarefa: "aciona o agente da Nyx para corrigir a
+carinha"). A Nyx repete e pede "confirmo"; então abre o Claude Code num terminal visível com o
+`nyx-agent`, no modo de permissão normal. O que a sessão pedir você aprova na janela, nunca por
+voz. Segue a linha "programa" das Permissões (confirmar ou bloquear).
+
+Precisa do Claude Code instalado e do arquivo `%LOCALAPPDATA%\Nyx\agent_session.json`:
+
+```json
+{"repo_path": "C:\\caminho\\do\\repositorio\\nyx"}
+```
+
+## Se a carinha sumir
+
+O arquivo `%LOCALAPPDATA%\Nyx\face.log` registra quando ela abre, fecha (e por quê) ou falha.
 
 ## Modo pausa
 
@@ -65,8 +94,62 @@ endereço.
 ### Inglês
 
 O Whisper detecta quando você fala inglês: a resposta sai em inglês, com voz de inglês, e o
-programa espera mais tempo antes de cortar a sua fala. Peça "fale só em inglês" para fixar o
+programa espera um pouco mais quando a frase parece incompleta. Peça "fale só em inglês" para fixar o
 modo e "volte para português" para sair.
+
+## Quanto a Nyx espera você terminar de falar
+
+Ela encerra a sua fala depois de um tempo de silêncio, que depende do que já ouviu:
+
+| O que você disse | Espera |
+|---|---|
+| "confirmo", "pare", "tchau" | 0,7 s |
+| só "sim", "não", "ok" | 1 s |
+| frase com ponto ou interrogação | 1,3 s |
+| frase sem pontuação | 1,8 s |
+| frase que termina em "e", "que", "para", vírgula ou reticências | 2,5 s |
+
+Em inglês, a frase sem pontuação espera 2,5 s.
+
+Para ajustar, crie `%LOCALAPPDATA%\Nyx\listening.json` com `{"pause_seconds": 2.5}`. O padrão
+é 1.8 (aceita de 0.8 a 5). Aumente se ela ainda cortar você; diminua se demorar a responder.
+Os três últimos tempos da tabela acompanham esse valor. Vale a partir da próxima frase.
+
+## Quando a Nyx sabe que você fala com ela
+
+Depois do "Olá Nyx" e da senha, a conversa fica aberta, mas ela só atende:
+
+- frases com o nome dela em qualquer lugar ("Nyx, abre o navegador", "abre o navegador, Nyx");
+  o programa aceita também como o Whisper costuma escrever o nome (Nix, Onyx, Nick...);
+- qualquer frase que você **comece** até 8 s depois de ela terminar de falar (20 s quando ela
+  fez uma pergunta), ou logo depois de você fazer um pedido (para corrigir);
+- "confirmo" quando ela pediu confirmação, e "pare" a qualquer momento.
+
+O resto é descartado no próprio computador: não vai ao Claude, não vira pedido e o texto não
+entra no `conversation.log` (só "Fala sem o nome, ignorada"). Se uma frase dentro da janela
+claramente não for para ela, o Claude responde em silêncio. Dizer só "Nyx" responde "Pois não"
+e abre a janela. Diga "Nyx, escute tudo" para dispensar o nome até o fim da conversa e "Nyx,
+só com o nome" para voltar.
+
+## Microfone cortado por privacidade
+
+Depois de 3 minutos sem ninguém falar com ela, a Nyx avisa e **fecha o microfone** (nada é
+gravado nem transcrito). A carinha mostra "Microfone cortado". A conversa continua guardada:
+para voltar, dê **duplo clique na carinha**, use o menu dela (**Ligar o microfone**) ou aperte
+**Ctrl+Alt+M**. Não precisa de "Olá Nyx" nem de senha, e a próxima frase dispensa o nome.
+
+Por segurança, se o Windows for bloqueado ou se passarem 30 minutos com o microfone cortado,
+a conversa termina e a próxima vez volta a pedir "Olá Nyx" e a senha.
+
+Ajustes em `listening.json` (todos opcionais):
+
+| Chave | Padrão | O que faz |
+|---|---|---|
+| `require_name` | `true` | `false` volta ao jeito antigo: atende qualquer frase |
+| `follow_up_seconds` | 8 | janela sem nome depois da fala dela |
+| `question_follow_up_seconds` | 20 | a mesma janela quando ela pergunta algo |
+| `mute_after_seconds` | 180 | silêncio até cortar o microfone (30 a 3600) |
+| `muted_minutes` | 30 | quanto tempo a conversa espera com o microfone cortado (1 a 240) |
 
 ## Nome e tratamento
 
@@ -100,14 +183,22 @@ Com o mouse:
 | Botão direito | Acordar agora, pausar ou retomar a escuta, escolher os olhos, tamanho e fechar |
 
 "Pausar a escuta" faz a Nyx parar de ouvir o chamado até você retomar (estado "Pausada",
-com um microfone riscado na tela).
+com um microfone riscado na tela). "Microfone cortado" (lilás) é outra coisa: a conversa segue
+aberta com o microfone fechado; duplo clique ou o menu **Ligar o microfone** religam.
+
+Enquanto o microfone está cortado, a carinha dá lugar a uma onça-pintada de corpo inteiro, no
+mesmo estilo low-poly, vivendo cenas em ordem aleatória (cerca de 13 segundos cada): brincando
+com os filhotes, subindo numa árvore e deitando no galho, andando, cochilando num galho,
+se espreguiçando e caçando uma borboleta. O microfone riscado continua no alto, num selo escuro,
+e a etiqueta "Microfone cortado" continua embaixo. Ao religar o microfone, volta a carinha.
 
 - Posição, tamanho e modelo dos olhos ficam em `%LOCALAPPDATA%\Nyx\face.ini`
   (`olho=1` a `olho=6`).
 - O estado vem de `%LOCALAPPDATA%\Nyx\state.txt`, escrito por `assistente/state.py`. As
-  ordens do mouse vão para `command.txt` (`acordar`, `pausar`, `retomar`, `parar`), que o
+  ordens do mouse vão para `command.txt` (`acordar`, `pausar`, `retomar`, `parar`, `microfone`), que o
   `nyx.py` e a conversa leem e apagam.
-- `Nyx-Face.exe --capturar <pasta>` gera uma imagem de cada estado, sem abrir janela, e
+- `Nyx-Face.exe --capturar <pasta>` gera uma imagem de cada estado (e `jungle.png`, com seis
+  quadros de cada cena da onça), sem abrir janela, e
   `--olhos <pasta>` gera os 6 modelos de olhos.
 
 ## Instalação manual

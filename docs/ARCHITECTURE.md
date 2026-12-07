@@ -22,10 +22,14 @@ conectores extras, o contexto ficou entre 8 e 10 mil tokens nos testes.
 
 1. `nyx.py` ouve "Olá Nyx" com o Vosk e abre o modo conversa, já pré-carregado.
 2. Se houver senha cadastrada, o programa a pede (três tentativas).
-3. A fala é transcrita localmente. Comandos simples (hora, parar, modelo, tokens) são
-   respondidos sem chamar o Claude.
+3. A fala é transcrita localmente. Frases sem o nome dela, fora da janela curta depois da
+   fala dela, são descartadas ali mesmo (`Conversa.para_mim`). Comandos simples (hora, parar,
+   modelo, tokens) são respondidos sem chamar o Claude.
 4. Antes de cada ferramenta, um hook decide se precisa de confirmação por voz.
-5. A resposta é falada em fluxo. A conversa termina com "Tchau Nyx" ou por silêncio.
+5. A resposta é falada em fluxo. A conversa termina com "Tchau Nyx". Depois de 3 minutos sem
+   falarem com ela, o microfone é fechado (`Conversa.cortar_microfone`, estado `mudo` da
+   carinha) até o duplo clique na carinha ou Ctrl+Alt+M; Windows bloqueado ou 30 minutos
+   cortado encerram a conversa.
 
 ## Mensagens
 

@@ -18,6 +18,11 @@ sabendo o que cada proteção cobre.
 
 A senha não reconhece quem está falando.
 
+Com o microfone cortado por inatividade, a conversa continua liberada: quem estiver no
+computador pode religá-lo com duplo clique na carinha ou Ctrl+Alt+M sem a senha. Para limitar
+isso, a conversa termina sozinha quando o Windows é bloqueado (Win+L) ou depois de 30 minutos
+cortada (`muted_minutes` em `listening.json`). Bloqueie o Windows ao sair de perto.
+
 Os pedidos de "confirmo" acima são o padrão. Em **Painel > Permissões** você pode liberar ou
 bloquear cada um: o que for liberado passa a ser feito **sem perguntar**. As linhas de "Minhas
 regras" são instruções ao modelo, não uma barreira garantida.
