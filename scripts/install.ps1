@@ -50,7 +50,7 @@ foreach ($versao in 'large-v3-turbo', 'small') {
 # Local voices: Kokoro for Portuguese and English (about 350 MB).
 Write-Host 'Baixando as vozes locais (cerca de 350 MB)...'
 Push-Location $base
-& $python -c "import system_certs, voz; voz.baixar()"
+& $python -c "import system_certs, voice; voice.baixar()"
 $codigo = $LASTEXITCODE
 Pop-Location
 if ($codigo) { throw 'Falhou: baixar as vozes locais (veja a internet e rode de novo)' }
