@@ -17,6 +17,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import struct
 import subprocess
@@ -31,6 +32,7 @@ import secret_store
 
 FOLDER = Path(__file__).resolve().parent
 PAGE = FOLDER / "call.html"
+FACE_SCRIPT = FOLDER / "call_face.js"
 PORT = int(os.environ.get("NYX_CALL_PORT") or 8765)
 LOCAL = f"http://127.0.0.1:{PORT}"
 TOKEN_FILE = Path(os.environ.get("NYX_CALL_TOKEN")
@@ -54,6 +56,16 @@ def load_token(path=TOKEN_FILE):
         path.write_text(json.dumps({"token": secret_store.protect(token.encode())}),
                         encoding="utf-8")
         return token
+
+
+def eye_style():
+    """The eyes chosen on the PC face (face.ini: olho=1..6)."""
+    try:
+        text = (Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "face.ini").read_text(encoding="utf-8-sig")
+        found = re.search(r"^olho=([1-6])\s*$", text, re.MULTILINE)
+        return int(found.group(1)) if found else 1
+    except (OSError, ValueError, KeyError):
+        return 1
 
 
 # --- Tailscale -------------------------------------------------------------------------------
@@ -352,12 +364,19 @@ class Server:
 
     async def page(self, request):
         from aiohttp import web
-        return web.Response(text=PAGE.read_text(encoding="utf-8"), content_type="text/html", headers={
+        text = PAGE.read_text(encoding="utf-8").replace("{EYE}", str(eye_style()))
+        return web.Response(text=text, content_type="text/html", headers={
             "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; "
+            "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; "
                                        "style-src 'unsafe-inline'; connect-src 'self'; "
                                        "frame-ancestors 'none'; base-uri 'none'"})
+
+    async def face_script(self, request):
+        from aiohttp import web
+        return web.Response(text=FACE_SCRIPT.read_text(encoding="utf-8"),
+                            content_type="text/javascript",
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     async def offer(self, request):
         from aiohttp import web
@@ -402,6 +421,7 @@ class Server:
         from aiohttp import web
         app = web.Application(client_max_size=64 * 1024)
         app.router.add_get("/", self.page)
+        app.router.add_get("/face.js", self.face_script)
         app.router.add_get("/status", self.status)
         app.router.add_post("/offer", self.offer)
         app.router.add_post("/shutdown", self.shutdown)

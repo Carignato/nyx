@@ -62,6 +62,9 @@ async def main():
             page = await reply.text()
             check("page is served", reply.status, 200)
             check("page has no token", token in page, False)
+            check("page gets the eye style", 'data-eye="{EYE}"' in page, False)
+        async with session.get(url + "/face.js") as reply:
+            check("face script is served", (reply.status, "NyxFace" in await reply.text()), (200, True))
         check("no token", await status("/offer", {"Origin": good["Origin"]}), 401)
         check("wrong token", await status("/offer", {**good, "Authorization": "Bearer x"}), 401)
         check("no origin", await status("/offer", {"Authorization": good["Authorization"]}), 403)
@@ -78,6 +81,15 @@ async def main():
         check("shutdown from a page", await status("/shutdown", good), 403)
         check("shutdown on this PC", await status("/shutdown", local), 200)
     await runner.cleanup()
+
+    ini = FOLDER / "Nyx" / "face.ini"
+    ini.parent.mkdir()
+    os.environ["LOCALAPPDATA"], real = str(FOLDER), os.environ["LOCALAPPDATA"]
+    ini.write_text("x=1\nolho=5\n", encoding="utf-8")
+    check("eyes of face.ini", call_server.eye_style(), 5)
+    ini.unlink()
+    check("eyes without face.ini", call_server.eye_style(), 1)
+    os.environ["LOCALAPPDATA"] = real
 
     check("tools cannot read the token", conversation.touches_protected_file(
         {"command": r"type $env:LOCALAPPDATA\Nyx\call_token.json"}), True)

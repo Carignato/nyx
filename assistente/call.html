@@ -8,21 +8,24 @@
 <style>
   :root { --bg:#111114; --card:#1b1b21; --text:#f3ede3; --dim:#a29c92; --accent:#f08a24; }
   * { box-sizing: border-box; }
-  body { margin:0; min-height:100dvh; background:var(--bg); color:var(--text);
+  body { margin:0; height:100dvh; min-height:480px; background:var(--bg); color:var(--text);
          font:16px/1.4 system-ui, sans-serif; display:flex; flex-direction:column; align-items:center;
          padding: max(20px, env(safe-area-inset-top)) 18px max(20px, env(safe-area-inset-bottom)); }
-  main { width:100%; max-width:420px; flex:1; display:flex; flex-direction:column; gap:18px; }
-  h1 { margin:0; text-align:center; font-size:28px; letter-spacing:.2em; color:var(--accent); }
+  main { width:100%; max-width:420px; flex:1; min-height:0; display:flex; flex-direction:column; gap:12px; }
+  /* The face keeps the 160x192 shape of Face.cs and shrinks on short screens. */
+  #face { align-self:center; width:min(100%, 340px, 42dvh); flex:none; aspect-ratio:160/192; touch-action:none;
+          -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+  .actions { display:grid; grid-template-columns:2fr 1fr; gap:8px; }
   .languages { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .languages button { background:var(--card); color:var(--dim); border:2px solid transparent; }
   .languages button[aria-pressed=true] { color:var(--text); border-color:var(--accent); }
   .languages small { display:block; font-size:12px; font-weight:400; }
   button { font:600 18px system-ui, sans-serif; border:0; border-radius:14px; padding:14px; cursor:pointer; }
   button:disabled { opacity:.45; cursor:default; }
-  #talk { background:var(--accent); color:#1a0f02; width:190px; height:190px; border-radius:50%;
-          align-self:center; font-size:30px; }
-  #state { text-align:center; font-size:20px; min-height:28px; margin:0; }
-  #captions { flex:1; min-height:120px; max-height:34dvh; overflow-y:auto; background:var(--card);
+  #talk { background:var(--accent); color:#1a0f02; font-size:24px; padding:18px; }
+  #state { text-align:center; font-size:17px; margin:0; }
+  #state:empty { display:none; }
+  #captions { flex:1 1 0; min-height:48px; overflow-y:auto; background:var(--card);
               border-radius:14px; padding:12px; color:var(--dim); }
   #captions p { margin:0 0 8px; }
   #captions p:last-child { color:var(--text); }
@@ -30,30 +33,31 @@
 </style>
 </head>
 <body>
-<main>
-  <h1>NYX</h1>
+<main data-eye="{EYE}">
   <div class="languages">
     <button type="button" data-language="pt">Olá<small>Português</small></button>
     <button type="button" data-language="en">Hi<small>English</small></button>
   </div>
-  <button type="button" id="talk"></button>
+  <canvas id="face" aria-hidden="true"></canvas>
   <p id="state" role="status"></p>
   <div id="captions" aria-live="polite"></div>
-  <button type="button" id="hangup" disabled></button>
+  <div class="actions">
+    <button type="button" id="talk"></button>
+    <button type="button" id="hangup" disabled></button>
+  </div>
   <audio id="voice" autoplay playsinline></audio>
 </main>
+<script src="face.js"></script>
 <script>
 "use strict";
 const TEXT = {
   pt: { talk:"Falar", hangup:"Desligar", idle:"Toque em Falar", connecting:"Conectando…",
-        acordando:"Acordando…", ouvindo:"Ouvindo", pensando:"Pensando…", trabalhando:"Trabalhando…",
-        falando:"Falando", dormindo:"Encerrando…", ended:"Conversa encerrada", erro:"Erro",
+        ended:"Conversa encerrada",
         nolink:"Abra pelo link ou QR code mostrado no PC.", mic:"Libere o microfone para este site.",
         token:"Link inválido. Use o QR code mostrado no PC.", busy:"Já há uma ligação em andamento.",
         failed:"Não consegui conectar. O Tailscale está ligado?" },
   en: { talk:"Talk", hangup:"Hang up", idle:"Tap Talk", connecting:"Connecting…",
-        acordando:"Waking up…", ouvindo:"Listening", pensando:"Thinking…", trabalhando:"Working…",
-        falando:"Speaking", dormindo:"Closing…", ended:"Conversation ended", erro:"Error",
+        ended:"Conversation ended",
         nolink:"Open the link or QR code shown on the PC.", mic:"Allow the microphone for this site.",
         token:"Invalid link. Use the QR code shown on the PC.", busy:"A call is already in progress.",
         failed:"Could not connect. Is Tailscale on?" }
@@ -67,12 +71,26 @@ if (location.hash.length > 1) {
 }
 let language = localStorage.getItem("nyxLanguage") || "pt";
 let current = null;                 // {peer, stream, channel, lock}
-let status = "idle";
+let activity = "";
+const face = NyxFace.create($("face"), Number(document.querySelector("main").dataset.eye) || 1);
+// Page statuses that are not conversation states, as the face shows them.
+const FACE = { idle:"dormindo", ended:"dormindo", connecting:"acordando", nolink:"erro", mic:"erro",
+               token:"erro", busy:"erro", failed:"erro" };
+// The short names inside the face's label.
+const LABEL = {
+  pt: { dormindo:"Dormindo", acordando:"Acordando", ouvindo:"Ouvindo", pensando:"Pensando",
+        trabalhando:"Trabalhando", falando:"Falando", erro:"Erro", pausada:"Pausada" },
+  en: { dormindo:"Sleeping", acordando:"Waking up", ouvindo:"Listening", pensando:"Thinking",
+        trabalhando:"Working", falando:"Speaking", erro:"Error", pausada:"Paused" }
+};
 
-function show(key) {
-  status = key;
+function show(key, doing) {
   const t = TEXT[language];
-  $("state").textContent = t[key] || key;
+  const looks = FACE[key] || key;
+  activity = doing || "";
+  face.set(looks, activity, LABEL[language][looks]);
+  // The face already names the conversation states; this line is for the page's own messages.
+  $("state").textContent = key in FACE ? t[key] : "";
   $("talk").textContent = t.talk;
   $("hangup").textContent = t.hangup;
   $("talk").disabled = !!current;
@@ -126,7 +144,7 @@ async function talk() {
         $("captions").scrollTop = $("captions").scrollHeight;
       }
       if (data.state === "ended") finish("ended");
-      else if (data.state) show(data.state);
+      else if (data.state) show(data.state, data.activity);
     };
     call.channel.onclose = () => { if (current === call) finish("ended"); };
     peer.onconnectionstatechange = () => {
@@ -163,6 +181,7 @@ for (const button of document.querySelectorAll("[data-language]")) {
 }
 addEventListener("pagehide", () => finish("ended"));
 show(localStorage.getItem("nyxToken") ? "idle" : "nolink");
+face.start();
 </script>
 </body>
 </html>

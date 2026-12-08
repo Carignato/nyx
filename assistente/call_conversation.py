@@ -176,7 +176,7 @@ def install(link):
 
     def show_state(name, activity=""):
         set_state(name, activity)
-        link.event(state=name)
+        link.event(state=name, activity=activity)
 
     speak = c.Voz.falar
 
