@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111114">
+<title>Nyx</title>
+<style>
+  :root { --bg:#111114; --card:#1b1b21; --text:#f3ede3; --dim:#a29c92; --accent:#f08a24; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100dvh; background:var(--bg); color:var(--text);
+         font:16px/1.4 system-ui, sans-serif; display:flex; flex-direction:column; align-items:center;
+         padding: max(20px, env(safe-area-inset-top)) 18px max(20px, env(safe-area-inset-bottom)); }
+  main { width:100%; max-width:420px; flex:1; display:flex; flex-direction:column; gap:18px; }
+  h1 { margin:0; text-align:center; font-size:28px; letter-spacing:.2em; color:var(--accent); }
+  .languages { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .languages button { background:var(--card); color:var(--dim); border:2px solid transparent; }
+  .languages button[aria-pressed=true] { color:var(--text); border-color:var(--accent); }
+  .languages small { display:block; font-size:12px; font-weight:400; }
+  button { font:600 18px system-ui, sans-serif; border:0; border-radius:14px; padding:14px; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:default; }
+  #talk { background:var(--accent); color:#1a0f02; width:190px; height:190px; border-radius:50%;
+          align-self:center; font-size:30px; }
+  #state { text-align:center; font-size:20px; min-height:28px; margin:0; }
+  #captions { flex:1; min-height:120px; max-height:34dvh; overflow-y:auto; background:var(--card);
+              border-radius:14px; padding:12px; color:var(--dim); }
+  #captions p { margin:0 0 8px; }
+  #captions p:last-child { color:var(--text); }
+  #hangup { background:#b3362b; color:#fff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>NYX</h1>
+  <div class="languages">
+    <button type="button" data-language="pt">Olá<small>Português</small></button>
+    <button type="button" data-language="en">Hi<small>English</small></button>
+  </div>
+  <button type="button" id="talk"></button>
+  <p id="state" role="status"></p>
+  <div id="captions" aria-live="polite"></div>
+  <button type="button" id="hangup" disabled></button>
+  <audio id="voice" autoplay playsinline></audio>
+</main>
+<script>
+"use strict";
+const TEXT = {
+  pt: { talk:"Falar", hangup:"Desligar", idle:"Toque em Falar", connecting:"Conectando…",
+        acordando:"Acordando…", ouvindo:"Ouvindo", pensando:"Pensando…", trabalhando:"Trabalhando…",
+        falando:"Falando", dormindo:"Encerrando…", ended:"Conversa encerrada", erro:"Erro",
+        nolink:"Abra pelo link ou QR code mostrado no PC.", mic:"Libere o microfone para este site.",
+        token:"Link inválido. Use o QR code mostrado no PC.", busy:"Já há uma ligação em andamento.",
+        failed:"Não consegui conectar. O Tailscale está ligado?" },
+  en: { talk:"Talk", hangup:"Hang up", idle:"Tap Talk", connecting:"Connecting…",
+        acordando:"Waking up…", ouvindo:"Listening", pensando:"Thinking…", trabalhando:"Working…",
+        falando:"Speaking", dormindo:"Closing…", ended:"Conversation ended", erro:"Error",
+        nolink:"Open the link or QR code shown on the PC.", mic:"Allow the microphone for this site.",
+        token:"Invalid link. Use the QR code shown on the PC.", busy:"A call is already in progress.",
+        failed:"Could not connect. Is Tailscale on?" }
+};
+const $ = id => document.getElementById(id);
+
+// The pairing token comes in the link after "#", which browsers never send to the server.
+if (location.hash.length > 1) {
+  localStorage.setItem("nyxToken", location.hash.slice(1));
+  history.replaceState(null, "", location.pathname);
+}
+let language = localStorage.getItem("nyxLanguage") || "pt";
+let current = null;                 // {peer, stream, channel, lock}
+let status = "idle";
+
+function show(key) {
+  status = key;
+  const t = TEXT[language];
+  $("state").textContent = t[key] || key;
+  $("talk").textContent = t.talk;
+  $("hangup").textContent = t.hangup;
+  $("talk").disabled = !!current;
+  $("hangup").disabled = !current;
+  document.documentElement.lang = language === "en" ? "en" : "pt-BR";
+  for (const button of document.querySelectorAll("[data-language]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.language === language));
+    button.disabled = !!current;
+  }
+}
+
+function finish(key) {
+  const call = current;
+  if (!call) return;
+  current = null;
+  if (call.channel && call.channel.readyState === "open") call.channel.send("bye");
+  call.stream.getTracks().forEach(track => track.stop());
+  if (call.lock) call.lock.release().catch(() => {});
+  setTimeout(() => call.peer.close(), 200);
+  show(key);
+}
+
+async function talk() {
+  const token = localStorage.getItem("nyxToken");
+  if (!token) return show("nolink");
+  let stream;
+  $("voice").play().catch(() => {});          // unlocks audio while handling the tap
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(
+      { audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true } });
+  } catch (error) { return show("mic"); }
+  const peer = new RTCPeerConnection({ iceServers: [] });
+  const call = current = { peer, stream };
+  $("captions").textContent = "";
+  show("connecting");
+  try {
+    if (navigator.wakeLock) call.lock = await navigator.wakeLock.request("screen").catch(() => null);
+    stream.getTracks().forEach(track => peer.addTrack(track, stream));
+    peer.ontrack = event => {
+      $("voice").srcObject = event.streams[0] || new MediaStream([event.track]);
+      $("voice").play().catch(() => {});
+    };
+    call.channel = peer.createDataChannel("events");
+    call.channel.onmessage = event => {
+      if (current !== call) return;
+      const data = JSON.parse(event.data);
+      if (data.said) {
+        const line = document.createElement("p");
+        line.textContent = data.said;
+        $("captions").append(line);
+        $("captions").scrollTop = $("captions").scrollHeight;
+      }
+      if (data.state === "ended") finish("ended");
+      else if (data.state) show(data.state);
+    };
+    call.channel.onclose = () => { if (current === call) finish("ended"); };
+    peer.onconnectionstatechange = () => {
+      if (current === call && peer.connectionState === "failed") finish("failed");
+    };
+    await peer.setLocalDescription(await peer.createOffer());
+    await new Promise(resolve => {             // no trickle: send every candidate at once
+      if (peer.iceGatheringState === "complete") return resolve();
+      peer.addEventListener("icegatheringstatechange",
+        () => { if (peer.iceGatheringState === "complete") resolve(); });
+      setTimeout(resolve, 3000);
+    });
+    const reply = await fetch("offer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+      body: JSON.stringify({ sdp: peer.localDescription.sdp, language })
+    });
+    if (current !== call) return;
+    if (!reply.ok) return finish(reply.status === 401 ? "token" : reply.status === 409 ? "busy" : "failed");
+    await peer.setRemoteDescription(await reply.json());
+  } catch (error) {
+    if (current === call) finish("failed");
+  }
+}
+
+$("talk").onclick = talk;
+$("hangup").onclick = () => finish("ended");
+for (const button of document.querySelectorAll("[data-language]")) {
+  button.onclick = () => {
+    language = button.dataset.language;
+    localStorage.setItem("nyxLanguage", language);
+    show("idle");
+  };
+}
+addEventListener("pagehide", () => finish("ended"));
+show(localStorage.getItem("nyxToken") ? "idle" : "nolink");
+</script>
+</body>
+</html>

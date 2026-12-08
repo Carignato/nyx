@@ -61,6 +61,25 @@ In an English conversation, a few built-in commands (time, tokens, model, pause,
 still recognized and answered in Portuguese only. The image at the top has the longer list of
 commands, in Portuguese.
 
+## Talk from your phone
+
+Use your phone's browser as Nyx's microphone and speaker. It works only inside your
+[Tailscale](https://tailscale.com) network: PC and phone signed in to the same account.
+
+1. Once, enable **HTTPS Certificates** and **Serve** in the
+   [Tailscale admin console](https://login.tailscale.com/admin/dns).
+2. On the PC, run `start-call.cmd` in the `assistente` folder
+   (`%LOCALAPPDATA%\Programs\Nyx\assistente`). It shows a QR code and a link.
+3. On the phone, open the link, pick **Olá** (Portuguese) or **Hi** (English), tap **Falar /
+   Talk** and allow the microphone. Say your spoken password as usual.
+4. Run `stop-call.cmd` to turn it off. After restarting Windows, run `start-call.cmd` again.
+
+The link holds the pairing key: do not share it. To make a new one, delete
+`%LOCALAPPDATA%\Nyx\call_token.json`. The server listens on the PC only, is published with
+`tailscale serve` (never `funnel`), accepts one call at a time, and keeps the password and
+"confirm" rules. Anything that opens a window on the PC (such as the Claude Code agent) still
+has to be answered on the PC. A long silence ends the call.
+
 ## Voices
 
 Both voices run on your PC, with no internet and without sending the text to anyone:

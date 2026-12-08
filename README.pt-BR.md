@@ -58,6 +58,25 @@ Na conversa em inglês, alguns comandos do próprio programa (hora, tokens, mode
 jogo) ainda são reconhecidos e respondidos só em português. A imagem no topo traz a lista maior
 de comandos.
 
+## Falar pelo celular
+
+Use o navegador do celular como microfone e alto-falante da Nyx. Funciona só dentro da sua rede
+[Tailscale](https://tailscale.com): PC e celular na mesma conta.
+
+1. Uma vez, ative **HTTPS Certificates** e **Serve** no
+   [console do Tailscale](https://login.tailscale.com/admin/dns).
+2. No PC, abra `start-call.cmd` na pasta `assistente`
+   (`%LOCALAPPDATA%\Programs\Nyx\assistente`). Ele mostra um QR code e um link.
+3. No celular, abra o link, escolha **Olá** (português) ou **Hi** (inglês), toque em **Falar** e
+   libere o microfone. Diga a senha falada como sempre.
+4. Para desligar, abra `stop-call.cmd`. Depois de reiniciar o Windows, abra `start-call.cmd` de novo.
+
+O link contém a chave de pareamento: não o compartilhe. Para gerar outra, apague
+`%LOCALAPPDATA%\Nyx\call_token.json`. O servidor escuta só no PC, é publicado com
+`tailscale serve` (nunca `funnel`), aceita uma ligação por vez e mantém a senha e o "confirmo".
+O que abre uma janela no PC (como o agente do Claude Code) ainda precisa ser respondido no PC.
+Um silêncio longo encerra a ligação.
+
 ## Vozes
 
 As duas vozes rodam no seu PC, sem internet e sem enviar o texto a ninguém:

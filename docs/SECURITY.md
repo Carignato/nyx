@@ -27,6 +27,14 @@ Os pedidos de "confirmo" acima são o padrão. Em **Painel > Permissões** você
 bloquear cada um: o que for liberado passa a ser feito **sem perguntar**. As linhas de "Minhas
 regras" são instruções ao modelo, não uma barreira garantida.
 
+## Ligação pelo celular
+
+Quem tiver o link de pareamento, estiver na sua rede Tailscale e souber a senha falada controla o
+PC por voz. Não compartilhe o link nem o QR code, e crie a senha antes de usar: sem ela, o link
+basta. Para trocar a chave, apague `%LOCALAPPDATA%\Nyx\call_token.json` e rode `stop-call.cmd` e
+`start-call.cmd`. Nunca publique o servidor com `tailscale funnel`. Rode `stop-call.cmd` quando
+não for usar.
+
 ## Injeção de instruções
 
 Mensagens, páginas e telas lidas entram no contexto do modelo. Um texto malicioso pode

@@ -33,6 +33,7 @@ assistente\venv\Scripts\python.exe tests\test_password.py        # sem rede
 assistente\venv\Scripts\python.exe tests\test_name.py         # sem rede
 assistente\venv\Scripts\python.exe tests\test_attention.py    # sem rede; --mic testa o corte no microfone real
 assistente\venv\Scripts\python.exe tests\test_wake.py         # sem rede; "Olá Nyx" e "Hi Nyx" com áudio sintetizado
+assistente\venv\Scripts\python.exe tests\test_call.py         # sem rede; quem pode ligar pelo celular
 assistente\venv\Scripts\python.exe tests\test_connectors.py   # usa o Obscura, se houver
 assistente\venv\Scripts\python.exe tests\test_messages.py    # lê o WhatsApp com NYX_TESTE_CONTATO
 assistente\venv\Scripts\python.exe tests\try_messages.py "pedido"  # o Claude usa as mensagens, sem voz (gasta tokens)

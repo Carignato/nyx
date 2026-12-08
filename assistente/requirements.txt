@@ -9,6 +9,9 @@ av==19.0.2
 # Vozes locais: Kokoro (português e inglês), cujos arquivos o instalador baixa
 kokoro-onnx==0.6.1
 numpy==2.5.5
+# Talk to Nyx from the phone browser (call_server.py)
+aiortc==1.17.2
+aiohttp==3.14.5
 # QR code to pair the phone
 segno==1.6.6
 

@@ -186,7 +186,7 @@ CLIQUE_QUE_EXCLUI = re.compile(
     r"(?i)(get_by_\w+|locator|click)\([^\n]*?(exclu|apag|delet|remov|desinstal)")
 PROTEGIDOS = re.compile(
     r"(?i)nyx\.py|conversation\.py|voice_rules|password\.py|permissions\.py|legacy_names|set-password"
-    r"|connectors\.(py|json|cmd)|permissions\.json"
+    r"|connectors\.(py|json|cmd)|permissions\.json|call_(server|conversation)\.py"
     r"|\\Nyx\\")
 DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
         "sábado", "domingo")
@@ -324,7 +324,7 @@ def tela_bloqueada():
     return False
 
 
-def pause_blocks(text, english, base):
+def pause_blocks(text, in_english, base):
     """Silent blocks (0.1 s) that end the utterance, judged by what was transcribed so far.
 
     `text` is None when there is no early transcription to judge by.
@@ -344,7 +344,7 @@ def pause_blocks(text, english, base):
             seconds = base + 0.7
         elif ending.endswith("."):
             seconds = base - 0.5
-        elif english:             # in English you think the sentence through
+        elif in_english:          # in English you think the sentence through
             seconds = base + 0.7
     return round(seconds * TAXA / BLOCO)
 
@@ -817,7 +817,7 @@ class Interruptor:
 
 
 # Files holding passwords or sessions: no tool may read, change or send them.
-PROTECTED_FILES = ("password.json", "gmail.json", "messengers/profiles")
+PROTECTED_FILES = ("password.json", "gmail.json", "messengers/profiles", "call_token")
 
 
 def touches_protected_file(tool_input):
