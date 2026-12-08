@@ -7,7 +7,8 @@
 
 # Nyx
 
-Nyx é um assistente de voz em português para Windows. Você diz **"Olá Nyx"**, fala o
+Nyx é um assistente de voz para Windows que fala português e inglês. Você diz **"Olá Nyx"**
+(português) ou **"Hi Nyx"** (inglês), fala o
 pedido, e ele age no computador usando o Claude Agent SDK. Com **conectores**, ele também
 lê a web, controla um celular Android, lê e manda mensagens e cuida do seu Gmail.
 
@@ -40,17 +41,22 @@ Prefere instalar à mão? Veja [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## O que falar
 
-| Quero | Falo |
-|---|---|
-| Chamar | "Olá Nyx" (pronuncie "niks"), depois a senha |
-| Abrir um site | "Abre o site [nome]" |
-| Mandar mensagem | "Manda no WhatsApp para [contato]: [texto]", depois "confirmo" |
-| Ver e-mails | "Tenho e-mail novo?" |
-| Parar | "Pare" (ou "Pare Nyx" enquanto ele fala) |
-| Autorizar | "Confirmo" |
-| Encerrar | "Tchau Nyx" |
+A frase do chamado escolhe o idioma daquela conversa. Se você criou a senha, diga a mesma nos
+dois idiomas, depois da saudação.
 
-A imagem no topo traz a lista maior de comandos.
+| Quero | Em português | Em inglês |
+|---|---|---|
+| Chamar | "Olá Nyx" (pronuncie "niks") | "Hi Nyx" |
+| Abrir um site | "Abre o site [nome]" | "Open the website [name]" |
+| Mandar mensagem | "Manda no WhatsApp para [contato]: [texto]", depois "confirmo" | "Send a WhatsApp to [contact]: [text]", depois "confirm" |
+| Ver e-mails | "Tenho e-mail novo?" | "Do I have new email?" |
+| Parar | "Pare" (ou "Pare Nyx" enquanto ele fala) | "Stop" |
+| Autorizar | "Confirmo" | "Confirm" |
+| Encerrar | "Tchau Nyx" | "Bye Nyx" |
+
+Na conversa em inglês, alguns comandos do próprio programa (hora, tokens, modelo, pausa, modo
+jogo) ainda são reconhecidos e respondidos só em português. A imagem no topo traz a lista maior
+de comandos.
 
 ## Vozes
 

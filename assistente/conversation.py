@@ -35,6 +35,7 @@ from messages import Mensagens, descrever_envio, servico_da_ferramenta
 from gmail import SENDING_ACTIONS, Gmail
 import connectors
 import config
+import english
 import game_mode
 import password
 import steam
@@ -47,7 +48,7 @@ import voice as vozes
 import profile
 import permissions
 from flow import FluxoLocal, tocar_fluxo
-from nyx import RESPOSTA, TAXA, VOLUME_MINIMO, tocar
+from nyx import GREETING_EN, RESPOSTA, TAXA, VOLUME_MINIMO, tocar
 
 PASTA = Path(__file__).resolve().parent
 PASTA_WHISPER = PASTA / "whisper"
@@ -80,6 +81,14 @@ def tem_cara_de_portugues(frase):
 
 def idioma_do(texto):
     return "en-us" if eh_ingles(texto) else "pt-br"
+
+
+def looks_portuguese(sentence):
+    """In an English conversation, program texts still in Portuguese keep the Portuguese voice."""
+    words = re.findall(r"[a-zà-ú']+", sentence.lower())
+    en = sum(w in PALAVRAS_EN for w in words)
+    pt = sum(w in PALAVRAS_PT for w in words)
+    return (pt >= 2 and pt > en) or (en == 0 and bool(ACENTOS_PT.search(sentence)) and pt >= 1)
 NOME_VOZ = vozes.nome()      # ready-made phrases are cached per voice
 CONHECER = "--conhecer" in sys.argv      # "Faça a Nyx te conhecer" interview
 FIM_ENTREVISTA = config.com_tratamento(
@@ -235,7 +244,7 @@ VARIANTES_NOME = ({palavra for n in config.NOMES for palavra in n.split()}
                   | set("onyx onix mix vix mics nyks niques claudio claude cloud nick".split()))
 JANELA_PARAR = 2.0                # seconds of audio analyzed at a time
 # Words that only call her ("Nyx", "ei Nyx"): answered locally with "Pois não".
-SO_CHAMADO = set("ei oi ola hey alo e ai".split())
+SO_CHAMADO = set("ei oi ola hey hi alo e ai".split())
 # Turn the name requirement off or on for the rest of the conversation.
 PEDE_ESCUTAR_TUDO = re.compile(r"\b(escut\w*|ouv\w*|respond\w*) (a )?tudo\b"
                                r"|\bsem (precisar )?(eu )?(falar|dizer|chamar)( (o|pelo) (seu )?nome)?\b")
@@ -252,7 +261,7 @@ def normalizar(texto):
 def e_despedida(texto):
     """Goodbye, even when Whisper hears the wrong name ("tchau Lix", "tchau Nix")."""
     palavras = normalizar(texto).split()
-    if " ".join(palavras) in DESPEDIDAS:
+    if " ".join(palavras) in DESPEDIDAS | english.GOODBYES:
         return True
     if palavras[:1] in (["tchau"], ["xau"], ["adeus"]):
         return len(palavras) <= 2
@@ -324,7 +333,7 @@ def pause_blocks(text, english, base):
     if text:
         words = normalizar(text)
         ending = text.rstrip()
-        if words in CONFIRMACOES or e_despedida(text) or e_ordem_de_parar(text):
+        if words in CONFIRMACOES | english.CONFIRMATIONS or e_despedida(text) or e_ordem_de_parar(text):
             seconds = 0.7
         elif words in SHORT_ANSWERS:
             seconds = 1.0
@@ -470,6 +479,7 @@ class Transcritor:
         self.trava = threading.Lock()
         self.modelo = None
         self.idioma = "pt"            # language of the last utterance (pt or en)
+        self.preferred = "pt"         # language assumed when the detection is in doubt
         self.fila_adiantada = ThreadPoolExecutor(max_workers=1)
         threading.Thread(target=self._carregar, daemon=True).start()
 
@@ -498,13 +508,15 @@ class Transcritor:
             self.pronto.set()
 
     def _idioma(self, audio):
-        """pt or en. Short or doubtful speech stays Portuguese."""
+        """pt or en. Short or doubtful speech stays in the preferred language."""
         try:
             _, _, todas = self.modelo.detect_language(audio)
             prob = dict(todas)
-            idioma = "en" if prob.get("en", 0) > 1.2 * prob.get("pt", 0) else "pt"
+            other = "pt" if self.preferred == "en" else "en"
+            idioma = (other if prob.get(other, 0) > 1.2 * prob.get(self.preferred, 0)
+                      else self.preferred)
         except Exception:
-            idioma = "pt"
+            idioma = self.preferred
         self.idioma = idioma
         return idioma
 
@@ -549,7 +561,9 @@ class Voz:
 
     def idioma_da_frase(self, frase):
         """Voice language for this sentence: real English comes out with English phonemes."""
-        if self.modo == "en" or eh_ingles(frase):
+        if self.modo == "en":
+            return "pt-br" if looks_portuguese(frase) else "en-us"
+        if eh_ingles(frase):
             return "en-us"
         if self.usuario_en and not tem_cara_de_portugues(frase):
             return "en-us"
@@ -578,7 +592,8 @@ class Voz:
 
     async def _gravar(self, texto, destino):
         try:
-            await asyncio.to_thread(vozes.gravar_mp3, texto, idioma_do(texto), destino)
+            lang = "en-us" if texto in english.ready_phrases() else idioma_do(texto)
+            await asyncio.to_thread(vozes.gravar_mp3, texto, lang, destino)
             return destino
         except Exception:
             logging.exception("Falha ao gravar frase pronta")
@@ -586,7 +601,7 @@ class Voz:
 
     def _pronta(self, texto):
         """Path on disk if it is a ready-made phrase, otherwise None."""
-        for frase in FRASES_PRONTAS:
+        for frase in (*FRASES_PRONTAS, *english.ready_phrases()):
             if normalizar(frase) == normalizar(texto):
                 return PASTA_FRASES / f"{NOME_VOZ}-{normalizar(frase).replace(' ', '-')}.mp3"
         return None
@@ -600,7 +615,8 @@ class Voz:
         for antigo in PASTA_FRASES.glob("*.mp3"):               # phrases of voices that no longer exist
             if not antigo.name.startswith(NOME_VOZ + "-"):
                 antigo.unlink(missing_ok=True)
-        await asyncio.gather(*(self._gravar(f, self._pronta(f)) for f in FRASES_PRONTAS
+        await asyncio.gather(*(self._gravar(f, self._pronta(f))
+                               for f in (*FRASES_PRONTAS, *english.ready_phrases())
                                if not self._pronta(f).exists()))
 
     async def _sintetizador(self):
@@ -848,7 +864,7 @@ def motivo_confirmacao(ferramenta, dados):
     return None
 
 
-def descrever(ferramenta, dados, motivo, acao_falada=None):
+def descrever(ferramenta, dados, motivo, acao_falada=None, in_english=False):
     """Confirmation request in natural language. The full command stays only in the log."""
     porque = {"excluir": "isto vai excluir algo",
               "celular": "isto pode enviar, pagar ou instalar algo no celular",
@@ -856,8 +872,14 @@ def descrever(ferramenta, dados, motivo, acao_falada=None):
               "mensagem": "isto envia uma mensagem em seu nome",
               "email": "isto envia um e-mail em seu nome",
               }.get(motivo, "isto mexe no meu próprio programa")
+    def request(action):
+        action = action.rstrip(". ")
+        if in_english:
+            return english.permission_request(motivo, action).rstrip(".")
+        return f"Preciso da sua autorização, porque {porque}: {action}"
+
     if acao_falada:
-        return f"Preciso da sua autorização, porque {porque}: {acao_falada.rstrip('. ')}"
+        return request(acao_falada)
     alvo = dados.get("file_path") or dados.get("notebook_path")
     if dados.get("command"):
         acao = str(dados.get("description") or "executar um comando sem descrição")
@@ -871,7 +893,7 @@ def descrever(ferramenta, dados, motivo, acao_falada=None):
         acao = f"alterar o arquivo {Path(alvo).name}"
     else:
         acao = f"usar a ferramenta {ferramenta.replace('_', ' ')}"
-    return f"Preciso da sua autorização, porque {porque}: {acao.rstrip('. ')}"
+    return request(acao)
 
 
 def pergunta_situacao(texto):
@@ -1081,6 +1103,23 @@ class Conversa:
         self.perguntou = False        # her last answer ended in a question
         self.escuta_tudo = None       # True/False said by voice; None = listening.json
 
+    def in_english(self):
+        return getattr(self.voz, "modo", None) == "en"
+
+    def say(self, portuguese, in_english):
+        """The fixed phrase in the language of this conversation."""
+        return in_english if self.in_english() else portuguese
+
+    def confirmed(self, reply):
+        accepted = CONFIRMACOES | english.CONFIRMATIONS if self.in_english() else CONFIRMACOES
+        return normalizar(reply or "") in accepted
+
+    def start_language(self, language):
+        """"Hi Nyx": English for this conversation only; nothing is saved."""
+        if language == "en":
+            self.voz.modo = "en"
+            self.transcritor.preferred = "en"
+
     def uso_total(self):
         return somar_uso(self.uso_anterior, self.uso_sessao, self.uso_atendente)
 
@@ -1093,6 +1132,7 @@ class Conversa:
             self.voz.modo = None
         elif PEDE_INGLES.search(pedido):
             self.voz.modo = "en"
+        self.transcritor.preferred = "en" if self.voz.modo == "en" else "pt"
         self.voz.usuario_en = self.transcritor.idioma == "en"
         if self.voz.modo == "en":
             return "Modo inglês: responda somente em inglês simples e natural, até pedirem português. "
@@ -1297,8 +1337,10 @@ class Conversa:
                 logging.info("Pedido: %s %r", ferramenta, dados)
                 parou = self.interruptor.disparou
                 if not parou.is_set():
-                    self.voz.falar(descrever(ferramenta, dados, motivo, acao_falada)
-                                   + ". Posso fazer? Diga confirmo.")
+                    self.voz.falar(descrever(ferramenta, dados, motivo, acao_falada,
+                                             self.in_english())
+                                   + ". " + self.say("Posso fazer? Diga confirmo.",
+                                                     english.CONFIRM_REQUEST))
                     await self.voz.terminar()
                 if not parou.is_set():          # interrupt the request and deny
                     self.interruptor.desligar()
@@ -1307,9 +1349,10 @@ class Conversa:
                     resposta = await self.ouvir_confirmacao()
                     marcar("confirmacao_fim")
                     self.anotar(atividade_de(ferramenta, dados))
-                    permitido = normalizar(resposta or "") in CONFIRMACOES
+                    permitido = self.confirmed(resposta)
                     self.interruptor.ligar()
-                    self.voz.falar("Está autorizado." if permitido else "Não vou fazer.")
+                    self.voz.falar(self.say("Está autorizado.", english.AUTHORIZED) if permitido
+                                   else self.say("Não vou fazer.", english.DENIED))
                     # "Não vou fazer" already closes the subject: silences the rest of the answer.
                     self.negado = not permitido
                 logging.info("%s: %s", ferramenta, "autorizado" if permitido else "negado")
@@ -1437,7 +1480,7 @@ class Conversa:
                     marcar("bloco", tipo=tipo)
                     # It will act on the PC and has not said anything yet: says it heard.
                     if tipo == "tool_use" and not falou:
-                        self.voz.falar("One moment." if self.transcritor.idioma == "en" or self.voz.modo == "en"
+                        self.voz.falar(english.ONE_MOMENT if self.transcritor.idioma == "en" or self.voz.modo == "en"
                                        else "Um momento.")
                         falou = True
                 if evento.get("type") == "content_block_delta":
@@ -1566,7 +1609,7 @@ class Conversa:
     def ajuste_de_atencao(self, texto):
         """"Nyx" alone, and turning the name requirement off or on. None if it is not that."""
         if so_chamou(texto):
-            return POIS_NAO
+            return self.say(POIS_NAO, english.yes())
         pedido = normalizar(texto)
         if len(pedido.split()) > 12:
             return None
@@ -1584,7 +1627,7 @@ class Conversa:
         Ctrl+Alt+M or the face turn it back on without the wake call or the password. False when
         the conversation ended instead: Windows was locked or the cut lasted too long.
         """
-        self.voz.falar(MICROFONE_CORTADO)
+        self.voz.falar(self.say(MICROFONE_CORTADO, english.MUTING))
         await self.voz.terminar()
         self.mic.cortar()
         state.definir("mudo")
@@ -1607,7 +1650,7 @@ class Conversa:
         await asyncio.to_thread(self.mic.ligar)
         logging.info("Microfone ligado de novo (%s)", origem)
         state.definir("ouvindo")
-        self.voz.falar(MICROFONE_LIGADO)
+        self.voz.falar(self.say(MICROFONE_LIGADO, english.UNMUTED))
         await self.voz.terminar()
         self.abrir_janela(pergunta=True)
         return True
@@ -1634,8 +1677,8 @@ class Conversa:
             reply = await self.ouvir(ESPERA_CONFIRMACAO)
             if reply:
                 self.registrar_fala(reply)
-            result = (agent_session.open_session(task)
-                      if normalizar(reply or "") in CONFIRMACOES else "Não vou fazer.")
+            result = (agent_session.open_session(task) if self.confirmed(reply)
+                      else self.say("Não vou fazer.", english.DENIED))
         logging.info("Agente da Nyx: %s", result)
         self.voz.falar(result)
         await self.voz.terminar()
@@ -1680,7 +1723,9 @@ class Conversa:
         """Opens the conversation only with the password. What is said here goes neither to Claude nor to the log."""
         if not password.configurada():
             return True
-        aviso = "Diga a senha."
+        aviso = self.say("Diga a senha.", english.ASK_PASSWORD)
+        # The password is checked exactly as in Portuguese, whatever the wake call was.
+        self.transcritor.preferred = "pt"
         await asyncio.to_thread(self.transcritor.pronto.wait)    # ask only when it can be checked at once
         for _ in range(TENTATIVAS_SENHA):
             self.voz.falar(aviso)
@@ -1693,12 +1738,14 @@ class Conversa:
             dito = await asyncio.to_thread(self.transcritor.texto, pcm)
             if await asyncio.to_thread(password.confere, dito):
                 logging.info("Senha aceita")
-                self.voz.falar(LIBERADO)
+                self.voz.falar(self.say(LIBERADO, english.unlocked()))
                 await self.voz.terminar()
+                self.transcritor.preferred = "en" if self.in_english() else "pt"
                 return True
             logging.info("Senha recusada")
-            aviso = "Senha incorreta, tente falar novamente após o bipe."
-        self.voz.falar(EM_ESPERA)
+            aviso = self.say("Senha incorreta, tente falar novamente após o bipe.",
+                             english.WRONG_PASSWORD)
+        self.voz.falar(self.say(EM_ESPERA, english.standby()))
         await self.voz.terminar()
         return False
 
@@ -1706,7 +1753,7 @@ class Conversa:
         preparo = asyncio.create_task(self.voz.preparar())
         # Connects while the greeting plays.
         saudacao = asyncio.create_task(asyncio.to_thread(
-            self.saudar or (lambda: tocar(RESPOSTA))))
+            self.saudar or (lambda: tocar(GREETING_EN if self.in_english() else RESPOSTA))))
         # In the interview there is no terminal or messaging: nothing to warm up.
         # Whisper loads first: the terminal and the messaging browser would compete with it for the CPU and
         # the disk, and the password cannot be checked until Whisper is ready.
@@ -1773,7 +1820,7 @@ class Conversa:
                 if self.ocupado():
                     if await self.durante_tarefa(texto):
                         await asyncio.wait([self.tarefa], timeout=10)
-                        self.voz.falar(DESPEDIDA)
+                        self.voz.falar(self.say(DESPEDIDA, english.goodbye()))
                         break
                     continue
                 if e_ordem_de_parar(texto):
@@ -1783,7 +1830,7 @@ class Conversa:
                     logging.info("Ordem de parar sem nada em andamento")
                     continue
                 if e_despedida(texto):
-                    self.voz.falar(DESPEDIDA)
+                    self.voz.falar(self.say(DESPEDIDA, english.goodbye()))
                     break
                 # Before the other commands: the task may mention pause, the face and so on.
                 task = None if CONHECER else agent_session.requested_task(texto)
@@ -1808,7 +1855,7 @@ class Conversa:
                     self.locais.append(local)
                     await self.falar_interrompivel(local)
                     ultima_fala = time.time()
-                    self.abrir_janela(local == POIS_NAO)
+                    self.abrir_janela(local in (POIS_NAO, english.yes()))
                     continue
                 self.iniciar(cliente, texto)
                 self.abrir_janela()     # a correction right after the request needs no name
@@ -1835,7 +1882,7 @@ def precarregar():
     modelo_vosk()
 
 
-async def principal(saudar=None):
+async def principal(saudar=None, language="pt"):
     voz = Voz()
     try:
         mic = Microfone()
@@ -1845,6 +1892,7 @@ async def principal(saudar=None):
         interruptor = Interruptor(mic, transcritor, voz)
         conversa = Conversa(voz, mic, transcritor, interruptor)
         conversa.saudar = saudar
+        conversa.start_language(language)
         await conversa.rodar()
         return conversa.pausar
     except Exception:
@@ -1856,10 +1904,19 @@ async def principal(saudar=None):
 
 if __name__ == "__main__":
     saudar = None
+    language = "pt"                   # "en" when the wake call was "Hi Nyx"
     if "--espera" in sys.argv:        # opened by nyx.py before the wake call
         precarregar()
-        if sys.stdin.readline().strip() != "ir":
+        try:                          # installations from before "Hi Nyx" lack these two files
+            import configure
+            if vozes.disponivel():
+                configure.write_english_greetings(only_missing=True)
+        except Exception as error:
+            print("English greetings not written:", error, file=sys.stderr)
+        order = sys.stdin.readline().split()
+        if order[:1] != ["ir"]:
             sys.exit(0)               # nyx.py closed
+        language = order[1] if len(order) > 1 else "pt"
         saudar = sys.stdin.readline   # comes back when it finishes greeting
         import sounddevice
         sounddevice._terminate()      # rereads the devices: they may have changed while waiting
@@ -1871,5 +1928,5 @@ if __name__ == "__main__":
     marcar("conversa")
     logging.basicConfig(filename=PASTA / "conversation.log", filemode="w", level=logging.INFO,
                         encoding="utf-8", format="%(asctime)s %(message)s")
-    if asyncio.run(principal(saudar)):
+    if asyncio.run(principal(saudar, language)):
         sys.exit(SAIDA_PAUSA)

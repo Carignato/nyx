@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 import config
+import english
 
 PASTA = Path(__file__).resolve().parent
 
@@ -51,6 +52,16 @@ async def gerar_saudacao(tratamento):
     # With a password the wake reply only says it is waking up; the question comes after it.
     await asyncio.to_thread(voice.gravar_mp3, config.acordando(tratamento), "pt-br",
                             PASTA / "waking.mp3")
+    await asyncio.to_thread(write_english_greetings, tratamento)
+
+
+def write_english_greetings(treatment=None, only_missing=False):
+    """Writes reply_en.mp3 and waking_en.mp3, played when the user says "Hi Nyx"."""
+    import voice
+    for name, text in (("reply_en.mp3", english.greeting(treatment)),
+                       ("waking_en.mp3", english.waking(treatment))):
+        if not (only_missing and (PASTA / name).exists()):
+            voice.gravar_mp3(text, "en-us", PASTA / name)
 
 
 def principal(argumentos=None):

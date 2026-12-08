@@ -29,6 +29,16 @@ if (-not (Test-Path $modelo)) {
     Move-Item (Get-ChildItem "$temp\x" -Directory | Select-Object -First 1).FullName $modelo
 }
 
+# English Vosk model, used to hear "Hi Nyx".
+$modeloIngles = Join-Path $base 'model-en'
+if (-not (Test-Path $modeloIngles)) {
+    $temp = Join-Path $env:TEMP ("vosk-" + [guid]::NewGuid())
+    New-Item -ItemType Directory $temp | Out-Null
+    Invoke-WebRequest 'https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip' -OutFile "$temp\m.zip" -UseBasicParsing
+    Expand-Archive "$temp\m.zip" "$temp\x"
+    Move-Item (Get-ChildItem "$temp\x" -Directory | Select-Object -First 1).FullName $modeloIngles
+}
+
 # Modelos Whisper (cerca de 2 GB no total).
 $whisper = Join-Path $base 'whisper'
 # Warning: PowerShell ignores case; "$nome" would overwrite the -Nome parameter.

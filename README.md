@@ -7,7 +7,8 @@
 
 # Nyx
 
-Nyx is a Portuguese-language voice assistant for Windows. You say **"Olá Nyx"**, speak your
+Nyx is a voice assistant for Windows that speaks Portuguese and English. You say **"Hi Nyx"**
+(English) or **"Olá Nyx"** (Portuguese), speak your
 request, and it acts on the computer using the Claude Agent SDK. With **connectors**, it also
 reads the web, controls an Android phone, reads and sends messages and handles your Gmail.
 
@@ -43,19 +44,22 @@ Prefer to install by hand? See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) (i
 
 ## What to say
 
-Commands are spoken in Portuguese.
+The wake phrase picks the language of that conversation. "Nyx" is pronounced "niks". If you
+created a password, say it after the greeting, the same one in both languages.
 
-| I want to | I say |
-|---|---|
-| Call it | "Olá Nyx" (pronounced "niks"), then the password |
-| Open a website | "Abre o site [name]" |
-| Send a message | "Manda no WhatsApp para [contact]: [text]", then "confirmo" |
-| Check email | "Tenho e-mail novo?" |
-| Stop | "Pare" (or "Pare Nyx" while it is talking) |
-| Authorize | "Confirmo" |
-| End the conversation | "Tchau Nyx" |
+| I want to | In English | In Portuguese |
+|---|---|---|
+| Call it | "Hi Nyx" | "Olá Nyx" |
+| Open a website | "Open the website [name]" | "Abre o site [nome]" |
+| Send a message | "Send a WhatsApp to [contact]: [text]", then "confirm" | "Manda no WhatsApp para [contato]: [texto]", depois "confirmo" |
+| Check email | "Do I have new email?" | "Tenho e-mail novo?" |
+| Stop | "Stop" | "Pare" (or "Pare Nyx" while it is talking) |
+| Authorize | "Confirm" | "Confirmo" |
+| End the conversation | "Bye Nyx" | "Tchau Nyx" |
 
-The image at the top has the longer list of commands.
+In an English conversation, a few built-in commands (time, tokens, model, pause, game mode) are
+still recognized and answered in Portuguese only. The image at the top has the longer list of
+commands, in Portuguese.
 
 ## Voices
 

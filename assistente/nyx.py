@@ -1,4 +1,6 @@
-"""Listens to the microphone offline and opens conversation mode when it hears "Olá Nyx".
+"""Listens to the microphone offline and opens conversation mode when it hears "Olá Nyx" or "Hi Nyx".
+
+"Olá Nyx" opens the conversation in Portuguese and "Hi Nyx" in English.
 
 This script does not use the network. The audio stays only in memory and is discarded.
 conversation.py, opened after the wake call, uses the network (see the top of that file).
@@ -31,6 +33,9 @@ import state
 PASTA = Path(__file__).resolve().parent
 RESPOSTA = PASTA / "reply.mp3"
 ACORDANDO = PASTA / "waking.mp3"         # "Um minuto, estou acordando": used when there is a password
+GREETING_EN = PASTA / "reply_en.mp3"     # the same two, for "Hi Nyx"
+WAKING_EN = PASTA / "waking_en.mp3"
+MODEL_EN = PASTA / "model-en"            # English recognizer; without it only "Olá Nyx" works
 SENHA = Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "password.json"
 PAUSA = 3                    # conversation.py exit code for "modo pausa"
 TAXA = 16000
@@ -42,6 +47,10 @@ FRASES = [*(f"olá {c}" for c in config.CHAMADOS), "olá", config.CHAMADOS[0],
           *config.ISCAS, *(f"olá {i}" for i in config.ISCAS), "[unk]"]
 # The whole sentence must be the wake call: mentioning the name in the middle of a conversation does not count.
 GATILHO = re.compile(rf"^(\[unk\] )?olá ({config.alternativas(config.CHAMADOS)})$")
+# The Portuguese model cannot hear "hi", so a small English one listens to the same audio.
+PHRASES_EN = ["hi nyx", "hi nix", "hi nick", "hi there", "hi mike", "hi anna", "hi", "hey", "hello",
+              "bye", "nyx", "nick", "nice", "need", "knee", "my", "high", "school", "everyone", "[unk]"]
+TRIGGER_EN = re.compile(r"^(\[unk\] )?hi (nyx|nix)$")
 CHAVE_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 NOME_RUN = "Nyx"
 
@@ -54,6 +63,13 @@ class Detector:
         SetLogLevel(-1)
         modelo = Model(str(PASTA / "model"))
         self.rec = KaldiRecognizer(modelo, TAXA, json.dumps(FRASES, ensure_ascii=False))
+        self.rec_en = None
+        if MODEL_EN.exists():
+            self.rec_en = KaldiRecognizer(Model(str(MODEL_EN)), TAXA, json.dumps(PHRASES_EN))
+        else:
+            logging.warning('Sem o modelo em inglês (model-en): "Hi Nyx" desativado')
+        self.heard_en = []                  # English text of the current utterance
+        self.heard_ola = False              # the Portuguese model heard "olá": never English
         self.anteriores = deque(maxlen=2)   # keeps the start of the speech
         self.ruido = VOLUME_MINIMO / 3
         self.silencio = 0
@@ -63,11 +79,34 @@ class Detector:
 
     def reiniciar(self):
         self.rec.Reset()
+        if self.rec_en:
+            self.rec_en.Reset()
+        self.heard_en = []
+        self.heard_ola = False
         self.anteriores.clear()
         self.ativo = False
 
+    def _english(self, final):
+        """What the English model heard in this utterance so far."""
+        if final:
+            last = json.loads(self.rec_en.FinalResult())["text"]
+        else:
+            last = json.loads(self.rec_en.PartialResult()).get("partial", "")
+        return " ".join(t for t in [*self.heard_en, last] if t)
+
+    def _is_hi(self, final):
+        """"Hi Nyx"? The Portuguese wake call wins: the English model confuses "olá" with "hi"."""
+        if not self.rec_en or self.heard_ola or time.time() - self.ola < 2.5:
+            return False
+        if "olá" in json.loads(self.rec.PartialResult()).get("partial", ""):
+            return False
+        text = self._english(final)
+        if final and text:
+            logging.info("Ouvi em inglês: %r", text)
+        return bool(TRIGGER_EN.search(text))
+
     def processar(self, bloco):
-        """Recebe um bloco PCM 16 bits mono. Retorna True se ouviu o gatilho."""
+        """Recebe um bloco PCM 16 bits mono. Retorna "pt" ou "en" se ouviu o gatilho, senão None."""
         amostras = array.array("h", bloco)
         rms = (sum(a * a for a in amostras[::4]) / max(1, len(amostras[::4]))) ** 0.5
         # Background noise goes down fast and up slowly.
@@ -77,7 +116,7 @@ class Detector:
         if not self.ativo:
             if not com_som:
                 self.anteriores.append(bloco)
-                return False
+                return None
             self.ativo = True
             self.silencio = 0
             bloco = b"".join(self.anteriores) + bloco
@@ -85,30 +124,44 @@ class Detector:
 
         self.silencio = 0 if com_som else self.silencio + 1
         self.pico = max(self.pico, rms)
+        if self.rec_en and self.rec_en.AcceptWaveform(bloco):
+            self.heard_en.append(json.loads(self.rec_en.Result())["text"])
+        final = self.silencio >= SILENCIO_FINAL
         if self.rec.AcceptWaveform(bloco):
             texto = json.loads(self.rec.Result())["text"]
-        elif self.silencio >= SILENCIO_FINAL:
+        elif final:
             texto = json.loads(self.rec.FinalResult())["text"]
-        elif self.silencio >= SILENCIO_CEDO and GATILHO.search(
-                json.loads(self.rec.PartialResult())["partial"]):
-            self.reiniciar()
-            return True
+        elif self.silencio >= SILENCIO_CEDO:
+            if GATILHO.search(json.loads(self.rec.PartialResult())["partial"]):
+                self.reiniciar()
+                return "pt"
+            if self._is_hi(False):
+                self.reiniciar()
+                return "en"
+            return None
         else:
-            return False
-        if self.silencio >= SILENCIO_FINAL:
-            self.reiniciar()
+            return None
         if texto:
             # Only words of the small wake grammar reach this log: never what was really said.
             logging.info("Ouvi: %r (volume %d, ruído %d)", texto, self.pico, self.ruido)
             self.pico = 0.0
+        self.heard_ola = self.heard_ola or "olá" in texto
         # "olá" and the name split by a short pause arrive as two results.
         if texto.endswith("olá"):
             self.ola = time.time()
-            return False
-        if texto in config.CHAMADOS and time.time() - self.ola < 2.5:
+            wake = None
+        elif texto in config.CHAMADOS and time.time() - self.ola < 2.5:
             self.ola = 0.0
-            return True
-        return bool(GATILHO.search(texto))
+            wake = "pt"
+        elif GATILHO.search(texto):
+            wake = "pt"
+        elif self.silencio >= SILENCIO_CEDO and self._is_hi(final):
+            wake = "en"
+        else:
+            wake = None
+        if final or wake:
+            self.reiniciar()
+        return wake
 
 
 def tocar(arquivo, parar=None):
@@ -150,15 +203,16 @@ def avisar(processo, linha):
         pass                     # died: the exit code tells the reason
 
 
-def conversar(processo):
+def conversar(processo, language="pt"):
     """Greets right away, releases conversation mode and waits for it to finish."""
     mudou = any(a.stat().st_mtime > processo.inicio for a in PASTA.glob("*.py"))
     if mudou or processo.poll() is not None:     # new code, or the preloaded one died
         processo.kill()
         processo = preparar()
-    avisar(processo, "ir")
+    avisar(processo, f"ir {language}")
     # With a password, "o que deseja" only comes after it is accepted.
-    tocar(ACORDANDO if SENHA.exists() and ACORDANDO.exists() else RESPOSTA)
+    waking, greeting = (WAKING_EN, GREETING_EN) if language == "en" else (ACORDANDO, RESPOSTA)
+    tocar(waking if SENHA.exists() and waking.exists() else greeting)
     avisar(processo, "saudou")
     codigo = processo.wait()
     if codigo == PAUSA:
@@ -200,12 +254,15 @@ def ouvir():
                         detector.reiniciar()
                         state.definir("dormindo")
                     elif ordem == "acordar" and not pausada:
+                        language = "pt"
                         break
-                    if not pausada and detector.processar(bloco):
-                        break
-            logging.info("Gatilho detectado")
+                    if not pausada:
+                        language = detector.processar(bloco)
+                        if language:
+                            break
+            logging.info("Gatilho detectado (%s)", language)
             state.definir("acordando")
-            pausada = conversar(conversa)
+            pausada = conversar(conversa, language)
             state.definir("pausada" if pausada else "dormindo")
             conversa = preparar()
             with fila.mutex:     # do not hear the end of the conversation

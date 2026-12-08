@@ -91,6 +91,15 @@ respostas ficam em `%LOCALAPPDATA%\Nyx\about_me.md` e as conversas normais passa
 Apague o arquivo para ela esquecer tudo. Ela não pede nem anota senhas, documentos, cartões ou
 endereço.
 
+### Chamar em inglês: "Hi Nyx"
+
+"Olá Nyx" abre a conversa em português e "Hi Nyx" abre em inglês, com a mesma voz Kokoro
+`af_bella` falando inglês. A escolha vale só para aquela chamada e nada é gravado no
+`config.json`. A senha é a mesma nos dois casos. Na conversa em inglês valem também "confirm"
+e "bye Nyx", e dá para voltar ao português dizendo "speak Portuguese". O duplo clique na
+carinha abre em português. O "Hi Nyx" precisa do modelo em `assistente\model-en`, baixado pelo
+`scripts\install.ps1`.
+
 ### Inglês
 
 O Whisper detecta quando você fala inglês: a resposta sai em inglês, com voz de inglês, e o

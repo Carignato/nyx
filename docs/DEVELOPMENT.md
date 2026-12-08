@@ -32,6 +32,7 @@ assistente\venv\Scripts\python.exe tests\test_security.py    # sem rede
 assistente\venv\Scripts\python.exe tests\test_password.py        # sem rede
 assistente\venv\Scripts\python.exe tests\test_name.py         # sem rede
 assistente\venv\Scripts\python.exe tests\test_attention.py    # sem rede; --mic testa o corte no microfone real
+assistente\venv\Scripts\python.exe tests\test_wake.py         # sem rede; "Olá Nyx" e "Hi Nyx" com áudio sintetizado
 assistente\venv\Scripts\python.exe tests\test_connectors.py   # usa o Obscura, se houver
 assistente\venv\Scripts\python.exe tests\test_messages.py    # lê o WhatsApp com NYX_TESTE_CONTATO
 assistente\venv\Scripts\python.exe tests\try_messages.py "pedido"  # o Claude usa as mensagens, sem voz (gasta tokens)
@@ -52,6 +53,11 @@ tokens.
   vozes sintetizadas, "Olá Nyx" foi reconhecido em 10 de 15 tentativas, e houve 4 disparos
   falsos em 135 outras frases. Ainda não foi medido com voz humana. O nome Nyx é fixo, então
   não dá para trocá-lo se o chamado falhar muito.
+- "Hi Nyx" usa um segundo modelo Vosk, em inglês (`assistente\model-en`, cerca de 70 MB). Sem
+  essa pasta só "Olá Nyx" funciona. Só foi testado com vozes sintetizadas (`test_wake.py`).
+  "Hi Nick" soa igual e pode acordar a Nyx.
+- Na conversa em inglês, os comandos locais (hora, tokens, modelo, pausa, modo jogo) e as
+  respostas deles continuam em português.
 - O texto digitado no celular sai sem acentos, e telas com vídeo podem não ser lidas.
 - O patch do Firecrawl vale para o commit fixado em `firecrawl/setup.sh`.
 - O Obscura ignora o proxy por contexto do Playwright; por isso o Compose o inicia com

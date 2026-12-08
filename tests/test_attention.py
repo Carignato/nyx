@@ -145,11 +145,12 @@ class Terminal:
         pass
 
 
-def conversa(roteiro, respostas=None):
+def conversa(roteiro, respostas=None, language="pt"):
     """Runs the loop until the script ends. Returns (requests sent to Claude, voice, mic)."""
     Transcritor.pronto.set()
     transcritor = Transcritor()
     voz, mic = Voz(), Mic(roteiro, transcritor)
+    voz.modo = None
     conv = c.Conversa.__new__(c.Conversa)
     # Not the real __init__: it would open PowerShell and a browser.
     for nome, valor in dict(voz=voz, mic=mic, transcritor=transcritor, interruptor=Interruptor(),
@@ -163,6 +164,7 @@ def conversa(roteiro, respostas=None):
                             saudar=lambda: None, pausar=False, inicio_ultima=0.0,
                             janela=(0.0, 0.0), perguntou=False, escuta_tudo=None).items():
         setattr(conv, nome, valor)
+    conv.start_language(language)
     enviados = []
     respostas = dict(respostas or {})
 
@@ -247,6 +249,32 @@ confere("volta sem senha e sem nome logo depois", enviados, ["abre o paint"])
 c.tela_bloqueada = lambda: True
 enviados, voz, mic, _ = conversa([(0, None), (0, "abre o paint")])
 confere("tela bloqueada encerra a conversa cortada", (enviados, mic.aberto), ([], False))
+
+# 9. "Hi Nyx": English phrases, English goodbye and confirmation; "Olá Nyx" stays in Portuguese.
+c.tela_bloqueada = lambda: False
+enviados, voz, _, conv = conversa([(1.5, "Nyx?"), (0, "open the notepad"), (0, "bye Nyx")],
+                                  language="en")
+confere("inglês: voz em inglês", (voz.modo, conv.transcritor.preferred), ("en", "en"))
+confere("inglês: frases fixas", (c.english.yes() in voz.ditos, c.english.goodbye() in voz.ditos,
+                                 enviados), (True, True, ["open the notepad"]))
+confere("inglês: 'confirm' vale", (conv.confirmed("Confirm."), conv.confirmed("confirmo"),
+                                   conv.confirmed("yes")), (True, True, False))
+_, voz, _, conv = conversa([(0, "tchau Nyx")])
+confere("português: despedida e confirmação",
+        (voz.modo, c.DESPEDIDA in voz.ditos, conv.confirmed("confirm")), (None, True, False))
+
+falante = c.Voz.__new__(c.Voz)
+falante.modo, falante.usuario_en = "en", True
+for frase, esperado in [("Done.", "en-us"), ("Your meeting is at three.", "en-us"),
+                        ("São 3 horas e 10 minutos.", "pt-br"),
+                        ("Excluir o arquivo de notas.", "pt-br")]:
+    confere(f"voz na conversa em inglês: {frase}", falante.idioma_da_frase(frase), esperado)
+falante.modo, falante.usuario_en = None, False
+confere("voz na conversa em português", falante.idioma_da_frase("Pronto."), "pt-br")
+confere("pedido de autorização em inglês",
+        c.descrever("Bash", {"command": "rm x", "description": "Excluir x"}, "excluir",
+                    in_english=True),
+        "I need your permission, because this will delete something. Excluir x")
 
 if "--mic" in sys.argv:
     mic = c.Microfone()

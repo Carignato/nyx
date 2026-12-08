@@ -20,7 +20,10 @@ conectores extras, o contexto ficou entre 8 e 10 mil tokens nos testes.
 
 ## Fluxo de uma chamada
 
-1. `nyx.py` ouve "Olá Nyx" com o Vosk e abre o modo conversa, já pré-carregado.
+1. `nyx.py` ouve "Olá Nyx" (modelo Vosk em português) ou "Hi Nyx" (modelo em inglês, mesmo
+   áudio) e abre o modo conversa, já pré-carregado, avisando o idioma (`ir pt` ou `ir en`). Se
+   o modelo em português ouvir "olá", o inglês é ignorado. As frases fixas em inglês ficam em
+   `english.py`.
 2. Se houver senha cadastrada, o programa a pede (três tentativas).
 3. A fala é transcrita localmente. Frases sem o nome dela, fora da janela curta depois da
    fala dela, são descartadas ali mesmo (`Conversa.para_mim`). Comandos simples (hora, parar,
