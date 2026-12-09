@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import queue
+import random
 import re
 import sys
 import sysconfig
@@ -95,9 +96,21 @@ FIM_ENTREVISTA = config.com_tratamento(
     "Tudo bem, paramos por aqui. Obrigada por me contar. Quando quiser continuar, abra o "
     "Faça a Nyx te conhecer no Painel do Nyx")
 # Request level -> (model, effort). Opus costs more: only when the user asks.
-# The conversation opens at NORMAL: Haiku with medium effort.
+# The conversation opens at NORMAL: Haiku with medium effort. DISCUSSAO (opinions, ideas,
+# planning) goes to Sonnet for a real critical view, with medium effort so the voice starts soon.
 NIVEIS = {"RAPIDO": ("haiku", "medium"), "NORMAL": ("haiku", "medium"),
+          "DISCUSSAO": ("sonnet", "medium"),
           "DIFICIL": ("sonnet", "high"), "MAXIMO": ("opus", "high")}
+PEDE_DISCUSSAO = re.compile(
+    r"\b(o que (que )?(voce )?(acha|pensa|recomenda|sugere|faria)|voce acha|(na )?sua opiniao|"
+    r"vale a pena|compensa|faz sentido|(estou|to|tava|estava|ando) pensando|pensei em|"
+    r"tive uma ideia|minha ideia|que tal|devo|deveria|seria melhor|qual (e )?(o |a )?melhor|"
+    r"melhor (opcao|caminho|jeito|forma|abordagem)|arquitetura|infraestrutura|abordagem|"
+    r"estrategia|decid\w*|escolh\w*|compar\w*|alternativa\w*|pros e contras|discut\w*|"
+    r"por que (voce|eu|a gente)|e se (eu|a gente)|concord\w*|discord\w*|"
+    # A decision announced as done ("vou reescrever isso em Electron") deserves a second look.
+    r"(vou|quero|queria|pretendo|penso em) (reescrever|refazer|migrar|trocar|mudar|substituir|"
+    r"montar|comprar|adicionar|colocar|usar))\b")
 # Chosen by keywords: instant and costs no tokens.
 PEDE_MAXIMO = re.compile(r"\b(opus|pense bem|pensa bem|com calma)\b")
 PEDE_DIFICIL = re.compile(r"\b(program(e|ar|acao)|codigo|script|bug|depur\w*|debug\w*|"
@@ -129,7 +142,21 @@ APELIDOS = (
 MODELOS = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
 SO_MODELO = set("""haiku sonnet opus modelo modelos usando usa esta voce qual automatico pro
     ao pelo esse este entao""".split())
-LIMITE_CONTEXTO = 40000           # tokens; above this the session starts over from scratch
+LIMITE_CONTEXTO = 60000           # tokens; above this the session starts over, carrying a summary
+# The parts of the instructions, in order: who she is and how she talks, then execution.
+PERSONA = ("personality", "conversation", "initiative", "technical_partner", "speech_style")
+# A separate light session writes the summary: asked inside the conversation itself, the
+# persona took the request for an injection and refused it.
+REGRAS_RESUMO = """Você recebe a transcrição de uma conversa falada entre um usuário e a
+assistente de voz dele, Nyx. Escreva as anotações que a Nyx vai precisar para continuar a
+conversa sem perder o fio. Só fatos da transcrição, sem inventar. No máximo 12 linhas, neste
+formato (omita a linha que não tiver conteúdo):
+Assunto atual: ...
+Objetivo dele: ...
+Decisões e motivos: ...
+Alternativas descartadas: ...
+Em aberto: ...
+Pedidos ainda não feitos: ..."""
 BLOCO = 1600                      # 0,1 s
 # Seconds of silence that end an utterance. The user changes it in listening.json ("pause_seconds").
 PAUSE_SECONDS = 1.8
@@ -185,7 +212,7 @@ DECLARA_EXCLUSAO = re.compile(r"(?i)^\s*(exclu|delet|desinstal)\w*")
 CLIQUE_QUE_EXCLUI = re.compile(
     r"(?i)(get_by_\w+|locator|click)\([^\n]*?(exclu|apag|delet|remov|desinstal)")
 PROTEGIDOS = re.compile(
-    r"(?i)nyx\.py|conversation\.py|voice_rules|password\.py|permissions\.py|legacy_names|set-password"
+    r"(?i)nyx\.py|conversation\.py|voice_rules|persona[\\/]|password\.py|permissions\.py|legacy_names|set-password"
     r"|connectors\.(py|json|cmd)|permissions\.json|call_(server|conversation)\.py|panel_api"
     r"|\\Nyx\\")
 DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
@@ -202,7 +229,12 @@ SO_COM_NOME = "Certo. Fora da resposta logo depois da minha fala, só respondo q
 PAUSANDO = ("Modo pausa. Paro de ouvir o microfone. Para voltar, clique com o botão direito "
             "na carinha e escolha Retomar a escuta.")
 LIBERADO = config.liberado()
-FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta, tente falar novamente após o bipe.", LIBERADO, "Pronto.","Um momento.", "Está autorizado.", "Não vou fazer.",
+# Light, varied phrases: before the first tool, and the ones persona/speech_style.md offers
+# after an action that worked. Cached on disk, so they cost no synthesis time.
+UM_MOMENTO = ("Um momento.", "Só um instante.", "Deixa comigo.", "Já faço.")
+FEITO = ("Feito.", "Prontinho.", "Tá feito.", "Pronto.")
+FRASES_PRONTAS = ("Diga a senha.", "Senha incorreta, tente falar novamente após o bipe.", LIBERADO,
+                  *FEITO, *UM_MOMENTO, face.SHOWN, "Está autorizado.", "Não vou fazer.",
                   DESPEDIDA, EM_ESPERA, MICROFONE_CORTADO, MICROFONE_LIGADO, POIS_NAO,
                   "De nada.", "Esforço baixo.", "Esforço médio.", "Esforço alto.",
                   "Esforço extra alto.", "Esforço máximo.", "Esforço automático.",
@@ -954,6 +986,17 @@ def com_data(texto, nota=""):
             f"Informação automática.]\n{texto}")
 
 
+def regras_da_conversa():
+    """System prompt of the normal conversation: persona/*.md, then voice_rules.md (execution)."""
+    partes = [(PASTA / "persona" / f"{nome}.md").read_text(encoding="utf-8").strip()
+              for nome in PERSONA]
+    partes.append((PASTA / "voice_rules.md").read_text(encoding="utf-8").strip())
+    return ("\n\n".join(partes) + "\n"
+            ).replace("{PASTA}", str(PASTA)).replace("{PEDIDOS}", str(permissions.PEDIDOS)
+            ).replace("{IDENTIDADE}", config.identidade()
+            ).replace("{SOBRE_MIM}", profile.para_a_conversa()) + permissions.para_a_conversa()
+
+
 def escolher_nivel(texto, anterior):
     pedido = nomes_de_modelo(normalizar(texto))
     if "sonnet" in pedido.split():
@@ -962,10 +1005,15 @@ def escolher_nivel(texto, anterior):
         return "MAXIMO"
     if PEDE_DIFICIL.search(pedido):
         return "DIFICIL"
+    if PEDE_DISCUSSAO.search(pedido):
+        return "DISCUSSAO"
     if PEDE_RAPIDO.search(pedido):
         return "RAPIDO"
     # "Faz isso", "tente de novo": continues the hard task.
     if anterior in ("DIFICIL", "MAXIMO") and len(pedido.split()) <= 6:
+        return anterior
+    # A discussion goes on without the keywords ("mas aí o banco fica onde?").
+    if anterior == "DISCUSSAO":
         return anterior
     return "NORMAL"
 
@@ -1103,9 +1151,20 @@ class Conversa:
         self.janela = (0.0, 0.0)      # an utterance starting inside it needs no name
         self.perguntou = False        # her last answer ended in a question
         self.escuta_tudo = None       # True/False said by voice; None = listening.json
+        self.ultima_variada = None    # last phrase picked by variar()
+        self.fio = ""                 # summary of the thread, handed to the next session
+        self.trocar_sessao = False    # the context grew too much: swap after the summary
+        self.trechos = deque(maxlen=40)   # what was said in this session, for the summary
+        self.uso_resumo = {}
 
     def in_english(self):
         return getattr(self.voz, "modo", None) == "en"
+
+    def variar(self, frases):
+        """One of the phrases, never the same as the last one picked."""
+        escolha = random.choice([f for f in frases if f != self.ultima_variada] or frases)
+        self.ultima_variada = escolha
+        return escolha
 
     def say(self, portuguese, in_english):
         """The fixed phrase in the language of this conversation."""
@@ -1122,7 +1181,8 @@ class Conversa:
             self.transcritor.preferred = "en"
 
     def uso_total(self):
-        return somar_uso(self.uso_anterior, self.uso_sessao, self.uso_atendente)
+        return somar_uso(self.uso_anterior, self.uso_sessao, self.uso_atendente,
+                         self.uso_resumo)
 
     def nota_de_voz(self, pedido=""):
         """Tells Claude when the user asks to speak English only (and when they go back)."""
@@ -1395,12 +1455,7 @@ class Conversa:
             effort=NIVEIS["NORMAL"][1],
             cwd=str(Path.home()),
             # Own instructions in place of Claude Code's, and only the tools in use.
-            system_prompt=(PASTA / "voice_rules.md").read_text(encoding="utf-8")
-                          .replace("{PASTA}", str(PASTA))
-                          .replace("{PEDIDOS}", str(permissions.PEDIDOS))
-                          .replace("{IDENTIDADE}", config.identidade())
-                          .replace("{SOBRE_MIM}", profile.para_a_conversa())
-                          + permissions.para_a_conversa(),
+            system_prompt=regras_da_conversa(),
             tools=["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"],
             skills=[],
             # The conversation is not saved to disk: when it ends, it is gone.
@@ -1464,7 +1519,8 @@ class Conversa:
         self.negado = False
         await self.ajustar(cliente, pergunta)
         marcar("enviado")
-        await cliente.query(com_data(pergunta, self.nota_de_voz(pergunta)) + self.recado(pergunta))
+        await cliente.query(self.passar_fio() + com_data(pergunta, self.nota_de_voz(pergunta))
+                            + self.recado(pergunta))
         self.gerando = True
         self.interruptor.ligar()
         vigia = asyncio.create_task(self._vigiar(cliente))
@@ -1481,8 +1537,8 @@ class Conversa:
                     marcar("bloco", tipo=tipo)
                     # It will act on the PC and has not said anything yet: says it heard.
                     if tipo == "tool_use" and not falou:
-                        self.voz.falar(english.ONE_MOMENT if self.transcritor.idioma == "en" or self.voz.modo == "en"
-                                       else "Um momento.")
+                        em_ingles = self.transcritor.idioma == "en" or self.voz.modo == "en"
+                        self.voz.falar(self.variar(english.ON_IT if em_ingles else UM_MOMENTO))
                         falou = True
                 if evento.get("type") == "content_block_delta":
                     trecho = evento["delta"].get("text", "")
@@ -1521,12 +1577,72 @@ class Conversa:
         self.esperando_resposta = (not parou.is_set()
                                    and any(p in feito for p in PERGUNTA_ANOTAR))
         self.perguntou = not parou.is_set() and dito.rstrip().endswith("?")
+        if normalizar(dito) != "ignorar":
+            self.trechos.append(f"Usuário: {pergunta}\nNyx: {dito.strip() or '(agiu sem falar)'}")
         await self.voz.terminar()
         self.interruptor.desligar()
         if parou.is_set():
             await vigia
         else:
             vigia.cancel()
+            if not self.esperando_resposta:
+                # Still inside the task: the user can already talk while the summary is written.
+                await self.resumir_se_cheio(cliente)
+
+    async def resumir_se_cheio(self, cliente):
+        """Near the context limit: keeps a summary of the thread and asks for a fresh session."""
+        try:
+            uso = (await cliente.get_context_usage()).get("totalTokens", 0)
+        except Exception as erro:
+            logging.warning("Não li o uso do contexto: %r", erro)
+            return
+        if uso <= LIMITE_CONTEXTO:
+            return
+        logging.info("Contexto em %s tokens: resumindo o fio antes da sessão nova", uso)
+        self.fio = (await self.resumir(self.trechos)).strip()[:3000]
+        self.trechos.clear()
+        self.trocar_sessao = True
+
+    async def resumir(self, trechos):
+        """Summary of the exchanges, written by a light session with no tools."""
+        from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ResultMessage
+        if not trechos:
+            return ""
+        resumidor = ClaudeSDKClient(ClaudeAgentOptions(
+            model="haiku", effort="low", system_prompt=REGRAS_RESUMO, tools=[], skills=[],
+            setting_sources=[], strict_mcp_config=True,
+            extra_args={"no-session-persistence": None},
+            env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}))
+        resumo = ""
+        try:
+            await resumidor.connect()
+
+            async def pedir():
+                nonlocal resumo
+                await resumidor.query("\n\n".join(trechos))
+                async for msg in resumidor.receive_response():
+                    if isinstance(msg, ResultMessage):
+                        resumo = "" if msg.is_error else (msg.result or "")
+                        self.uso_resumo = somar_uso(self.uso_resumo, msg.model_usage or {})
+            await asyncio.wait_for(pedir(), 40)
+        except Exception as erro:
+            logging.warning("Sem resumo do fio: %r", erro)
+        finally:
+            try:
+                await resumidor.disconnect()
+            except Exception:
+                pass
+        return resumo
+
+    def passar_fio(self):
+        """The summary written by the previous session, once, at the start of the new one."""
+        fio, self.fio = self.fio, ""
+        if not fio:
+            return ""
+        self.trechos.append("Anotações de antes: " + fio)     # carried into the next summary
+        return ("[Informação automática: o histórico desta conversa foi compactado. Anotações "
+                "do que veio antes, para continuar sem perder o fio (não comente sobre elas):\n"
+                + fio + "]\n")
 
     async def _nova_sessao(self):
         from claude_agent_sdk import ClaudeSDKClient
@@ -1564,9 +1680,9 @@ class Conversa:
         if self.esperando_resposta:
             # The "sim"/"não" has to reach this same session: no new session or queued request yet.
             return cliente
-        uso = (await cliente.get_context_usage()).get("totalTokens", 0)
-        if uso > LIMITE_CONTEXTO:
-            logging.info("Contexto em %s tokens: começando sessão nova", uso)
+        if self.trocar_sessao:        # resumir_se_cheio() already kept the thread
+            self.trocar_sessao = False
+            logging.info("Começando sessão nova (com resumo: %s)", bool(self.fio))
             await cliente.disconnect()
             cliente = await self._nova_sessao()
         if self.pedidos:

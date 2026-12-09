@@ -34,6 +34,39 @@ conectores extras, o contexto ficou entre 8 e 10 mil tokens nos testes.
    carinha) até o duplo clique na carinha ou Ctrl+Alt+M; Windows bloqueado ou 30 minutos
    cortado encerram a conversa.
 
+## Personalidade e instruções
+
+As instruções da conversa são montadas por `regras_da_conversa()` em `conversation.py`, nesta
+ordem:
+
+| Arquivo | Assunto |
+|---|---|
+| `persona/personality.md` | quem ela é: crítica, curiosa, opina e discorda com motivo |
+| `persona/conversation.md` | conversa contínua e estilo adaptado (papo, ideias, planejamento, execução) |
+| `persona/initiative.md` | quando contribuir sem ser chamada e quando perguntar (pouco) |
+| `persona/technical_partner.md` | postura de colega técnica: questionar necessidade, custo e alternativas |
+| `persona/speech_style.md` | fala para voz: tamanho da resposta, confirmações variadas, idioma |
+| `voice_rules.md` | execução, ferramentas, segurança e o pedido para o Claude Code |
+
+No fim entram o perfil de `about_me.md` (no lugar de `{SOBRE_MIM}`) e as regras do painel.
+Mudar `persona/` pelo terminal ou pelas ferramentas de arquivo pede confirmação, como o resto do
+programa.
+
+Modelo por fala (`escolher_nivel`): pedidos comuns vão ao Haiku; opinião, ideia, decisão e
+planejamento ("o que você acha", "vale a pena", "tô pensando em", "vou migrar...") vão ao
+Sonnet com esforço médio, e a discussão continua no Sonnet até um pedido rápido (abrir,
+fechar...). Código e depuração vão ao Sonnet com esforço alto.
+
+Continuidade: a conversa inteira fica na mesma sessão do Claude. Quando o contexto passa de
+60 mil tokens, uma sessão leve (Haiku, sem ferramentas) resume as falas trocadas (assunto,
+decisões, dúvidas em aberto) e o resumo entra no primeiro pedido da sessão nova. Pedido à
+própria sessão, a personalidade tratava o resumo como injeção e recusava. Nada é guardado
+entre conversas.
+
+Frases curtas que não passam pelo Claude ou que ele costuma usar ("Feito.", "Prontinho.",
+"Deixa comigo.", "All set.") ficam gravadas em `assistente/phrases` e tocam sem esperar a
+síntese. A frase antes da primeira ferramenta varia e nunca repete a anterior.
+
 ## Mensagens
 
 Cada serviço roda num Chrome sem janela (`channel="chrome"`) com perfil próprio, separado do

@@ -48,6 +48,9 @@ WRONG_PASSWORD = "Wrong password, please try again after the beep."
 AUTHORIZED = "You are authorized."
 DENIED = "I will not do it."
 ONE_MOMENT = "One moment."
+# Light, varied phrases: before the first tool and after an action that worked (cached on disk).
+ON_IT = (ONE_MOMENT, "On it.", "Just a sec.")
+DONE = ("Done.", "All set.", "There you go.")
 MUTING = ("I am turning off the microphone for your privacy. To turn it back on, double click "
           "the face or press Control Alt M.")
 UNMUTED = "The microphone is on."
@@ -67,5 +70,5 @@ def permission_request(reason, action):
 
 # Every ready-made English phrase: cached on disk and always read by the English voice.
 def ready_phrases():
-    return (ASK_PASSWORD, WRONG_PASSWORD, AUTHORIZED, DENIED, ONE_MOMENT, MUTING, UNMUTED,
-            "Done.", unlocked(), goodbye(), standby(), yes())
+    return (ASK_PASSWORD, WRONG_PASSWORD, AUTHORIZED, DENIED, *ON_IT, MUTING, UNMUTED,
+            *DONE, unlocked(), goodbye(), standby(), yes())

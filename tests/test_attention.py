@@ -162,7 +162,9 @@ def conversa(roteiro, respostas=None, language="pt"):
                             atividade="pensando", atividade_desde=0.0, pedidos=[],
                             esperando_resposta=False, confirmacao=None, fim_ultima=0.0,
                             saudar=lambda: None, pausar=False, inicio_ultima=0.0,
-                            janela=(0.0, 0.0), perguntou=False, escuta_tudo=None).items():
+                            janela=(0.0, 0.0), perguntou=False, escuta_tudo=None,
+                            ultima_variada=None, fio="", trocar_sessao=False,
+                            trechos=c.deque(maxlen=40), uso_resumo={}).items():
         setattr(conv, nome, valor)
     conv.start_language(language)
     enviados = []

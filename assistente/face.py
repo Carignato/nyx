@@ -38,4 +38,7 @@ def show():
         subprocess.Popen(command, cwd=EXE.parent, creationflags=HIDDEN)
     except (OSError, subprocess.SubprocessError):
         return "Não consegui abrir a carinha."
-    return "Pronto."
+    return SHOWN
+
+
+SHOWN = "Voltei pra tela."           # spoken; cached with the other ready-made phrases

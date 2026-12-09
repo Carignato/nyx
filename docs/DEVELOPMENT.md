@@ -37,6 +37,8 @@ assistente\venv\Scripts\python.exe tests\test_call.py         # sem rede; quem p
 assistente\venv\Scripts\python.exe tests\test_connectors.py   # usa o Obscura, se houver
 assistente\venv\Scripts\python.exe tests\test_messages.py    # lê o WhatsApp com NYX_TESTE_CONTATO
 assistente\venv\Scripts\python.exe tests\try_messages.py "pedido"  # o Claude usa as mensagens, sem voz (gasta tokens)
+assistente\venv\Scripts\python.exe tests\test_persona.py     # sem rede; montagem das instruções e escolha de modelo
+assistente\venv\Scripts\python.exe tests\try_persona.py [--antes]  # conversas de exemplo por texto (gasta tokens)
 assistente\venv\Scripts\python.exe tests\test_gmail.py         # sem rede; com NYX_GMAIL lê a caixa de entrada
 assistente\venv\Scripts\python.exe tests\test_terminal.py     # sem rede
 assistente\venv\Scripts\python.exe tests\test_web.py          # usa rede, Obscura e Firecrawl
