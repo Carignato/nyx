@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Painel do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.8.1.0")]
+[assembly: AssemblyVersion("1.8.2.0")]
 
 static class PanelProgram
 {
