@@ -1,30 +1,41 @@
-"""Talk to Nyx from the phone browser: one web page plus WebRTC audio (aiortc).
+"""Another way into Nyx: talk from the browser of a phone, tablet or other computer (aiortc).
 
-  python call_server.py start     starts the server and `tailscale serve`, shows the link and QR code
+  python call_server.py start     starts the server, shows the link and QR code
   python call_server.py stop      stops the server and removes its `tailscale serve` entry
   python call_server.py status    says whether it is running
-  python call_server.py autostart same as `start`, but waits for Tailscale (used at Windows logon)
+  python call_server.py autostart same as `start`, but waits for the network (Windows logon)
   python call_server.py run       runs the server in this window (what `start` does in background)
 
-Who can reach it:
-  - the server listens on 127.0.0.1 only; HTTPS comes from `tailscale serve` (your tailnet only,
-    never `funnel`), and the audio goes over the Tailscale address of this PC;
-  - it only starts, and only answers, when a spoken password exists;
-  - a call needs the random pairing token that is in the link and QR code, and an allowed Origin;
-  - one call at a time. The spoken password and the permissions are those of the conversation.
+Two ways to reach it:
+  - home network (default): HTTPS on the private addresses of this PC, with a certificate made
+    here. It opens only on a network Windows calls Private and when the panel's firewall rule
+    (Private profile, local subnet) exists. Callers must be in the same subnet;
+  - away from home (optional): `tailscale serve` in front of 127.0.0.1, your tailnet only,
+    never `funnel`.
 
-The panel screen "Falar pelo celular" uses setup_status, turn_on, turn_off, pairing and revoke
-(through panel_api.py call-*).
+In both:
+  - a call needs the random pairing token that is in the link and QR code, and the Host and
+    Origin must be the server's own;
+  - it only starts, and only answers, when a spoken password exists;
+  - WebRTC audio uses only the address the call came through (home or Tailscale);
+  - one call at a time. The spoken password and the permissions are those of the conversation.
+No port forwarding, UPnP, STUN or TURN: nothing here is reachable from the internet.
+
+The panel screen "Criar outro ponto de entrada" uses setup_status, turn_on, turn_off, pairing,
+set_outside and revoke (through panel_api.py call-*).
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import asyncio
 import hmac
+import ipaddress
 import json
 import logging
 import os
 import re
 import secrets
 import shutil
+import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -41,9 +52,18 @@ FOLDER = Path(__file__).resolve().parent
 PAGE = FOLDER / "call.html"
 FACE_SCRIPT = FOLDER / "call_face.js"
 PORT = int(os.environ.get("NYX_CALL_PORT") or 8765)
+LAN_PORT = int(os.environ.get("NYX_CALL_LAN_PORT") or PORT + 1)
 LOCAL = f"http://127.0.0.1:{PORT}"
 TOKEN_FILE = Path(os.environ.get("NYX_CALL_TOKEN")
                   or Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "call_token.json")
+CONFIG_FILE = TOKEN_FILE.with_name("call.json")
+CERT_FILE = TOKEN_FILE.with_name("call_cert.pem")
+KEY_FILE = TOKEN_FILE.with_name("call_key.pem")            # encrypted; passphrase under DPAPI
+CERT_INFO = TOKEN_FILE.with_name("call_cert.json")
+CERT_DAYS = 397                          # browsers reject longer ones
+FIREWALL_RULE = "Nyx call (TCP)"         # created by the panel (Screens.cs), with UAC
+PRIVATE_RANGES = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+LAN_CHECK_SECONDS = 20
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RATE_OUT = 24000
 FRAME_OUT = RATE_OUT // 50              # 20 ms in samples
@@ -54,6 +74,11 @@ ENABLE_HTTPS = ("Ative o HTTPS da sua rede Tailscale: abra https://login.tailsca
 NEEDS_PASSWORD = ("Crie antes a senha falada (Painel do Nyx > Criar senha). Sem ela, quem tiver "
                   "o link controlaria o PC.")
 NOT_CONNECTED = "O Tailscale não está conectado."
+NO_NETWORK = "O PC não está em uma rede local."
+PUBLIC_NETWORK = ("O Windows trata esta rede como Pública. Na rede de casa, mude para Privada "
+                  "(Configurações > Rede e Internet).")
+NO_FIREWALL = ("Falta liberar o Firewall do Windows: Painel do Nyx > Criar outro ponto de entrada "
+               "> Liberar.")
 
 
 def load_token(path=TOKEN_FILE):
@@ -76,6 +101,164 @@ def eye_style():
         return int(found.group(1)) if found else 1
     except (OSError, ValueError, KeyError):
         return 1
+
+
+def outside_enabled():
+    """Access from away from home (Tailscale), off unless the user turns it on."""
+    try:
+        return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))["outside"] is True
+    except FileNotFoundError:                # installs from before the home network mode
+        return port_443_target(serve_config()) == LOCAL if tailscale_program() else False
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def save_outside(on):
+    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_FILE.write_text(json.dumps({"outside": bool(on)}), encoding="utf-8")
+
+
+# --- home network ----------------------------------------------------------------------------
+
+def default_address():
+    """The address this PC uses to leave: the one to show first. Nothing is sent."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))
+            return probe.getsockname()[0]
+    except OSError:
+        return ""
+
+
+def local_addresses():
+    """{address: its subnet} for the private IPv4 addresses of this PC, main one first."""
+    import ifaddr
+    found = {}
+    for adapter in ifaddr.get_adapters():
+        for item in adapter.ips:
+            if not item.is_IPv4:
+                continue
+            address = ipaddress.ip_address(item.ip)
+            if any(address in network for network in PRIVATE_RANGES):
+                found[item.ip] = ipaddress.ip_network(f"{item.ip}/{item.network_prefix}", strict=False)
+    main = default_address()
+    return dict(sorted(found.items(), key=lambda pair: pair[0] != main))
+
+
+def private_profile_addresses():
+    """Addresses on networks that Windows calls Private."""
+    script = ("Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Private' } | "
+              "ForEach-Object { (Get-NetIPAddress -InterfaceIndex $_.InterfaceIndex "
+              "-AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress }")
+    try:
+        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, text=True, timeout=30, creationflags=HIDDEN)
+        return set(done.stdout.split())
+    except (OSError, subprocess.SubprocessError):
+        return set()
+
+
+def server_program():
+    """The executable that really listens (a venv launcher starts the base one)."""
+    return str(Path(getattr(sys, "_base_executable", sys.executable)).with_name("pythonw.exe"))
+
+
+def firewall_ready():
+    """The panel's inbound rule exists, for this Python and this port. Reading needs no admin."""
+    try:
+        done = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule",
+                               f"name={FIREWALL_RULE}", "verbose"], capture_output=True,
+                              timeout=20, creationflags=HIDDEN)
+        text = done.stdout.decode("oem", "replace").lower()
+    except (OSError, LookupError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and server_program().lower() in text and str(LAN_PORT) in text
+
+
+def lan_state():
+    """What the home network allows now. "ready": the addresses that may be opened."""
+    addresses = local_addresses()
+    private = private_profile_addresses() if addresses else set()
+    firewall = firewall_ready()
+    return {"addresses": list(addresses), "private": [a for a in addresses if a in private],
+            "firewall": firewall,
+            "ready": {a: n for a, n in addresses.items() if a in private and firewall}}
+
+
+def lan_problem(state):
+    if not state["addresses"]:
+        return NO_NETWORK
+    if not state["private"]:
+        return PUBLIC_NETWORK
+    return "" if state["firewall"] else NO_FIREWALL
+
+
+def certificate(addresses):
+    """(certificate file, key file, passphrase), made again when the PC's addresses change."""
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        info = json.loads(CERT_INFO.read_text(encoding="utf-8"))
+        word = secret_store.unprotect(info["password"])
+        if (info["addresses"] == sorted(addresses) and CERT_FILE.exists() and KEY_FILE.exists()
+                and info["expires"] > (now + datetime.timedelta(days=7)).isoformat()):
+            return CERT_FILE, KEY_FILE, word
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Nyx (this PC)")])
+    expires = now + datetime.timedelta(days=CERT_DAYS)
+    made = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(expires)
+            .add_extension(x509.SubjectAlternativeName(
+                [x509.IPAddress(ipaddress.ip_address(a)) for a in sorted(addresses)]), False)
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
+            .sign(key, hashes.SHA256()))
+    word = secrets.token_urlsafe(32).encode()
+    CERT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    KEY_FILE.write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                                           serialization.PrivateFormat.PKCS8,
+                                           serialization.BestAvailableEncryption(word)))
+    CERT_FILE.write_bytes(made.public_bytes(serialization.Encoding.PEM))
+    CERT_INFO.write_text(json.dumps({"addresses": sorted(addresses), "expires": expires.isoformat(),
+                                     "password": secret_store.protect(word)}), encoding="utf-8")
+    return CERT_FILE, KEY_FILE, word
+
+
+def fingerprint():
+    """SHA-256 of the certificate, to compare with what the browser shows."""
+    import hashlib
+    try:
+        der = ssl.PEM_cert_to_DER_cert(CERT_FILE.read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return ""
+    digest = hashlib.sha256(der).hexdigest().upper()
+    return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+
+
+def tls_context(addresses):
+    """A server context of Python's own. system_certs replaces ssl.SSLContext with truststore,
+    which is meant for clients and drops every incoming connection."""
+    cert, key, word = certificate(addresses)
+    injected = ssl.SSLContext.__module__.startswith("truststore")
+    if injected:
+        import truststore
+        truststore.extract_from_ssl()
+    try:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(cert, key, word)
+    finally:
+        if injected:
+            truststore.inject_into_ssl()
+    return context
 
 
 # --- Tailscale -------------------------------------------------------------------------------
@@ -169,8 +352,8 @@ def spawn_conversation():
         stdin=subprocess.PIPE, stdout=subprocess.PIPE), started
 
 
-def only_tailscale_media(addresses):
-    """WebRTC listens on the Tailscale address only, never on the home network or the internet."""
+def only_media_on(addresses):
+    """WebRTC listens only on the addresses in this list (read at the time of each call)."""
     from aioice import ice
 
     def host_addresses(use_ipv4, use_ipv6):
@@ -352,6 +535,10 @@ class Server:
     def __init__(self, token, origins, make_call=Call, has_password=password.configurada):
         self.token, self.origins, self.make_call = token, set(origins), make_call
         self.has_password = has_password
+        self.lan = {}                     # open home network addresses: {address: subnet}
+        self.outside = False
+        self.tailnet_addresses = []
+        self.media = []                   # addresses WebRTC may use for the current call
         self.call = None
         self.spare = None                 # conversation preloaded, waiting for the next call
         self.stopping = asyncio.Event()
@@ -387,6 +574,24 @@ class Server:
         given = request.headers.get("Authorization", "")
         return hmac.compare_digest(given.encode(), f"Bearer {self.token}".encode())
 
+    @staticmethod
+    def arrived_at(request):
+        """(address, port) of this PC that the request came in through."""
+        return request.transport.get_extra_info("sockname")[:2]
+
+    def admitted(self, request):
+        """The Host must be ours (no DNS rebinding); on the home network, so must the subnet."""
+        address, port = self.arrived_at(request)
+        if address.startswith("127."):
+            hosts = {origin.split("//", 1)[1] for origin in self.origins}
+            return request.host in hosts | {f"127.0.0.1:{port}", f"localhost:{port}"}
+        subnet = self.lan.get(address)
+        try:
+            return (subnet is not None and request.host == f"{address}:{port}"
+                    and ipaddress.ip_address(request.remote) in subnet)
+        except ValueError:
+            return False
+
     async def page(self, request):
         from aiohttp import web
         text = PAGE.read_text(encoding="utf-8").replace("{EYE}", str(eye_style()))
@@ -407,7 +612,10 @@ class Server:
         from aiohttp import web
         if "Tailscale-Funnel-Request" in request.headers:
             return web.json_response({"error": "internet"}, status=403)
-        if request.headers.get("Origin") not in self.origins:
+        address, port = self.arrived_at(request)
+        home = not address.startswith("127.")
+        allowed = {f"https://{address}:{port}"} if home else self.origins
+        if request.headers.get("Origin") not in allowed:
             return web.json_response({"error": "origin"}, status=403)
         if not self.authorized(request):
             logging.warning("Call refused: wrong pairing token")
@@ -421,8 +629,11 @@ class Server:
             sdp, language = data["sdp"], "en" if data.get("language") == "en" else "pt"
         except (ValueError, KeyError, TypeError, AttributeError):
             return web.json_response({"error": "request"}, status=400)
-        call = self.call = self.make_call(self, language)     # taken before the first await
-        logging.info("Call (%s)", language)
+        if self.call:                                         # another one got in while reading
+            return web.json_response({"error": "busy"}, status=409)
+        self.media[:] = [address] if home else self.tailnet_addresses
+        call = self.call = self.make_call(self, language)     # taken before the next await
+        logging.info("Call (%s, %s)", language, "home" if home else "tailscale")
         try:
             answer = await call.answer(sdp)
         except Exception:
@@ -432,9 +643,11 @@ class Server:
         return web.json_response({"sdp": answer, "type": "answer"})
 
     async def shutdown(self, request):
-        """Only for `stop`, on this PC: never through Tailscale (which adds X-Forwarded-For)."""
+        """Only for `stop`, on this PC: never from the network or through Tailscale
+        (which adds X-Forwarded-For)."""
         from aiohttp import web
-        if "X-Forwarded-For" in request.headers or "Origin" in request.headers \
+        if not self.arrived_at(request)[0].startswith("127.") \
+                or "X-Forwarded-For" in request.headers or "Origin" in request.headers \
                 or not self.authorized(request):
             return web.json_response({"error": "forbidden"}, status=403)
         self.stopping.set()
@@ -442,11 +655,21 @@ class Server:
 
     async def status(self, request):
         from aiohttp import web
-        return web.json_response({"nyx": "call", "busy": bool(self.call)})
+        reply = {"nyx": "call", "busy": bool(self.call)}
+        if self.arrived_at(request)[0].startswith("127.") and "X-Forwarded-For" not in request.headers:
+            reply.update(lan=list(self.lan), outside=self.outside)
+        return web.json_response(reply)
 
     def application(self):
         from aiohttp import web
-        app = web.Application(client_max_size=64 * 1024)
+
+        @web.middleware
+        async def guard(request, handler):
+            if not self.admitted(request):
+                return web.json_response({"error": "host"}, status=403)
+            return await handler(request)
+
+        app = web.Application(client_max_size=64 * 1024, middlewares=[guard])
         app.router.add_get("/", self.page)
         app.router.add_get("/face.js", self.face_script)
         app.router.add_get("/status", self.status)
@@ -455,20 +678,75 @@ class Server:
         return app
 
 
+class HomeNetwork:
+    """Opens and closes the HTTPS port as the PC's addresses, network type and firewall change."""
+
+    def __init__(self, server, runner):
+        self.server, self.runner = server, runner
+        self.sites, self.open, self.seen = [], {}, None
+        self.checks = 0
+
+    async def check(self):
+        addresses = await asyncio.to_thread(local_addresses)
+        self.checks += 1
+        # The full check starts PowerShell: only when something may have changed.
+        if addresses == self.seen and self.sites and self.checks % 6:
+            return
+        self.seen = addresses
+        ready = (await asyncio.to_thread(lan_state))["ready"]
+        if ready != self.open:
+            await self.listen(ready)
+
+    async def listen(self, ready):
+        from aiohttp import web
+        for site in self.sites:
+            await site.stop()
+        self.sites, self.open = [], {}
+        self.server.lan.clear()
+        if not ready:
+            return
+        context = tls_context(list(ready))
+        for address, subnet in ready.items():
+            site = web.TCPSite(self.runner, address, LAN_PORT, ssl_context=context)
+            try:
+                await site.start()
+            except OSError as error:
+                logging.warning("Could not listen on %s:%s: %s", address, LAN_PORT, error)
+                continue
+            self.sites.append(site)
+            self.server.lan[address] = subnet
+            self.open[address] = subnet
+            logging.info("Listening on https://%s:%s", address, LAN_PORT)
+
+
+def refresh_tailnet(server):
+    name, addresses, _ = tailnet() if server.outside else ("", [], False)
+    server.tailnet_addresses = addresses
+    server.origins = {LOCAL, f"http://localhost:{PORT}", *([f"https://{name}"] if name else [])}
+
+
 async def run():
     from aiohttp import web
-    name, addresses, _ = tailnet()
-    if not addresses:
-        raise SystemExit("O Tailscale não está conectado.")
-    only_tailscale_media(addresses)
-    origins = [LOCAL, f"http://localhost:{PORT}", *([f"https://{name}"] if name else [])]
-    server = Server(load_token(), origins)
+    server = Server(load_token(), [LOCAL])
+    server.outside = outside_enabled()
+    only_media_on(server.media)
+    refresh_tailnet(server)
     runner = web.AppRunner(server.application(), access_log=None)
     await runner.setup()
+    home = HomeNetwork(server, runner)
+    await home.check()                    # before the local port: `start` waits for that one
     await web.TCPSite(runner, "127.0.0.1", PORT).start()
     logging.info("Listening on %s", LOCAL)
     server.preload()
-    await server.stopping.wait()
+    while not server.stopping.is_set():
+        try:
+            await asyncio.wait_for(server.stopping.wait(), LAN_CHECK_SECONDS)
+        except asyncio.TimeoutError:
+            try:
+                await home.check()
+                await asyncio.to_thread(refresh_tailnet, server)
+            except Exception:
+                logging.exception("Network check")
     if server.call:
         await server.call.end("server stopped")
     if server.spare:
@@ -491,9 +769,13 @@ def request(path, data=None, token=None):
         return None
 
 
-def running():
+def server_status():
     reply = request("/status")
-    return bool(reply and reply.get("nyx") == "call")
+    return reply if reply and reply.get("nyx") == "call" else None
+
+
+def running():
+    return server_status() is not None
 
 
 def spawn_server():
@@ -502,7 +784,7 @@ def spawn_server():
     subprocess.Popen([str(pythonw), str(Path(__file__).resolve()), "run"], cwd=FOLDER,
                      creationflags=subprocess.DETACHED_PROCESS
                      | subprocess.CREATE_NEW_PROCESS_GROUP)
-    for _ in range(100):
+    for _ in range(200):
         time.sleep(0.2)
         if running():
             return True
@@ -522,33 +804,73 @@ def shutdown_server():
 
 
 def turn_on():
-    """Publishes and starts the server. {"on", "problem", "enable_url"}."""
-    problem = NEEDS_PASSWORD if not password.configurada() else serve_on()
-    if not problem and not running() and not spawn_server():
+    """Starts the server. {"on", "problem", "enable_url"}; "problem" may come with "on" when one
+    of the two ways in works and the other does not."""
+    if not password.configurada():
+        return {"on": False, "problem": NEEDS_PASSWORD, "enable_url": ""}
+    outside = outside_enabled()
+    save_outside(outside)
+    away = serve_on() if outside else ""
+    if not outside and tailscale_program():
         serve_off()
-        problem = "O servidor não abriu. Veja call.log na pasta do assistente."
+    state = lan_state()
+    home = lan_problem(state)
+    works = bool(state["ready"]) or (outside and not away)
+    problem = away if works or away else home
+    if works and not running() and not spawn_server():
+        serve_off()
+        works, problem = False, "O servidor não abriu. Veja call.log na pasta do assistente."
     page = re.search(r"https://login\.tailscale\.com/[^\s\"',]+", problem)
-    return {"on": not problem, "problem": problem,
+    return {"on": works, "problem": problem,
             "enable_url": page.group(0).rstrip(".") if page else ""}
+
+
+def restart_server():
+    return shutdown_server() and spawn_server()
+
+
+def set_outside(on):
+    """Turns the access from away from home on or off. Returns what turn_on found, if on."""
+    save_outside(on)
+    if not on and tailscale_program():
+        serve_off()
+    if not running():
+        return {"on": False, "problem": "", "enable_url": ""}
+    if not shutdown_server():
+        return {"on": True, "problem": "O servidor não reiniciou. Desligue e ligue.",
+                "enable_url": ""}
+    return turn_on()
 
 
 def turn_off():
     """True when there was a server to stop."""
     was = running()
-    serve_off()
+    if tailscale_program():
+        serve_off()
     shutdown_server()
     return was
 
 
-def pairing():
-    """The link that holds the key, and its QR code as rows of 0 and 1. None while off."""
-    name = tailnet()[0]
-    if not name or not running() or port_443_target(serve_config()) != LOCAL:
-        return None
-    link = f"https://{name}/#{load_token()}"
+def entry(base):
+    """A link holding the key, and its QR code as rows of 0 and 1."""
     import segno
+    link = f"{base}/#{load_token()}"
     rows = ["".join("1" if dot else "0" for dot in row) for row in segno.make(link, error="l").matrix]
     return {"link": link, "qr": rows}
+
+
+def pairing():
+    """{"home": entry or None, "outside": entry or None}; None when nothing is open."""
+    status = server_status()
+    if not status:
+        return None
+    home = away = None
+    if status.get("lan"):
+        home = entry(f"https://{status['lan'][0]}:{LAN_PORT}")
+        home["fingerprint"] = fingerprint()
+    if status.get("outside") and tailnet()[0] and port_443_target(serve_config()) == LOCAL:
+        away = entry(f"https://{tailnet()[0]}")
+    return {"home": home, "outside": away} if home or away else None
 
 
 def revoke():
@@ -572,7 +894,16 @@ def setup_status():
     phones = [peer for peer in (data.get("Peer") or {}).values()
               if peer.get("OS") in ("android", "iOS")]
     config = serve_config() if connected else {}
+    home = lan_state()
+    server = server_status()
     return {
+        "lan_addresses": home["addresses"],
+        "lan_private": home["private"],
+        "firewall": home["firewall"],
+        "program": server_program(),
+        "port": LAN_PORT,
+        "listening": (server or {}).get("lan") or [],
+        "outside": outside_enabled(),
         "installed": installed,
         "state": state,
         "connected": connected,
@@ -583,7 +914,7 @@ def setup_status():
         "phone": ("online" if any(p.get("Online") for p in phones) else
                   "offline" if phones else "none"),
         "password": password.configurada(),
-        "running": running(),
+        "running": server is not None,
     }
 
 
@@ -613,26 +944,34 @@ def login_url():
 
 def start():
     result = turn_on()
-    if not result["on"]:
+    if result["problem"]:
         print("\n" + result["problem"])
+    if not result["on"]:
         return 1
-    print("Servidor ligado em", LOCAL, "(só neste PC)")
-    link = f"https://{tailnet()[0]}/#{load_token()}"
-    print("\nNo celular (com o Tailscale ligado), leia o QR code ou abra o link.")
-    print("O link é a chave de acesso: não o compartilhe.\n")
-    try:
-        import segno
-        segno.make(link, error="l").terminal(compact=True, border=2)
-    except Exception as error:                      # an old console may not draw it
-        print("(sem QR code:", error, ")")
-    print("\n" + link)
+    found = pairing()
+    if not found:
+        print("Servidor ligado, mas nenhuma entrada abriu. Veja call.log.")
+        return 1
+    print("\nO link é a chave de acesso: não o compartilhe.")
+    for kind, label in (("home", "Na rede de casa (o navegador avisa sobre o certificado)"),
+                        ("outside", "Fora de casa (Tailscale ligado no aparelho)")):
+        if not found[kind]:
+            continue
+        print(f"\n{label}:")
+        try:
+            import segno
+            segno.make(found[kind]["link"], error="l").terminal(compact=True, border=2)
+        except Exception as error:                      # an old console may not draw it
+            print("(sem QR code:", error, ")")
+        print(found[kind]["link"])
     return 0
 
 
 def autostart(wait=180):
-    """At Windows logon: Tailscale may take a while to connect."""
+    """At Windows logon: the network may take a while."""
     until = time.monotonic() + wait
-    while not tailnet()[0] and time.monotonic() < until:
+    while time.monotonic() < until and not (lan_state()["ready"]
+                                            or (outside_enabled() and tailnet()[0])):
         time.sleep(5)
     result = turn_on()
     (FOLDER / "call_autostart.log").write_text(result["problem"] or "ok", encoding="utf-8")
@@ -652,10 +991,14 @@ def main(command):
     if command == "autostart":
         return autostart()
     if command == "status":
-        name, _, https = tailnet()
-        print("Servidor:", "ligado" if running() else "desligado")
-        print("Tailscale serve:", "ligado" if port_443_target(serve_config()) == LOCAL else "desligado")
-        print("HTTPS na rede Tailscale:", "sim" if https else "não. " + ENABLE_HTTPS)
+        status = server_status()
+        print("Servidor:", "ligado" if status else "desligado")
+        for address in (status or {}).get("lan") or []:
+            print(f"Rede de casa: https://{address}:{LAN_PORT}")
+        problem = lan_problem(lan_state())
+        if problem:
+            print("Rede de casa:", problem)
+        print("Fora de casa (Tailscale):", "ligado" if outside_enabled() else "desligado")
         return 0
     if command == "run":
         logging.basicConfig(filename=FOLDER / "call.log", filemode="w", level=logging.INFO,

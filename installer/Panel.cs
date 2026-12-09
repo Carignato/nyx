@@ -142,11 +142,11 @@ class ControlPanel : Form
         var folder2 = Theme.Button("Abrir a pasta", 441, 350, 134);
         folder2.Click += delegate { Launch("explorer.exe", "\"" + root + "\"", null); };
         var getToKnow = Theme.Button("Faça a Nyx te conhecer", 0, 390, 287);
-        var callButton = Theme.Button("Falar pelo celular", 294, 390, 281);
+        var callButton = Theme.Button("Criar outro ponto de entrada", 294, 390, 281);
         callButton.Click += delegate { Telas.Open(this, "call", root); };
         var tips = new ToolTip();
         tips.SetToolTip(getToKnow, "Opcional: ela pergunta sobre você por voz.");
-        tips.SetToolTip(callButton, "Use o celular como microfone e alto-falante da Nyx.");
+        tips.SetToolTip(callButton, "Converse com a Nyx por outro aparelho, pelo navegador.");
         getToKnow.Click += delegate
         {
             bool ok;

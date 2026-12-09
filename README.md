@@ -61,32 +61,37 @@ In an English conversation, a few built-in commands (time, tokens, model, pause,
 still recognized and answered in Portuguese only. The image at the top has the longer list of
 commands, in Portuguese.
 
-## Talk from your phone
+## Another way into Nyx
 
-Use your phone's browser as Nyx's microphone and speaker. It is off until you turn it on, and it
-works only inside your [Tailscale](https://tailscale.com) network.
+Talk to Nyx from the browser of a phone, tablet or another computer on your home network. It is off
+until you turn it on.
 
-Open the **Nyx panel** and click **Falar pelo celular** (the panel is in Portuguese). The window
-checks each step by itself and shows a button for what is missing:
+Open the **Nyx panel** and click **Criar outro ponto de entrada** (the panel is in Portuguese). The
+window checks each step by itself and shows a button for what is missing:
 
-1. Tailscale installed on the PC (**Baixar**) and signed in (**Entrar**).
-2. **HTTPS Certificates** enabled in your Tailscale admin console (**Abrir a página**).
-3. **Serve** enabled: if it is not, clicking **Ligar** (turn on) shows a **Liberar** button with the
-   page Tailscale reports.
-4. Tailscale on the phone, signed in to the same account.
-5. A spoken password. It is required: without it the call cannot be turned on.
+1. A spoken password. It is required.
+2. The home network set as **Private** in Windows (**Abrir ajustes**).
+3. A Windows Firewall rule (**Liberar**, asks for administrator permission). It covers only Nyx's
+   Python, Private networks and your local subnet.
 
-Then click **Ligar**, open **QR code e link** and point the phone camera at the code. On the phone,
-pick **Olá** (Portuguese) or **Hi** (English), tap **Falar / Talk**, allow the microphone and say
-your spoken password as usual. **Desligar** turns it off. Check **Ligar sozinho junto com o
-Windows** to keep it on after a restart (off by default). `start-call.cmd` and `stop-call.cmd` in
-the `assistente` folder do the same from a terminal.
+Then click **Ligar** (turn on), open **QR code e link** and point the other device's camera at the
+code. The first time, the browser warns that the connection is not private, because the
+certificate was made by your own PC: choose **Advanced** and continue (on iPhone, **Show details**
+and **visit this website**). Pick **Olá** (Portuguese) or **Hi** (English), tap **Falar / Talk**,
+allow the microphone and say your spoken password. If the PC's address changes, scan the QR code
+again. **Desligar** turns it off and offers to remove the firewall rule.
 
-The link holds the pairing key: do not share it. **Gerar link novo** replaces the key and the old
-link stops working. The server listens on the PC only, is published with `tailscale serve` (never
-`funnel`), accepts one call at a time, and keeps the password and "confirm" rules. Anything that
-opens a window on the PC (such as the Claude Code agent) still has to be answered on the PC. A long
-silence ends the call.
+**Away from home (optional).** Check **Também fora de casa** to also use your
+[Tailscale](https://tailscale.com) network: Tailscale on both devices, signed in to the same
+account, with **HTTPS Certificates** and **Serve** enabled. The window checks these too.
+
+**Ligar sozinho junto com o Windows** keeps it on after a restart (off by default).
+`start-call.cmd` and `stop-call.cmd` in the `assistente` folder do the same from a terminal.
+
+The link holds the pairing key: do not share it. **Gerar link novo** replaces it. Nothing is opened
+to the internet (no port forwarding, no `tailscale funnel`). One conversation at a time, with the
+usual password and "confirm" rules. Anything that opens a window on the PC (such as the Claude Code
+agent) still has to be answered on the PC. A long silence ends the conversation.
 
 ## Voices
 

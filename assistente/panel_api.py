@@ -273,7 +273,7 @@ def cmd_permissoes_proprias(dados):
     return permissions.listar()
 
 
-# --- calls from the phone browser (call_server.py) ---------------------------------------------
+# --- other entry point: talk from a browser (call_server.py) ---------------------------------------------
 def cmd_call_status():
     import call_server
     return call_server.setup_status()
@@ -294,8 +294,13 @@ def cmd_call_link():                      # holds the pairing key: only the QR w
     import call_server
     found = call_server.pairing()
     if not found:
-        raise ErroConector("A ligação está desligada. Clique em Ligar primeiro.")
+        raise ErroConector("Nenhuma entrada aberta. Clique em Ligar primeiro.")
     return found
+
+
+def cmd_call_outside(value):
+    import call_server
+    return call_server.set_outside(value == "on")
 
 
 def cmd_call_revoke():
@@ -363,6 +368,8 @@ def main():
             r = cmd_call_stop()
         elif comando == "call-link":
             r = cmd_call_link()
+        elif comando == "call-outside":
+            r = cmd_call_outside(argumentos[1])
         elif comando == "call-revoke":
             r = cmd_call_revoke()
         elif comando == "call-login":

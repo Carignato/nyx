@@ -1416,7 +1416,53 @@ class QrForm : NyxDialog
     }
 }
 
-// ---------- talk to Nyx from the phone browser (call_server.py) ----------
+// ---------- other entry point: talk from a browser (call_server.py) ----------
+
+// Windows Firewall rules for the home network. Both need the administrator prompt (UAC), asked
+// only when the user clicks; everything is limited to this Python, Private networks and the
+// local subnet.
+static class CallFirewall
+{
+    const string Group = "Nyx call";
+
+    public static bool Allow(string program, int port)
+    {
+        var quoted = "'" + program.Replace("'", "''") + "'";
+        var common = " -Group '" + Group + "' -Direction Inbound -Action Allow -Program $p"
+                     + " -Profile Private -RemoteAddress LocalSubnet";
+        return Elevated(
+            "$ErrorActionPreference = 'Stop'\n"
+            + "$p = " + quoted + "\n"
+            + "Get-NetFirewallRule -Group '" + Group + "' -ErrorAction SilentlyContinue | Remove-NetFirewallRule\n"
+            + "New-NetFirewallRule -DisplayName 'Nyx call (TCP)' -Protocol TCP -LocalPort " + port + common + " | Out-Null\n"
+            + "New-NetFirewallRule -DisplayName 'Nyx call (UDP)' -Protocol UDP" + common + " | Out-Null\n"
+            // A "Cancel" on an old Windows warning leaves a block rule, which would win.
+            + "Get-NetFirewallApplicationFilter -Program $p -ErrorAction SilentlyContinue | Get-NetFirewallRule"
+            + " | Where-Object { $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' } | Disable-NetFirewallRule\n");
+    }
+
+    public static bool Remove()
+    {
+        return Elevated("Get-NetFirewallRule -Group '" + Group + "' | Remove-NetFirewallRule\n");
+    }
+
+    // False when the user refuses the prompt or the command fails.
+    static bool Elevated(string script)
+    {
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        try
+        {
+            using (var process = Process.Start(new ProcessStartInfo("powershell.exe",
+                "-NoProfile -WindowStyle Hidden -EncodedCommand " + encoded)
+                { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden }))
+            {
+                process.WaitForExit();
+                return process.ExitCode == 0;
+            }
+        }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+}
 
 // Step by step setup with live checks. Not the "Celular" screen, where Nyx controls an Android.
 class CallForm : NyxDialog
@@ -1428,54 +1474,69 @@ class CallForm : NyxDialog
     }
 
     const string TailscaleDownload = "https://tailscale.com/download/windows";
-    const string TailscalePhone = "https://tailscale.com/download";
+    const string TailscaleOther = "https://tailscale.com/download";
     const string TailscaleDns = "https://login.tailscale.com/admin/dns";
 
-    readonly Row install, login, https, serve, phone, password;
+    readonly Row password, network, firewall, account, certificates, device;
     readonly Label stateLine, messageLine;
     readonly Button toggle, showQr, revoke;
-    readonly CheckBox autostart;
+    readonly CheckBox outside, autostart;
     readonly Timer timer;
-    string enableUrl = "";
-    bool busy, running, published, loadingAutostart;
+    string enableUrl = "", program = "";
+    int port;
+    bool busy, running, published, installed, firewallOn, loading;
 
     public CallForm(string root)
-        : base(root, "Falar com a Nyx pelo celular", "Falar pelo celular",
-               "O celular vira o microfone e o alto-falante da Nyx, pelo navegador, só dentro da "
-               + "sua rede Tailscale. (Para a Nyx mexer no celular, use o passo 4.)")
+        : base(root, "Criar outro ponto de entrada para conversar com a Nyx",
+               "Criar outro ponto de entrada",
+               "Converse com a Nyx pelo navegador de um celular, tablet ou outro computador, na "
+               + "rede da sua casa. (Para a Nyx mexer no celular, use o passo 4.)")
     {
-        install = AddRow(88, "Tailscale neste PC", "Baixar", delegate { Telas.OpenUrl(TailscaleDownload); });
-        login = AddRow(132, "Conta conectada", "Entrar", delegate { Login(); });
-        https = AddRow(176, "Certificados HTTPS", "Abrir a página", delegate { Telas.OpenUrl(TailscaleDns); });
-        serve = AddRow(220, "Serve liberado", "Liberar", delegate { Telas.OpenUrl(enableUrl); });
-        phone = AddRow(264, "Tailscale no celular", "Como instalar", delegate { Telas.OpenUrl(TailscalePhone); });
-        password = AddRow(308, "Senha falada", "Criar senha", delegate { OpenPassword(); });
+        password = AddRow(88, "Senha falada", "Criar senha", delegate { OpenPassword(); });
+        network = AddRow(128, "Rede de casa", "Abrir ajustes",
+                         delegate { Telas.OpenUrl("ms-settings:network"); });
+        firewall = AddRow(168, "Firewall do Windows", "Liberar", delegate { AllowFirewall(); });
+        outside = Theme.Check("Também fora de casa (opcional, usa o Tailscale)", 0, 210, 430);
+        outside.CheckedChanged += delegate { if (!loading) SetOutside(); };
+        Page.Controls.Add(outside);
+        account = AddRow(236, "Tailscale neste PC", "Baixar", delegate
+        {
+            if (installed) Login(); else Telas.OpenUrl(TailscaleDownload);
+        });
+        certificates = AddRow(276, "HTTPS e Serve do Tailscale", "Abrir a página", delegate
+        {
+            Telas.OpenUrl(enableUrl.Length > 0 ? enableUrl : TailscaleDns);
+        });
+        device = AddRow(316, "Tailscale no outro aparelho", "Como instalar",
+                        delegate { Telas.OpenUrl(TailscaleOther); });
 
-        Page.Controls.Add(new Label { Bounds = new Rectangle(0, 353, 575, 1),
+        Page.Controls.Add(new Label { Bounds = new Rectangle(0, 357, 575, 1),
                                       BackColor = Color.FromArgb(48, 60, 88) });
-        stateLine = Theme.Label("●  Conferindo...", 0, 360, 575, 26, Theme.Muted);
+        stateLine = Theme.Label("●  Conferindo...", 0, 361, 575, 24, Theme.Muted);
         stateLine.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
-        messageLine = Theme.Label("", 0, 387, 575, 36, Theme.Muted);
-        toggle = Lockable(Theme.PrimaryButton("Ligar", 0, 426, 140));
+        messageLine = Theme.Label("", 0, 386, 575, 36, Theme.Muted);
+        toggle = Lockable(Theme.PrimaryButton("Ligar", 0, 425, 140));
         toggle.Click += delegate { Toggle(); };
-        showQr = Lockable(Theme.Button("QR code e link", 148, 426, 190));
+        showQr = Lockable(Theme.Button("QR code e link", 148, 425, 190));
         showQr.Click += delegate { ShowQr(); };
-        revoke = Lockable(Theme.Button("Gerar link novo", 346, 426, 160));
+        revoke = Lockable(Theme.Button("Gerar link novo", 346, 425, 160));
         revoke.Click += delegate { Revoke(); };
         autostart = Theme.Check("Ligar sozinho junto com o Windows", 0, 462, 420);
         autostart.Height = 20;
         autostart.CheckedChanged += delegate
         {
-            if (loadingAutostart) return;
+            if (loading) return;
             try { Telas.SetCallStartsWithWindows(root, autostart.Checked); }
             catch (Exception error) { Alert(error.Message, true); }
         };
         Page.Controls.AddRange(new Control[] { stateLine, messageLine, toggle, showQr, revoke, autostart });
         // Hidden while they cannot be used: disabled flat buttons are unreadable on this theme.
         toggle.Visible = showQr.Visible = revoke.Visible = autostart.Visible = false;
+        outside.Visible = false;
+        foreach (var row in new[] { account, certificates, device }) Hide(row);
 
         // Each step is done outside this window: keep checking while it is open.
-        timer = new Timer { Interval = 5000 };
+        timer = new Timer { Interval = 6000 };
         timer.Tick += delegate { Check(); };
         Shown += delegate { Check(); timer.Start(); };
         FormClosed += delegate { timer.Dispose(); };
@@ -1486,9 +1547,9 @@ class CallForm : NyxDialog
     {
         var row = new Row
         {
-            Title = Theme.Label("•  " + title, 0, y, 430, 20, Theme.Muted),
-            Detail = Theme.Label("conferindo...", 16, y + 20, 420, 20, Theme.Muted),
-            Action = Theme.Button(action, 440, y + 3, 135),
+            Title = Theme.Label("•  " + title, 0, y, 430, 19, Theme.Muted),
+            Detail = Theme.Label("conferindo...", 16, y + 19, 420, 19, Theme.Muted),
+            Action = Theme.Button(action, 440, y + 2, 135),
         };
         row.Title.Tag = title;
         row.Detail.AutoEllipsis = true;
@@ -1498,6 +1559,11 @@ class CallForm : NyxDialog
         return row;
     }
 
+    static void Hide(Row row)
+    {
+        row.Title.Visible = row.Detail.Visible = row.Action.Visible = false;
+    }
+
     // `done` is null while an earlier step still blocks this one.
     static void Mark(Row row, bool? done, string detail)
     {
@@ -1505,7 +1571,17 @@ class CallForm : NyxDialog
         Say(row.Title, mark + (string)row.Title.Tag,
             done == null ? Theme.Muted : done.Value ? Theme.Success : Theme.Accent);
         row.Detail.Text = detail;
+        row.Title.Visible = row.Detail.Visible = true;
         row.Action.Visible = done == false;
+    }
+
+    static List<string> Items(Dictionary<string, object> answer, string key)
+    {
+        var items = new List<string>();
+        object value;
+        if (answer.TryGetValue(key, out value) && value is IEnumerable && !(value is string))
+            foreach (var item in (IEnumerable)value) items.Add(Convert.ToString(item));
+        return items;
     }
 
     async void Check()
@@ -1526,76 +1602,94 @@ class CallForm : NyxDialog
             messageLine.Text = Api.Text(answer, "erro");
             return;
         }
-        bool installed = Api.Flag(answer, "installed"), connected = Api.Flag(answer, "connected");
-        bool certificates = Api.Flag(answer, "https"), hasPassword = Api.Flag(answer, "password");
-        bool funnel = Api.Flag(answer, "funnel");
+        bool hasPassword = Api.Flag(answer, "password"), away = Api.Flag(answer, "outside");
+        var addresses = Items(answer, "lan_addresses");
+        var secure = Items(answer, "lan_private");
+        var listening = Items(answer, "listening");
+        firewallOn = Api.Flag(answer, "firewall");
+        program = Api.Text(answer, "program");
+        int.TryParse(Api.Text(answer, "port"), out port);
+        installed = Api.Flag(answer, "installed");
         running = Api.Flag(answer, "running");
-        published = running && Api.Flag(answer, "serve");
+        bool connected = Api.Flag(answer, "connected"), https = Api.Flag(answer, "https");
+        bool serving = Api.Flag(answer, "serve"), funnel = Api.Flag(answer, "funnel");
 
-        Mark(install, installed, installed ? "instalado" : "instale o Tailscale (grátis para uso pessoal)");
-        var state = Api.Text(answer, "state");
-        Mark(login, installed ? (bool?)connected : null,
-             !installed ? "depois de instalar" : connected ? Api.Text(answer, "pc")
-             : state == "Stopped" ? "o Tailscale está desconectado: clique em Entrar"
-             : "entre com a sua conta (abre o navegador)");
-        Mark(https, connected ? (bool?)certificates : null,
-             !connected ? "depois de entrar" : certificates ? "ativados"
-             : "na página, em \"HTTPS Certificates\", clique em \"Enable HTTPS\"");
-        if (Api.Flag(answer, "serve")) Mark(serve, true, "ligação publicada só na sua rede");
-        else if (enableUrl.Length > 0) Mark(serve, false, "libere na página e clique em Ligar de novo");
-        else Mark(serve, null, "conferido quando você clicar em Ligar");
-        var peer = Api.Text(answer, "phone");
-        Mark(phone, connected ? (bool?)(peer != "none") : null,
-             !connected ? "depois de entrar"
-             : peer == "online" ? "celular conectado à sua rede"
-             : peer == "offline" ? "celular na sua rede, mas desligado agora: ligue o Tailscale nele"
-             : "instale no celular e entre com a mesma conta");
-        Mark(password, hasPassword, hasPassword ? "criada: a Nyx pede ao começar a ligação"
-                                                : "obrigatória para ligar pelo celular");
+        Mark(password, hasPassword, hasPassword ? "criada: a Nyx pede ao começar a conversa"
+                                                : "obrigatória para ligar");
+        if (addresses.Count == 0) Mark(network, false, "o PC não está em uma rede local");
+        else if (secure.Count == 0)
+            Mark(network, false, "o Windows a trata como Pública: em casa, mude para Privada");
+        else Mark(network, true, "Privada, este PC é " + secure[0]);
+        Mark(firewall, firewallOn, firewallOn ? "liberado só para redes Privadas e a sub-rede local"
+                                              : "pede permissão de administrador (uma vez)");
 
-        if (published)
-        {
-            Say(stateLine, "●  Ligação ligada", Theme.Success);
-            messageLine.ForeColor = Theme.Muted;
-            if (messageLine.Tag == null)
-                messageLine.Text = "Quem tiver o link e souber a senha controla este PC. Não o "
-                                   + "compartilhe.";
-        }
-        else
-        {
-            Say(stateLine, "●  Ligação desligada", Theme.Muted);
-            if (funnel)
-            {
-                Say(messageLine, "Há um Tailscale Funnel ligado (acesso pela internet). Desligue-o "
-                                 + "antes.", Theme.Error);
-            }
-            else if (messageLine.Tag == null)
-                Say(messageLine, hasPassword && certificates
-                    ? "Clique em Ligar quando quiser usar."
-                    : "Complete os passos acima para poder ligar.", Theme.Muted);
-        }
-        toggle.Text = published ? "Desligar" : "Ligar";
-        toggle.Visible = published || (connected && certificates && hasPassword && !funnel);
-        showQr.Visible = published;
-        revoke.Visible = installed && hasPassword;
-        loadingAutostart = true;
+        loading = true;
+        outside.Visible = true;
+        outside.Checked = away;
         autostart.Checked = Telas.CallStartsWithWindows();
-        loadingAutostart = false;
+        loading = false;
+        if (away)
+        {
+            var state = Api.Text(answer, "state");
+            account.Action.Text = installed ? "Entrar" : "Baixar";
+            Mark(account, connected, connected ? Api.Text(answer, "pc")
+                 : !installed ? "instale o Tailscale (grátis para uso pessoal)"
+                 : state == "Stopped" ? "desconectado: clique em Entrar"
+                 : "entre com a sua conta (abre o navegador)");
+            certificates.Action.Text = enableUrl.Length > 0 ? "Liberar" : "Abrir a página";
+            if (!connected) Mark(certificates, null, "depois de entrar");
+            else if (!https) Mark(certificates, false, "ative \"HTTPS Certificates\" na página");
+            else if (enableUrl.Length > 0 && !serving)
+                Mark(certificates, false, "libere o Serve na página e ligue de novo");
+            else Mark(certificates, true, serving ? "publicado só na sua rede Tailscale"
+                                                  : "certificados ativados");
+            var peer = Api.Text(answer, "phone");
+            Mark(device, connected ? (bool?)(peer != "none") : null,
+                 !connected ? "depois de entrar"
+                 : peer == "online" ? "aparelho conectado à sua rede"
+                 : peer == "offline" ? "aparelho na sua rede, mas desligado agora"
+                 : "instale no aparelho e entre com a mesma conta");
+        }
+        else foreach (var row in new[] { account, certificates, device }) Hide(row);
+
+        bool homeReady = secure.Count > 0 && firewallOn;
+        bool awayReady = away && connected && https && !funnel;
+        var open = new List<string>();
+        if (listening.Count > 0) open.Add("rede de casa");
+        if (running && away && serving) open.Add("fora de casa");
+        published = open.Count > 0;
+        if (published) Say(stateLine, "●  Ligado: " + string.Join(" e ", open), Theme.Success);
+        else if (running) Say(stateLine, "●  Ligado, mas nenhuma entrada aberta", Theme.Accent);
+        else Say(stateLine, "●  Desligado", Theme.Muted);
+        if (away && funnel)
+            Say(messageLine, "Há um Tailscale Funnel ligado (acesso pela internet). Desligue-o "
+                             + "antes.", Theme.Error);
+        else if (messageLine.Tag == null)
+            Say(messageLine, published
+                ? "Quem tiver o link e souber a senha controla este PC. Não o compartilhe."
+                : hasPassword && (homeReady || awayReady) ? "Clique em Ligar quando quiser usar."
+                : "Complete os passos acima para poder ligar.", Theme.Muted);
+        toggle.Text = running ? "Desligar" : "Ligar";
+        toggle.Visible = running || (hasPassword && (homeReady || awayReady));
+        showQr.Visible = published;
+        revoke.Visible = hasPassword;
         autostart.Visible = hasPassword || autostart.Checked;
     }
 
     // Runs one action, keeps its message on screen and checks everything again.
-    async Task<Dictionary<string, object>> Do(string waiting, string command)
+    async Task<Dictionary<string, object>> Do(string waiting, params string[] command)
     {
         timer.Stop();
         while (busy) await Task.Delay(100);
         busy = true;
         SetBusy(true);
+        outside.Enabled = false;
         Say(messageLine, waiting, Theme.Accent);
-        var answer = await Api.Call(Root, new[] { command }, null);
+        var answer = await Api.Call(Root, command, null);
         busy = false;
         if (IsDisposed) return answer;
         SetBusy(false);
+        outside.Enabled = true;
         messageLine.Tag = null;
         if (Api.Failed(answer)) Keep(Api.Text(answer, "erro"), Theme.Error);
         timer.Start();
@@ -1608,25 +1702,68 @@ class CallForm : NyxDialog
         messageLine.Tag = "keep";
     }
 
+    // What call-start and call-outside answer.
+    void Report(Dictionary<string, object> answer)
+    {
+        if (Api.Failed(answer)) return;
+        enableUrl = Api.Text(answer, "enable_url");
+        var problem = Api.Text(answer, "problem");
+        if (enableUrl.Length > 0)
+            Keep("Falta liberar na sua conta Tailscale: clique em Liberar e ligue de novo.",
+                 Theme.Error);
+        else if (problem.Length > 0) Keep(problem, Theme.Error);
+    }
+
     async void Toggle()
     {
-        if (published)
+        if (running)
         {
             await Do("Desligando...", "call-stop");
+            if (IsDisposed) return;
+            if (firewallOn && MessageBox.Show(this, "Desligado. Remover também a regra do Firewall? "
+                    + "(pede permissão de administrador)", Text, MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                if (!await Task.Run(() => CallFirewall.Remove()) && !IsDisposed)
+                    Keep("A regra do Firewall não foi removida.", Theme.Accent);
+            }
         }
         else
         {
             var answer = await Do("Ligando...", "call-start");
             if (IsDisposed) return;
-            if (!Api.Failed(answer))
-            {
-                enableUrl = Api.Text(answer, "enable_url");
-                if (!Api.Flag(answer, "on"))
-                    Keep(enableUrl.Length > 0 ? "Falta liberar na sua conta Tailscale: clique em "
-                         + "Liberar e depois em Ligar." : Api.Text(answer, "problem"), Theme.Error);
-            }
+            Report(answer);
         }
         if (!IsDisposed) Check();
+    }
+
+    async void AllowFirewall()
+    {
+        if (!File.Exists(program) || port <= 0) return;
+        if (MessageBox.Show(this, "O Windows vai pedir permissão de administrador para liberar a "
+                + "porta " + port + " (e o áudio) para o Python da Nyx, só em redes Privadas e só "
+                + "para aparelhos da mesma sub-rede. Regras antigas de bloqueio desse Python são "
+                + "desativadas. Continuar?", Text, MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        Keep("Esperando a permissão do Windows...", Theme.Accent);
+        var allowed = await Task.Run(() => CallFirewall.Allow(program, port));
+        if (IsDisposed) return;
+        if (allowed) Keep(running ? "Firewall liberado. A entrada abre em até 20 segundos."
+                                  : "Firewall liberado.", Theme.Success);
+        else Keep("O Firewall não foi alterado.", Theme.Error);
+        Check();
+    }
+
+    async void SetOutside()
+    {
+        var answer = await Do(outside.Checked ? "Ativando o acesso de fora..."
+                              : "Desativando o acesso de fora...",
+                              "call-outside", outside.Checked ? "on" : "off");
+        if (IsDisposed) return;
+        enableUrl = "";
+        if (running) Report(answer);
+        Check();
     }
 
     async void Login()
@@ -1663,13 +1800,13 @@ class CallForm : NyxDialog
     async void Revoke()
     {
         if (MessageBox.Show(this, "Gerar um link novo? O link e o QR code atuais param de "
-                            + "funcionar e uma ligação em andamento cai.", Text,
+                            + "funcionar e uma conversa em andamento cai.", Text,
                             MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         var answer = await Do("Trocando a chave...", "call-revoke");
         if (IsDisposed) return;
         if (!Api.Failed(answer))
-            Keep("Link novo gerado. Abra o QR code de novo no celular.", Theme.Success);
+            Keep("Link novo gerado. Abra o QR code de novo no aparelho.", Theme.Success);
         Check();
     }
 }
@@ -1679,29 +1816,33 @@ class CallQrForm : NyxDialog
 {
     readonly PictureBox picture;
     readonly TextBox link;
-    readonly Label status;
-    readonly Button copy;
+    readonly Label note;
+    readonly Button copy, other;
+    Dictionary<string, object> home, away;
+    bool showingHome;
 
     public CallQrForm(string root)
-        : base(root, "QR code da ligação", "QR code e link",
-               "Com o Tailscale ligado no celular, aponte a câmera para o código. O link é a "
-               + "chave de acesso: não compartilhe nem fotografe.")
+        : base(root, "QR code da Nyx", "QR code e link",
+               "Aponte a câmera do outro aparelho para o código. O link é a chave de acesso: não "
+               + "compartilhe nem fotografe.")
     {
-        picture = new PictureBox { Bounds = new Rectangle(145, 94, 290, 290), BackColor = Color.White,
+        picture = new PictureBox { Bounds = new Rectangle(0, 92, 270, 270), BackColor = Color.White,
                                    SizeMode = PictureBoxSizeMode.CenterImage, Visible = false };
-        link = Theme.Input(0, 398, 440);
+        note = Theme.Label("Gerando o código...", 286, 92, 289, 290, Theme.Accent);
+        other = Theme.Button("", 0, 372, 270);
+        other.Visible = false;
+        other.Click += delegate { Present(!showingHome); };
+        link = Theme.Input(0, 424, 440);
         link.ReadOnly = true;
         link.UseSystemPasswordChar = true;          // copied, not read over your shoulder
-        copy = Theme.Button("Copiar link", 448, 394, 127);
-        copy.Enabled = false;
+        copy = Theme.Button("Copiar link", 448, 420, 127);
+        copy.Visible = false;
         copy.Click += delegate
         {
-            try { Clipboard.SetText(link.Text); Say(status, "✓ Link copiado.", Theme.Success); }
-            catch (Exception error) { Say(status, "✗ " + error.Message, Theme.Error); }
+            try { Clipboard.SetText(link.Text); copy.Text = "✓ Copiado"; }
+            catch (Exception error) { Alert(error.Message, true); }
         };
-        status = Theme.Label("Gerando o código...", 0, 436, 575, 40, Theme.Accent);
-        status.TextAlign = ContentAlignment.TopCenter;
-        Page.Controls.AddRange(new Control[] { picture, link, copy, status });
+        Page.Controls.AddRange(new Control[] { picture, note, other, link, copy });
         Shown += delegate { Fetch(); };
         Finish();
     }
@@ -1710,13 +1851,36 @@ class CallQrForm : NyxDialog
     {
         var answer = await Api.Call(Root, new[] { "call-link" }, null);
         if (IsDisposed) return;
-        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        if (Api.Failed(answer)) { Say(note, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        object value;
+        home = answer.TryGetValue("home", out value) ? value as Dictionary<string, object> : null;
+        away = answer.TryGetValue("outside", out value) ? value as Dictionary<string, object> : null;
+        if (home == null && away == null) return;
+        other.Visible = home != null && away != null;
+        Present(home != null);
+    }
+
+    void Present(bool atHome)
+    {
+        showingHome = atHome;
+        var entry = atHome ? home : away;
         var rows = new List<string>();
-        foreach (var row in (IEnumerable)answer["qr"]) rows.Add((string)row);
+        foreach (var row in (IEnumerable)entry["qr"]) rows.Add((string)row);
         picture.Image = QrForm.Draw(rows.ToArray(), picture.Width);
-        picture.Visible = true;
-        link.Text = Api.Text(answer, "link");
-        copy.Enabled = true;
-        Say(status, "Depois de abrir no celular, toque em Falar e diga a senha.", Theme.Muted);
+        picture.Visible = copy.Visible = true;
+        link.Text = Api.Text(entry, "link");
+        copy.Text = "Copiar link";
+        other.Text = atHome ? "Ver o de fora de casa" : "Ver o da rede de casa";
+        var print = Api.Text(entry, "fingerprint");
+        Say(note, atHome
+            ? "REDE DE CASA\r\nO aparelho precisa estar no mesmo Wi-Fi ou rede do PC.\r\n\r\n"
+              + "Na primeira vez o navegador avisa que a conexão não é particular, porque o "
+              + "certificado foi criado por este PC. Toque em \"Avançado\" e em continuar (no "
+              + "iPhone: \"Mostrar detalhes\" e \"visitar este site\")."
+              + (print.Length > 29 ? "\r\n\r\nImpressão digital (SHA-256) começa com:\r\n"
+                                     + print.Substring(0, 29) : "")
+              + "\r\n\r\nSe o IP do PC mudar, leia o QR code de novo."
+            : "FORA DE CASA\r\nLigue o Tailscale no aparelho antes de abrir.",
+            Theme.Text);
     }
 }

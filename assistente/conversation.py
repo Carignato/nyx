@@ -817,7 +817,7 @@ class Interruptor:
 
 
 # Files holding passwords or sessions: no tool may read, change or send them.
-PROTECTED_FILES = ("password.json", "gmail.json", "messengers/profiles", "call_token",
+PROTECTED_FILES = ("password.json", "gmail.json", "messengers/profiles", "call_token", "call_key",
                    "call-link")
 
 

@@ -58,32 +58,37 @@ Na conversa em inglês, alguns comandos do próprio programa (hora, tokens, mode
 jogo) ainda são reconhecidos e respondidos só em português. A imagem no topo traz a lista maior
 de comandos.
 
-## Falar pelo celular
+## Outro ponto de entrada
 
-Use o navegador do celular como microfone e alto-falante da Nyx. Vem desligado e funciona só dentro
-da sua rede [Tailscale](https://tailscale.com).
+Converse com a Nyx pelo navegador de um celular, tablet ou outro computador na rede da sua casa.
+Vem desligado.
 
-Abra o **Painel do Nyx** e clique em **Falar pelo celular**. A janela confere cada passo sozinha e
-mostra um botão para o que falta:
+Abra o **Painel do Nyx** e clique em **Criar outro ponto de entrada**. A janela confere cada passo
+sozinha e mostra um botão para o que falta:
 
-1. Tailscale instalado no PC (**Baixar**) e conectado à sua conta (**Entrar**).
-2. **HTTPS Certificates** ativado no console do Tailscale (**Abrir a página**).
-3. **Serve** liberado: se não estiver, ao clicar em **Ligar** aparece o botão **Liberar**, com a
-   página que o próprio Tailscale informa.
-4. Tailscale no celular, na mesma conta.
-5. Senha falada. É obrigatória: sem ela não dá para ligar.
+1. Senha falada. É obrigatória.
+2. Rede de casa marcada como **Privada** no Windows (**Abrir ajustes**).
+3. Regra no Firewall do Windows (**Liberar**, pede permissão de administrador). Vale só para o
+   Python da Nyx, em redes Privadas e na sua sub-rede local.
 
-Depois clique em **Ligar**, abra **QR code e link** e aponte a câmera do celular. No celular,
-escolha **Olá** (português) ou **Hi** (inglês), toque em **Falar**, libere o microfone e diga a
-senha como sempre. **Desligar** encerra. Marque **Ligar sozinho junto com o Windows** para manter
-depois de reiniciar (vem desmarcado). `start-call.cmd` e `stop-call.cmd`, na pasta `assistente`,
-fazem o mesmo pelo terminal.
+Depois clique em **Ligar**, abra **QR code e link** e aponte a câmera do outro aparelho. Na primeira
+vez o navegador avisa que a conexão não é particular, porque o certificado foi criado pelo seu
+próprio PC: toque em **Avançado** e continue (no iPhone, **Mostrar detalhes** e **visitar este
+site**). Escolha **Olá** (português) ou **Hi** (inglês), toque em **Falar**, libere o microfone e
+diga a senha. Se o IP do PC mudar, leia o QR code de novo. **Desligar** encerra e oferece remover a
+regra do Firewall.
 
-O link contém a chave de pareamento: não o compartilhe. **Gerar link novo** troca a chave e o link
-antigo deixa de funcionar. O servidor escuta só no PC, é publicado com `tailscale serve` (nunca
-`funnel`), aceita uma ligação por vez e mantém a senha e o "confirmo". O que abre uma janela no PC
-(como o agente do Claude Code) ainda precisa ser respondido no PC. Um silêncio longo encerra a
-ligação.
+**Fora de casa (opcional).** Marque **Também fora de casa** para usar também a sua rede
+[Tailscale](https://tailscale.com): Tailscale nos dois aparelhos, na mesma conta, com **HTTPS
+Certificates** e **Serve** ativados. A janela também confere isso.
+
+**Ligar sozinho junto com o Windows** mantém ligado depois de reiniciar (vem desmarcado).
+`start-call.cmd` e `stop-call.cmd`, na pasta `assistente`, fazem o mesmo pelo terminal.
+
+O link contém a chave de pareamento: não o compartilhe. **Gerar link novo** troca a chave. Nada é
+aberto para a internet (sem redirecionamento de porta, sem `tailscale funnel`). Uma conversa por
+vez, com a senha e o "confirmo" de sempre. O que abre uma janela no PC (como o agente do Claude
+Code) ainda precisa ser respondido no PC. Um silêncio longo encerra a conversa.
 
 ## Vozes
 

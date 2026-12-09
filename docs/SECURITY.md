@@ -27,17 +27,36 @@ Os pedidos de "confirmo" acima são o padrão. Em **Painel > Permissões** você
 bloquear cada um: o que for liberado passa a ser feito **sem perguntar**. As linhas de "Minhas
 regras" são instruções ao modelo, não uma barreira garantida.
 
-## Ligação pelo celular
+## Outro ponto de entrada (navegador de outro aparelho)
 
-Vem desligada. Quem tiver o link de pareamento, estiver na sua rede Tailscale e souber a senha
-falada controla o PC por voz. Não compartilhe o link nem o QR code.
+Vem desligado. Quem tiver o link de pareamento, alcançar o PC (rede de casa ou sua rede Tailscale)
+e souber a senha falada controla o PC por voz. Não compartilhe o link nem o QR code.
 
-- A senha falada é obrigatória: sem ela o servidor não liga, e se for apagada ele recusa ligações.
-- Para trocar a chave: Painel > Falar pelo celular > **Gerar link novo**.
+**O que fica exposto na rede de casa**
+
+- A porta TCP 8766 (HTTPS) nos endereços privados do PC (10/8, 172.16/12, 192.168/16) e, durante a
+  conversa, uma porta UDP de áudio no mesmo endereço.
+- Só abre se o Windows tratar a rede como Privada e existir a regra do Firewall. A regra é criada
+  pelo botão **Liberar** (com UAC), para o `pythonw.exe` da Nyx, perfil Privado e sub-rede local. A
+  regra de áudio vale para qualquer porta UDP desse `pythonw.exe`, portanto outros programas em
+  Python rodando com ele também ficam acessíveis por UDP na sua rede local.
+- O botão também desativa regras antigas de bloqueio desse `pythonw.exe`.
+- Qualquer aparelho da mesma sub-rede consegue abrir a página. Para conversar precisa do token do
+  link; o servidor confere ainda o Host, a Origin e se o endereço é da sub-rede.
+- O certificado é autoassinado e criado neste PC. A chave privada fica cifrada
+  (`%LOCALAPPDATA%\Nyx\call_key.pem`, senha protegida por DPAPI) e fora do repositório. Como o
+  aparelho não tem como validar o certificado sozinho, o aviso do navegador só é seguro de aceitar
+  na sua própria rede; a janela do QR code mostra o início da impressão digital para comparar.
+- Não há UPnP, redirecionamento de porta, STUN nem TURN. Não redirecione a porta no roteador.
+
+**Regras que valem nos dois modos**
+
+- A senha falada é obrigatória: sem ela o servidor não liga, e se for apagada ele recusa conversas.
+- Uma conversa por vez. Para trocar a chave: **Gerar link novo**.
 - O link não aparece na janela principal nem nos logs, e as ferramentas da Nyx são proibidas de
-  pedi-lo (`panel_api.py call-link`) ou de ler `call_token.json`. Usar `panel_api.py` pelas
-  ferramentas pede "confirmo", como qualquer mudança no programa.
-- Nunca publique o servidor com `tailscale funnel`. Com um Funnel ligado, a Nyx não liga.
+  pedi-lo (`panel_api.py call-link`) ou de ler `call_token.json` e `call_key.pem`. Usar
+  `panel_api.py` pelas ferramentas pede "confirmo".
+- Fora de casa é opcional e usa `tailscale serve`, nunca `funnel`.
 - **Ligar sozinho junto com o Windows** vem desmarcado. Desligue quando não for usar.
 
 ## Injeção de instruções

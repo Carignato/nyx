@@ -63,8 +63,10 @@ O Obscura divide a rede do `playwright-service`, então a porta CDP não é publ
 | `assistente/timings.jsonl` | tempos e trechos das falas, acumulados |
 | `%LOCALAPPDATA%\Nyx\config.json` | tratamento (o nome do assistente é sempre Nyx) |
 | `%LOCALAPPDATA%\Nyx\password.json` | resumo criptográfico da senha |
-| `%LOCALAPPDATA%\Nyx\call_token.json` | chave de pareamento da ligação pelo celular, criptografada (DPAPI) |
-| `assistente/call.log`, `call_autostart.log` | servidor da ligação pelo celular |
+| `%LOCALAPPDATA%\Nyx\call_token.json` | chave de pareamento do outro ponto de entrada, criptografada (DPAPI) |
+| `%LOCALAPPDATA%\Nyx\call_cert.pem`, `call_key.pem`, `call_cert.json` | certificado HTTPS da rede de casa; a chave é cifrada |
+| `%LOCALAPPDATA%\Nyx\call.json` | se o acesso fora de casa está ligado |
+| `assistente/call.log`, `call_autostart.log` | servidor do outro ponto de entrada |
 | `%LOCALAPPDATA%\Nyx\chrome-profile` | perfil do navegador, com logins |
 | `%LOCALAPPDATA%\Nyx\connectors.json` | seus conectores, talvez com chaves |
 | `%LOCALAPPDATA%\Nyx\messengers\profiles` | sessões do WhatsApp, Teams e Facebook (são a credencial) |
