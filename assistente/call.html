@@ -55,11 +55,13 @@ const TEXT = {
         ended:"Conversa encerrada",
         nolink:"Abra pelo link ou QR code mostrado no PC.", mic:"Libere o microfone para este site.",
         token:"Link inválido. Use o QR code mostrado no PC.", busy:"Já há uma ligação em andamento.",
+        password:"Crie a senha falada no PC para usar.",
         failed:"Não consegui conectar. O Tailscale está ligado?" },
   en: { talk:"Talk", hangup:"Hang up", idle:"Tap Talk", connecting:"Connecting…",
         ended:"Conversation ended",
         nolink:"Open the link or QR code shown on the PC.", mic:"Allow the microphone for this site.",
         token:"Invalid link. Use the QR code shown on the PC.", busy:"A call is already in progress.",
+        password:"Create the spoken password on the PC first.",
         failed:"Could not connect. Is Tailscale on?" }
 };
 const $ = id => document.getElementById(id);
@@ -75,7 +77,7 @@ let activity = "";
 const face = NyxFace.create($("face"), Number(document.querySelector("main").dataset.eye) || 1);
 // Page statuses that are not conversation states, as the face shows them.
 const FACE = { idle:"dormindo", ended:"dormindo", connecting:"acordando", nolink:"erro", mic:"erro",
-               token:"erro", busy:"erro", failed:"erro" };
+               token:"erro", busy:"erro", failed:"erro", password:"erro" };
 // The short names inside the face's label.
 const LABEL = {
   pt: { dormindo:"Dormindo", acordando:"Acordando", ouvindo:"Ouvindo", pensando:"Pensando",
@@ -163,7 +165,8 @@ async function talk() {
       body: JSON.stringify({ sdp: peer.localDescription.sdp, language })
     });
     if (current !== call) return;
-    if (!reply.ok) return finish(reply.status === 401 ? "token" : reply.status === 409 ? "busy" : "failed");
+    if (!reply.ok) return finish(reply.status === 401 ? "token" : reply.status === 409 ? "busy"
+                                 : reply.status === 428 ? "password" : "failed");
     await peer.setRemoteDescription(await reply.json());
   } catch (error) {
     if (current === call) finish("failed");

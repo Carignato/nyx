@@ -29,11 +29,16 @@ regras" são instruções ao modelo, não uma barreira garantida.
 
 ## Ligação pelo celular
 
-Quem tiver o link de pareamento, estiver na sua rede Tailscale e souber a senha falada controla o
-PC por voz. Não compartilhe o link nem o QR code, e crie a senha antes de usar: sem ela, o link
-basta. Para trocar a chave, apague `%LOCALAPPDATA%\Nyx\call_token.json` e rode `stop-call.cmd` e
-`start-call.cmd`. Nunca publique o servidor com `tailscale funnel`. Rode `stop-call.cmd` quando
-não for usar.
+Vem desligada. Quem tiver o link de pareamento, estiver na sua rede Tailscale e souber a senha
+falada controla o PC por voz. Não compartilhe o link nem o QR code.
+
+- A senha falada é obrigatória: sem ela o servidor não liga, e se for apagada ele recusa ligações.
+- Para trocar a chave: Painel > Falar pelo celular > **Gerar link novo**.
+- O link não aparece na janela principal nem nos logs, e as ferramentas da Nyx são proibidas de
+  pedi-lo (`panel_api.py call-link`) ou de ler `call_token.json`. Usar `panel_api.py` pelas
+  ferramentas pede "confirmo", como qualquer mudança no programa.
+- Nunca publique o servidor com `tailscale funnel`. Com um Funnel ligado, a Nyx não liga.
+- **Ligar sozinho junto com o Windows** vem desmarcado. Desligue quando não for usar.
 
 ## Injeção de instruções
 

@@ -63,22 +63,30 @@ commands, in Portuguese.
 
 ## Talk from your phone
 
-Use your phone's browser as Nyx's microphone and speaker. It works only inside your
-[Tailscale](https://tailscale.com) network: PC and phone signed in to the same account.
+Use your phone's browser as Nyx's microphone and speaker. It is off until you turn it on, and it
+works only inside your [Tailscale](https://tailscale.com) network.
 
-1. Once, enable **HTTPS Certificates** and **Serve** in the
-   [Tailscale admin console](https://login.tailscale.com/admin/dns).
-2. On the PC, run `start-call.cmd` in the `assistente` folder
-   (`%LOCALAPPDATA%\Programs\Nyx\assistente`). It shows a QR code and a link.
-3. On the phone, open the link, pick **Olá** (Portuguese) or **Hi** (English), tap **Falar /
-   Talk** and allow the microphone. Say your spoken password as usual.
-4. Run `stop-call.cmd` to turn it off. After restarting Windows, run `start-call.cmd` again.
+Open the **Nyx panel** and click **Falar pelo celular** (the panel is in Portuguese). The window
+checks each step by itself and shows a button for what is missing:
 
-The link holds the pairing key: do not share it. To make a new one, delete
-`%LOCALAPPDATA%\Nyx\call_token.json`. The server listens on the PC only, is published with
-`tailscale serve` (never `funnel`), accepts one call at a time, and keeps the password and
-"confirm" rules. Anything that opens a window on the PC (such as the Claude Code agent) still
-has to be answered on the PC. A long silence ends the call.
+1. Tailscale installed on the PC (**Baixar**) and signed in (**Entrar**).
+2. **HTTPS Certificates** enabled in your Tailscale admin console (**Abrir a página**).
+3. **Serve** enabled: if it is not, clicking **Ligar** (turn on) shows a **Liberar** button with the
+   page Tailscale reports.
+4. Tailscale on the phone, signed in to the same account.
+5. A spoken password. It is required: without it the call cannot be turned on.
+
+Then click **Ligar**, open **QR code e link** and point the phone camera at the code. On the phone,
+pick **Olá** (Portuguese) or **Hi** (English), tap **Falar / Talk**, allow the microphone and say
+your spoken password as usual. **Desligar** turns it off. Check **Ligar sozinho junto com o
+Windows** to keep it on after a restart (off by default). `start-call.cmd` and `stop-call.cmd` in
+the `assistente` folder do the same from a terminal.
+
+The link holds the pairing key: do not share it. **Gerar link novo** replaces the key and the old
+link stops working. The server listens on the PC only, is published with `tailscale serve` (never
+`funnel`), accepts one call at a time, and keeps the password and "confirm" rules. Anything that
+opens a window on the PC (such as the Claude Code agent) still has to be answered on the PC. A long
+silence ends the call.
 
 ## Voices
 

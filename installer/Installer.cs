@@ -730,6 +730,7 @@ class Assistente : Form
                 new[] { "Iniciar o Nyx", "--tela iniciar", "Liga o assistente agora" },
                 new[] { "Conectar mensagens", "--tela mensagens", "WhatsApp, Teams, Facebook e Gmail" },
                 new[] { "Parear celular", "--tela celular", "Parear e espelhar um Android" },
+                new[] { "Falar pelo celular", "--tela call", "Use o celular como microfone da Nyx" },
                 new[] { "Criar senha falada", "--tela senha", "Senha para ações sensíveis" },
                 new[] { "Tratamento", "--tela nome", "Como o Nyx te chama" },
                 new[] { "Adicionar conectores", "--tela conectores", "Conectores MCP extras" },

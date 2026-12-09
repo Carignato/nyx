@@ -11,6 +11,7 @@ O instalador cria o atalho **Nyx** na área de trabalho (abre o Painel do Nyx) e
 | Iniciar o Nyx | Liga o assistente agora (caso ele não inicie sozinho) |
 | Conectar mensagens | WhatsApp, Teams, Facebook e Gmail, com teste de envio que confere se a mensagem saiu |
 | Parear celular | Mostra se o Android está conectado; conecta, pareia e espelha (scrcpy) |
+| Falar pelo celular | Passo a passo para usar o celular como microfone da Nyx (Tailscale), ligar, desligar e ver o QR code |
 | Criar senha falada | Cadastra ou troca a senha e testa pela voz |
 | Tratamento | Como o assistente chama você (o nome dele é sempre Nyx) |
 | Faça a Nyx te conhecer | Entrevista opcional por voz: a Nyx pergunta sobre você e guarda as respostas |
@@ -18,6 +19,11 @@ O instalador cria o atalho **Nyx** na área de trabalho (abre o Painel do Nyx) e
 
 Todas as janelas seguem o visual do instalador. Os `.cmd` antigos continuam funcionando e
 só abrem a janela correspondente.
+
+"Parear celular" é a Nyx mexendo no celular; "Falar pelo celular" é você falando com a Nyx pelo
+celular. Os passos do segundo estão no [README](../README.pt-BR.md#falar-pelo-celular). A opção de
+ligar junto com o Windows grava o valor `NyxCall` em `HKCU\...\Run` (`call_server.py autostart`,
+que espera o Tailscale conectar; o resultado fica em `assistente\call_autostart.log`).
 
 ## Permissões e Minhas regras
 

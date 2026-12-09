@@ -273,6 +273,44 @@ def cmd_permissoes_proprias(dados):
     return permissions.listar()
 
 
+# --- calls from the phone browser (call_server.py) ---------------------------------------------
+def cmd_call_status():
+    import call_server
+    return call_server.setup_status()
+
+
+def cmd_call_start():
+    import call_server
+    return call_server.turn_on()
+
+
+def cmd_call_stop():
+    import call_server
+    call_server.turn_off()
+    return {}
+
+
+def cmd_call_link():                      # holds the pairing key: only the QR window asks for it
+    import call_server
+    found = call_server.pairing()
+    if not found:
+        raise ErroConector("A ligação está desligada. Clique em Ligar primeiro.")
+    return found
+
+
+def cmd_call_revoke():
+    import call_server
+    problem = call_server.revoke()
+    if problem:
+        raise ErroConector(problem)
+    return {}
+
+
+def cmd_call_login():
+    import call_server
+    return {"url": call_server.login_url()}
+
+
 COM_ENTRADA = ("gmail-salvar", "senha-definir", "conectores-adicionar", "config-gravar",
                "permissoes-gravar", "permissoes-proprias", "phone-pair")
 
@@ -317,6 +355,18 @@ def main():
             r = cmd_phone_pair(entrada)
         elif comando == "phone-qr":
             r = cmd_phone_qr()
+        elif comando == "call-status":
+            r = cmd_call_status()
+        elif comando == "call-start":
+            r = cmd_call_start()
+        elif comando == "call-stop":
+            r = cmd_call_stop()
+        elif comando == "call-link":
+            r = cmd_call_link()
+        elif comando == "call-revoke":
+            r = cmd_call_revoke()
+        elif comando == "call-login":
+            r = cmd_call_login()
         elif comando == "permissoes-ler":
             r = cmd_permissoes_ler()
         elif comando == "permissoes-proprias":

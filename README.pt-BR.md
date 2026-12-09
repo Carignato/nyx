@@ -60,22 +60,30 @@ de comandos.
 
 ## Falar pelo celular
 
-Use o navegador do celular como microfone e alto-falante da Nyx. Funciona só dentro da sua rede
-[Tailscale](https://tailscale.com): PC e celular na mesma conta.
+Use o navegador do celular como microfone e alto-falante da Nyx. Vem desligado e funciona só dentro
+da sua rede [Tailscale](https://tailscale.com).
 
-1. Uma vez, ative **HTTPS Certificates** e **Serve** no
-   [console do Tailscale](https://login.tailscale.com/admin/dns).
-2. No PC, abra `start-call.cmd` na pasta `assistente`
-   (`%LOCALAPPDATA%\Programs\Nyx\assistente`). Ele mostra um QR code e um link.
-3. No celular, abra o link, escolha **Olá** (português) ou **Hi** (inglês), toque em **Falar** e
-   libere o microfone. Diga a senha falada como sempre.
-4. Para desligar, abra `stop-call.cmd`. Depois de reiniciar o Windows, abra `start-call.cmd` de novo.
+Abra o **Painel do Nyx** e clique em **Falar pelo celular**. A janela confere cada passo sozinha e
+mostra um botão para o que falta:
 
-O link contém a chave de pareamento: não o compartilhe. Para gerar outra, apague
-`%LOCALAPPDATA%\Nyx\call_token.json`. O servidor escuta só no PC, é publicado com
-`tailscale serve` (nunca `funnel`), aceita uma ligação por vez e mantém a senha e o "confirmo".
-O que abre uma janela no PC (como o agente do Claude Code) ainda precisa ser respondido no PC.
-Um silêncio longo encerra a ligação.
+1. Tailscale instalado no PC (**Baixar**) e conectado à sua conta (**Entrar**).
+2. **HTTPS Certificates** ativado no console do Tailscale (**Abrir a página**).
+3. **Serve** liberado: se não estiver, ao clicar em **Ligar** aparece o botão **Liberar**, com a
+   página que o próprio Tailscale informa.
+4. Tailscale no celular, na mesma conta.
+5. Senha falada. É obrigatória: sem ela não dá para ligar.
+
+Depois clique em **Ligar**, abra **QR code e link** e aponte a câmera do celular. No celular,
+escolha **Olá** (português) ou **Hi** (inglês), toque em **Falar**, libere o microfone e diga a
+senha como sempre. **Desligar** encerra. Marque **Ligar sozinho junto com o Windows** para manter
+depois de reiniciar (vem desmarcado). `start-call.cmd` e `stop-call.cmd`, na pasta `assistente`,
+fazem o mesmo pelo terminal.
+
+O link contém a chave de pareamento: não o compartilhe. **Gerar link novo** troca a chave e o link
+antigo deixa de funcionar. O servidor escuta só no PC, é publicado com `tailscale serve` (nunca
+`funnel`), aceita uma ligação por vez e mantém a senha e o "confirmo". O que abre uma janela no PC
+(como o agente do Claude Code) ainda precisa ser respondido no PC. Um silêncio longo encerra a
+ligação.
 
 ## Vozes
 

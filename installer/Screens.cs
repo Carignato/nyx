@@ -292,6 +292,24 @@ static class Telas
         }
     }
 
+    // The phone call server (call_server.py) has its own logon entry, off by default.
+    public static bool CallStartsWithWindows()
+    {
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
+            return key != null && key.GetValue("NyxCall") != null;
+    }
+
+    public static void SetCallStartsWithWindows(string root, bool on)
+    {
+        using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
+        {
+            if (on)
+                key.SetValue("NyxCall", "\"" + Pythonw(root) + "\" \""
+                             + Path.Combine(root, @"assistente\call_server.py") + "\" autostart");
+            else if (key.GetValue("NyxCall") != null) key.DeleteValue("NyxCall");
+        }
+    }
+
     public static Form Create(string screen, string root)
     {
         switch (screen)
@@ -304,6 +322,8 @@ static class Telas
             case "regras": return new RulesForm(root);
             case "celular": return new PhoneForm(root);
             case "phone-qr": return new QrForm(root);
+            case "call": return new CallForm(root);
+            case "call-qr": return new CallQrForm(root);
             default: return null;
         }
     }
@@ -1380,7 +1400,7 @@ class QrForm : NyxDialog
     }
 
     // Black squares on white with the quiet margin the camera needs.
-    static Bitmap Draw(string[] rows, int size)
+    public static Bitmap Draw(string[] rows, int size)
     {
         int cell = Math.Max(1, size / (rows.Length + 8));
         int side = cell * rows.Length;
@@ -1393,5 +1413,310 @@ class QrForm : NyxDialog
                     if (rows[y][x] == '1') g.FillRectangle(Brushes.Black, x * cell, y * cell, cell, cell);
         }
         return image;
+    }
+}
+
+// ---------- talk to Nyx from the phone browser (call_server.py) ----------
+
+// Step by step setup with live checks. Not the "Celular" screen, where Nyx controls an Android.
+class CallForm : NyxDialog
+{
+    class Row
+    {
+        public Label Title, Detail;
+        public Button Action;
+    }
+
+    const string TailscaleDownload = "https://tailscale.com/download/windows";
+    const string TailscalePhone = "https://tailscale.com/download";
+    const string TailscaleDns = "https://login.tailscale.com/admin/dns";
+
+    readonly Row install, login, https, serve, phone, password;
+    readonly Label stateLine, messageLine;
+    readonly Button toggle, showQr, revoke;
+    readonly CheckBox autostart;
+    readonly Timer timer;
+    string enableUrl = "";
+    bool busy, running, published, loadingAutostart;
+
+    public CallForm(string root)
+        : base(root, "Falar com a Nyx pelo celular", "Falar pelo celular",
+               "O celular vira o microfone e o alto-falante da Nyx, pelo navegador, só dentro da "
+               + "sua rede Tailscale. (Para a Nyx mexer no celular, use o passo 4.)")
+    {
+        install = AddRow(88, "Tailscale neste PC", "Baixar", delegate { Telas.OpenUrl(TailscaleDownload); });
+        login = AddRow(132, "Conta conectada", "Entrar", delegate { Login(); });
+        https = AddRow(176, "Certificados HTTPS", "Abrir a página", delegate { Telas.OpenUrl(TailscaleDns); });
+        serve = AddRow(220, "Serve liberado", "Liberar", delegate { Telas.OpenUrl(enableUrl); });
+        phone = AddRow(264, "Tailscale no celular", "Como instalar", delegate { Telas.OpenUrl(TailscalePhone); });
+        password = AddRow(308, "Senha falada", "Criar senha", delegate { OpenPassword(); });
+
+        Page.Controls.Add(new Label { Bounds = new Rectangle(0, 353, 575, 1),
+                                      BackColor = Color.FromArgb(48, 60, 88) });
+        stateLine = Theme.Label("●  Conferindo...", 0, 360, 575, 26, Theme.Muted);
+        stateLine.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+        messageLine = Theme.Label("", 0, 387, 575, 36, Theme.Muted);
+        toggle = Lockable(Theme.PrimaryButton("Ligar", 0, 426, 140));
+        toggle.Click += delegate { Toggle(); };
+        showQr = Lockable(Theme.Button("QR code e link", 148, 426, 190));
+        showQr.Click += delegate { ShowQr(); };
+        revoke = Lockable(Theme.Button("Gerar link novo", 346, 426, 160));
+        revoke.Click += delegate { Revoke(); };
+        autostart = Theme.Check("Ligar sozinho junto com o Windows", 0, 462, 420);
+        autostart.Height = 20;
+        autostart.CheckedChanged += delegate
+        {
+            if (loadingAutostart) return;
+            try { Telas.SetCallStartsWithWindows(root, autostart.Checked); }
+            catch (Exception error) { Alert(error.Message, true); }
+        };
+        Page.Controls.AddRange(new Control[] { stateLine, messageLine, toggle, showQr, revoke, autostart });
+        // Hidden while they cannot be used: disabled flat buttons are unreadable on this theme.
+        toggle.Visible = showQr.Visible = revoke.Visible = autostart.Visible = false;
+
+        // Each step is done outside this window: keep checking while it is open.
+        timer = new Timer { Interval = 5000 };
+        timer.Tick += delegate { Check(); };
+        Shown += delegate { Check(); timer.Start(); };
+        FormClosed += delegate { timer.Dispose(); };
+        Finish();
+    }
+
+    Row AddRow(int y, string title, string action, EventHandler onClick)
+    {
+        var row = new Row
+        {
+            Title = Theme.Label("•  " + title, 0, y, 430, 20, Theme.Muted),
+            Detail = Theme.Label("conferindo...", 16, y + 20, 420, 20, Theme.Muted),
+            Action = Theme.Button(action, 440, y + 3, 135),
+        };
+        row.Title.Tag = title;
+        row.Detail.AutoEllipsis = true;
+        row.Action.Visible = false;
+        row.Action.Click += onClick;
+        Page.Controls.AddRange(new Control[] { row.Title, row.Detail, row.Action });
+        return row;
+    }
+
+    // `done` is null while an earlier step still blocks this one.
+    static void Mark(Row row, bool? done, string detail)
+    {
+        var mark = done == null ? "•  " : done.Value ? "✓ " : "✗ ";
+        Say(row.Title, mark + (string)row.Title.Tag,
+            done == null ? Theme.Muted : done.Value ? Theme.Success : Theme.Accent);
+        row.Detail.Text = detail;
+        row.Action.Visible = done == false;
+    }
+
+    async void Check()
+    {
+        if (busy) return;
+        busy = true;
+        var answer = await Api.Call(Root, new[] { "call-status" }, null);
+        busy = false;
+        if (IsDisposed) return;
+        Show(answer);
+    }
+
+    void Show(Dictionary<string, object> answer)
+    {
+        if (Api.Failed(answer))
+        {
+            Say(stateLine, "●  Não consegui conferir", Theme.Error);
+            messageLine.Text = Api.Text(answer, "erro");
+            return;
+        }
+        bool installed = Api.Flag(answer, "installed"), connected = Api.Flag(answer, "connected");
+        bool certificates = Api.Flag(answer, "https"), hasPassword = Api.Flag(answer, "password");
+        bool funnel = Api.Flag(answer, "funnel");
+        running = Api.Flag(answer, "running");
+        published = running && Api.Flag(answer, "serve");
+
+        Mark(install, installed, installed ? "instalado" : "instale o Tailscale (grátis para uso pessoal)");
+        var state = Api.Text(answer, "state");
+        Mark(login, installed ? (bool?)connected : null,
+             !installed ? "depois de instalar" : connected ? Api.Text(answer, "pc")
+             : state == "Stopped" ? "o Tailscale está desconectado: clique em Entrar"
+             : "entre com a sua conta (abre o navegador)");
+        Mark(https, connected ? (bool?)certificates : null,
+             !connected ? "depois de entrar" : certificates ? "ativados"
+             : "na página, em \"HTTPS Certificates\", clique em \"Enable HTTPS\"");
+        if (Api.Flag(answer, "serve")) Mark(serve, true, "ligação publicada só na sua rede");
+        else if (enableUrl.Length > 0) Mark(serve, false, "libere na página e clique em Ligar de novo");
+        else Mark(serve, null, "conferido quando você clicar em Ligar");
+        var peer = Api.Text(answer, "phone");
+        Mark(phone, connected ? (bool?)(peer != "none") : null,
+             !connected ? "depois de entrar"
+             : peer == "online" ? "celular conectado à sua rede"
+             : peer == "offline" ? "celular na sua rede, mas desligado agora: ligue o Tailscale nele"
+             : "instale no celular e entre com a mesma conta");
+        Mark(password, hasPassword, hasPassword ? "criada: a Nyx pede ao começar a ligação"
+                                                : "obrigatória para ligar pelo celular");
+
+        if (published)
+        {
+            Say(stateLine, "●  Ligação ligada", Theme.Success);
+            messageLine.ForeColor = Theme.Muted;
+            if (messageLine.Tag == null)
+                messageLine.Text = "Quem tiver o link e souber a senha controla este PC. Não o "
+                                   + "compartilhe.";
+        }
+        else
+        {
+            Say(stateLine, "●  Ligação desligada", Theme.Muted);
+            if (funnel)
+            {
+                Say(messageLine, "Há um Tailscale Funnel ligado (acesso pela internet). Desligue-o "
+                                 + "antes.", Theme.Error);
+            }
+            else if (messageLine.Tag == null)
+                Say(messageLine, hasPassword && certificates
+                    ? "Clique em Ligar quando quiser usar."
+                    : "Complete os passos acima para poder ligar.", Theme.Muted);
+        }
+        toggle.Text = published ? "Desligar" : "Ligar";
+        toggle.Visible = published || (connected && certificates && hasPassword && !funnel);
+        showQr.Visible = published;
+        revoke.Visible = installed && hasPassword;
+        loadingAutostart = true;
+        autostart.Checked = Telas.CallStartsWithWindows();
+        loadingAutostart = false;
+        autostart.Visible = hasPassword || autostart.Checked;
+    }
+
+    // Runs one action, keeps its message on screen and checks everything again.
+    async Task<Dictionary<string, object>> Do(string waiting, string command)
+    {
+        timer.Stop();
+        while (busy) await Task.Delay(100);
+        busy = true;
+        SetBusy(true);
+        Say(messageLine, waiting, Theme.Accent);
+        var answer = await Api.Call(Root, new[] { command }, null);
+        busy = false;
+        if (IsDisposed) return answer;
+        SetBusy(false);
+        messageLine.Tag = null;
+        if (Api.Failed(answer)) Keep(Api.Text(answer, "erro"), Theme.Error);
+        timer.Start();
+        return answer;
+    }
+
+    void Keep(string text, Color color)
+    {
+        Say(messageLine, text, color);
+        messageLine.Tag = "keep";
+    }
+
+    async void Toggle()
+    {
+        if (published)
+        {
+            await Do("Desligando...", "call-stop");
+        }
+        else
+        {
+            var answer = await Do("Ligando...", "call-start");
+            if (IsDisposed) return;
+            if (!Api.Failed(answer))
+            {
+                enableUrl = Api.Text(answer, "enable_url");
+                if (!Api.Flag(answer, "on"))
+                    Keep(enableUrl.Length > 0 ? "Falta liberar na sua conta Tailscale: clique em "
+                         + "Liberar e depois em Ligar." : Api.Text(answer, "problem"), Theme.Error);
+            }
+        }
+        if (!IsDisposed) Check();
+    }
+
+    async void Login()
+    {
+        var answer = await Do("Pedindo a página de entrada ao Tailscale...", "call-login");
+        if (IsDisposed) return;
+        var url = Api.Text(answer, "url");
+        if (url.StartsWith("https://"))
+        {
+            Telas.OpenUrl(url);
+            Keep("Termine o login no navegador. Esta janela confere sozinha.", Theme.Accent);
+        }
+        else if (!Api.Failed(answer))
+            Keep("Se nada mudar, clique no ícone do Tailscale perto do relógio e escolha "
+                 + "\"Log in\" ou \"Connect\".", Theme.Accent);
+        Check();
+    }
+
+    void OpenPassword()
+    {
+        timer.Stop();
+        Telas.Open(this, "senha", Root);
+        timer.Start();
+        Check();
+    }
+
+    void ShowQr()
+    {
+        timer.Stop();
+        using (var window = new CallQrForm(Root)) window.ShowDialog(this);
+        timer.Start();
+    }
+
+    async void Revoke()
+    {
+        if (MessageBox.Show(this, "Gerar um link novo? O link e o QR code atuais param de "
+                            + "funcionar e uma ligação em andamento cai.", Text,
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        var answer = await Do("Trocando a chave...", "call-revoke");
+        if (IsDisposed) return;
+        if (!Api.Failed(answer))
+            Keep("Link novo gerado. Abra o QR code de novo no celular.", Theme.Success);
+        Check();
+    }
+}
+
+// The pairing link and its QR code, only shown when asked.
+class CallQrForm : NyxDialog
+{
+    readonly PictureBox picture;
+    readonly TextBox link;
+    readonly Label status;
+    readonly Button copy;
+
+    public CallQrForm(string root)
+        : base(root, "QR code da ligação", "QR code e link",
+               "Com o Tailscale ligado no celular, aponte a câmera para o código. O link é a "
+               + "chave de acesso: não compartilhe nem fotografe.")
+    {
+        picture = new PictureBox { Bounds = new Rectangle(145, 94, 290, 290), BackColor = Color.White,
+                                   SizeMode = PictureBoxSizeMode.CenterImage, Visible = false };
+        link = Theme.Input(0, 398, 440);
+        link.ReadOnly = true;
+        link.UseSystemPasswordChar = true;          // copied, not read over your shoulder
+        copy = Theme.Button("Copiar link", 448, 394, 127);
+        copy.Enabled = false;
+        copy.Click += delegate
+        {
+            try { Clipboard.SetText(link.Text); Say(status, "✓ Link copiado.", Theme.Success); }
+            catch (Exception error) { Say(status, "✗ " + error.Message, Theme.Error); }
+        };
+        status = Theme.Label("Gerando o código...", 0, 436, 575, 40, Theme.Accent);
+        status.TextAlign = ContentAlignment.TopCenter;
+        Page.Controls.AddRange(new Control[] { picture, link, copy, status });
+        Shown += delegate { Fetch(); };
+        Finish();
+    }
+
+    async void Fetch()
+    {
+        var answer = await Api.Call(Root, new[] { "call-link" }, null);
+        if (IsDisposed) return;
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        var rows = new List<string>();
+        foreach (var row in (IEnumerable)answer["qr"]) rows.Add((string)row);
+        picture.Image = QrForm.Draw(rows.ToArray(), picture.Width);
+        picture.Visible = true;
+        link.Text = Api.Text(answer, "link");
+        copy.Enabled = true;
+        Say(status, "Depois de abrir no celular, toque em Falar e diga a senha.", Theme.Muted);
     }
 }

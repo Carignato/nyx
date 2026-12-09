@@ -186,7 +186,7 @@ CLIQUE_QUE_EXCLUI = re.compile(
     r"(?i)(get_by_\w+|locator|click)\([^\n]*?(exclu|apag|delet|remov|desinstal)")
 PROTEGIDOS = re.compile(
     r"(?i)nyx\.py|conversation\.py|voice_rules|password\.py|permissions\.py|legacy_names|set-password"
-    r"|connectors\.(py|json|cmd)|permissions\.json|call_(server|conversation)\.py"
+    r"|connectors\.(py|json|cmd)|permissions\.json|call_(server|conversation)\.py|panel_api"
     r"|\\Nyx\\")
 DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
         "sábado", "domingo")
@@ -817,7 +817,8 @@ class Interruptor:
 
 
 # Files holding passwords or sessions: no tool may read, change or send them.
-PROTECTED_FILES = ("password.json", "gmail.json", "messengers/profiles", "call_token")
+PROTECTED_FILES = ("password.json", "gmail.json", "messengers/profiles", "call_token",
+                   "call-link")
 
 
 def touches_protected_file(tool_input):

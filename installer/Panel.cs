@@ -126,7 +126,7 @@ class ControlPanel : Form
             "WhatsApp, Teams, Facebook e Gmail. Você faz o login.",
             delegate { Telas.Open(this, "mensagens", root); });
         phone = AddStep(page, 248, "4. Celular",
-            "Controla um Android pela rede (scrcpy).",
+            "A Nyx controla um Android pela rede (scrcpy).",
             delegate { Telas.Open(this, "celular", root); });
         start = AddStep(page, 300, "5. Iniciar agora", "Liga o assistente e fica esperando o "
             + "chamado.", delegate { StartAssistant(); });
@@ -141,9 +141,12 @@ class ControlPanel : Form
         permissionsButton.Click += delegate { Telas.Open(this, "permissoes", root); };
         var folder2 = Theme.Button("Abrir a pasta", 441, 350, 134);
         folder2.Click += delegate { Launch("explorer.exe", "\"" + root + "\"", null); };
-        var getToKnow = Theme.Button("Faça a Nyx te conhecer", 0, 390, 250);
-        var getToKnowHint = Theme.Label("Opcional: ela pergunta sobre você por voz.", 260, 397,
-                                        315, 24, Theme.Muted);
+        var getToKnow = Theme.Button("Faça a Nyx te conhecer", 0, 390, 287);
+        var callButton = Theme.Button("Falar pelo celular", 294, 390, 281);
+        callButton.Click += delegate { Telas.Open(this, "call", root); };
+        var tips = new ToolTip();
+        tips.SetToolTip(getToKnow, "Opcional: ela pergunta sobre você por voz.");
+        tips.SetToolTip(callButton, "Use o celular como microfone e alto-falante da Nyx.");
         getToKnow.Click += delegate
         {
             bool ok;
@@ -151,7 +154,7 @@ class ControlPanel : Form
             MessageBox.Show(this, message, Text, MessageBoxButtons.OK,
                             ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         };
-        page.Controls.AddRange(new Control[] { getToKnow, getToKnowHint });
+        page.Controls.AddRange(new Control[] { getToKnow, callButton });
         autostart = Theme.Check("Iniciar o Nyx junto com o Windows", 0, 432, 420);
         autostart.CheckedChanged += delegate
         {

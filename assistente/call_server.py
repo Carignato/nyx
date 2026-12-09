@@ -3,13 +3,18 @@
   python call_server.py start     starts the server and `tailscale serve`, shows the link and QR code
   python call_server.py stop      stops the server and removes its `tailscale serve` entry
   python call_server.py status    says whether it is running
+  python call_server.py autostart same as `start`, but waits for Tailscale (used at Windows logon)
   python call_server.py run       runs the server in this window (what `start` does in background)
 
 Who can reach it:
   - the server listens on 127.0.0.1 only; HTTPS comes from `tailscale serve` (your tailnet only,
     never `funnel`), and the audio goes over the Tailscale address of this PC;
+  - it only starts, and only answers, when a spoken password exists;
   - a call needs the random pairing token that is in the link and QR code, and an allowed Origin;
   - one call at a time. The spoken password and the permissions are those of the conversation.
+
+The panel screen "Falar pelo celular" uses setup_status, turn_on, turn_off, pairing and revoke
+(through panel_api.py call-*).
 """
 import system_certs  # noqa: F401  (first: makes HTTPS trust the Windows certificate store)
 import asyncio
@@ -19,6 +24,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import struct
 import subprocess
 import sys
@@ -28,6 +34,7 @@ import urllib.request
 from fractions import Fraction
 from pathlib import Path
 
+import password
 import secret_store
 
 FOLDER = Path(__file__).resolve().parent
@@ -43,7 +50,10 @@ FRAME_OUT = RATE_OUT // 50              # 20 ms in samples
 CONNECT_SECONDS = 30                    # to get media flowing after the offer
 SILENT_SECONDS = 20                     # no audio from the phone at all: the call is dead
 ENABLE_HTTPS = ("Ative o HTTPS da sua rede Tailscale: abra https://login.tailscale.com/admin/dns, "
-                "em \"HTTPS Certificates\" clique em \"Enable HTTPS\" e rode start-call.cmd de novo.")
+                "em \"HTTPS Certificates\" clique em \"Enable HTTPS\" e ligue de novo.")
+NEEDS_PASSWORD = ("Crie antes a senha falada (Painel do Nyx > Criar senha). Sem ela, quem tiver "
+                  "o link controlaria o PC.")
+NOT_CONNECTED = "O Tailscale não está conectado."
 
 
 def load_token(path=TOKEN_FILE):
@@ -70,22 +80,36 @@ def eye_style():
 
 # --- Tailscale -------------------------------------------------------------------------------
 
-def tailscale(*arguments, timeout=30):
+def tailscale_program():
+    """Path of tailscale.exe, or None when Tailscale is not installed."""
     program = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / "tailscale.exe"
-    return subprocess.run([str(program) if program.exists() else "tailscale", *arguments],
+    return str(program) if program.exists() else shutil.which("tailscale")
+
+
+def tailscale(*arguments, timeout=30):
+    return subprocess.run([tailscale_program() or "tailscale", *arguments],
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=timeout, creationflags=HIDDEN)
+
+
+def status_json():
+    """What `tailscale status` reports, or {} when it is not installed or does not answer."""
+    try:
+        data = json.loads(tailscale("status", "--json").stdout)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
 
 
 def tailnet():
     """(DNS name, addresses, HTTPS enabled). Empty values when Tailscale is not connected."""
     try:
-        data = json.loads(tailscale("status", "--json").stdout)
+        data = status_json()
         if data["BackendState"] != "Running":
             return "", [], False
         me = data["Self"]
         return me["DNSName"].rstrip("."), me["TailscaleIPs"], bool(data.get("CertDomains"))
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+    except (KeyError, TypeError, AttributeError):
         return "", [], False
 
 
@@ -107,7 +131,7 @@ def serve_on():
     """Points https://<this PC> at the server, inside the tailnet. Returns a problem or ""."""
     name, _, https = tailnet()
     if not name:
-        return "O Tailscale não está conectado."
+        return NOT_CONNECTED
     config = serve_config()
     if any((config.get("AllowFunnel") or {}).values()):
         return "Há um Tailscale Funnel ligado (acesso pela internet). Desligue-o antes."
@@ -119,12 +143,12 @@ def serve_on():
     if not https:
         return ENABLE_HTTPS
     try:
-        done = tailscale("serve", "--bg", str(PORT))
+        done = tailscale("serve", "--bg", str(PORT), timeout=15)
     except subprocess.TimeoutExpired as waiting:     # it waits while Serve is not enabled
-        said = waiting.stdout or b""
-        said = said.decode("utf-8", "replace") if isinstance(said, bytes) else said
+        said = "".join(part.decode("utf-8", "replace") if isinstance(part, bytes) else part
+                       for part in (waiting.stdout, waiting.stderr) if part)
         return ("O tailscale serve não respondeu.\n" + said.strip()
-                + "\nDepois de liberar, rode start-call.cmd de novo.")
+                + "\nDepois de liberar, ligue de novo.")
     if done.returncode:
         return "O tailscale serve falhou: " + (done.stderr or done.stdout).strip()
     return ""
@@ -325,8 +349,9 @@ class Call:
 
 
 class Server:
-    def __init__(self, token, origins, make_call=Call):
+    def __init__(self, token, origins, make_call=Call, has_password=password.configurada):
         self.token, self.origins, self.make_call = token, set(origins), make_call
+        self.has_password = has_password
         self.call = None
         self.spare = None                 # conversation preloaded, waiting for the next call
         self.stopping = asyncio.Event()
@@ -387,6 +412,8 @@ class Server:
         if not self.authorized(request):
             logging.warning("Call refused: wrong pairing token")
             return web.json_response({"error": "token"}, status=401)
+        if not self.has_password():          # removed after the server was turned on
+            return web.json_response({"error": "password"}, status=428)
         if self.call:
             return web.json_response({"error": "busy"}, status=409)
         try:
@@ -469,26 +496,127 @@ def running():
     return bool(reply and reply.get("nyx") == "call")
 
 
-def start():
+def spawn_server():
+    """Starts `run` in the background and waits until it answers."""
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    subprocess.Popen([str(pythonw), str(Path(__file__).resolve()), "run"], cwd=FOLDER,
+                     creationflags=subprocess.DETACHED_PROCESS
+                     | subprocess.CREATE_NEW_PROCESS_GROUP)
+    for _ in range(100):
+        time.sleep(0.2)
+        if running():
+            return True
+    return False
+
+
+def shutdown_server():
+    """Asks the server to stop and waits for it. True when nothing is listening any more."""
     if not running():
-        pythonw = Path(sys.executable).with_name("pythonw.exe")
-        subprocess.Popen([str(pythonw), str(Path(__file__).resolve()), "run"], cwd=FOLDER,
-                         creationflags=subprocess.DETACHED_PROCESS
-                         | subprocess.CREATE_NEW_PROCESS_GROUP)
-        for _ in range(100):
-            time.sleep(0.2)
-            if running():
-                break
-        else:
-            raise SystemExit("O servidor não abriu. Veja call.log na pasta do assistente.")
-    print("Servidor ligado em", LOCAL, "(só neste PC)")
-    if not (Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "password.json").exists():
-        print("\nATENÇÃO: não há senha falada. Quem tiver o link controla o PC.\n"
-              "Crie uma no Painel do Nyx antes de usar pelo celular.")
-    problem = serve_on()
-    if problem:
-        print("\n" + problem)
+        return True
+    request("/shutdown", data=b"", token=load_token())
+    for _ in range(150):                 # ending a call takes up to 20 s
+        if not running():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def turn_on():
+    """Publishes and starts the server. {"on", "problem", "enable_url"}."""
+    problem = NEEDS_PASSWORD if not password.configurada() else serve_on()
+    if not problem and not running() and not spawn_server():
+        serve_off()
+        problem = "O servidor não abriu. Veja call.log na pasta do assistente."
+    page = re.search(r"https://login\.tailscale\.com/[^\s\"',]+", problem)
+    return {"on": not problem, "problem": problem,
+            "enable_url": page.group(0).rstrip(".") if page else ""}
+
+
+def turn_off():
+    """True when there was a server to stop."""
+    was = running()
+    serve_off()
+    shutdown_server()
+    return was
+
+
+def pairing():
+    """The link that holds the key, and its QR code as rows of 0 and 1. None while off."""
+    name = tailnet()[0]
+    if not name or not running() or port_443_target(serve_config()) != LOCAL:
+        return None
+    link = f"https://{name}/#{load_token()}"
+    import segno
+    rows = ["".join("1" if dot else "0" for dot in row) for row in segno.make(link, error="l").matrix]
+    return {"link": link, "qr": rows}
+
+
+def revoke():
+    """New pairing token: old links and QR codes stop working. Returns a problem or ""."""
+    was = running()
+    if was and not shutdown_server():    # it still holds the old token
+        return "O servidor não desligou. O link não foi trocado."
+    TOKEN_FILE.unlink(missing_ok=True)
+    load_token()
+    if was and not spawn_server():
+        return "Link trocado, mas o servidor não voltou. Clique em Ligar."
+    return ""
+
+
+def setup_status():
+    """What the panel screen shows. No token and no link in it."""
+    installed = tailscale_program() is not None
+    data = status_json() if installed else {}
+    state = data.get("BackendState") or ""
+    connected = state == "Running"
+    phones = [peer for peer in (data.get("Peer") or {}).values()
+              if peer.get("OS") in ("android", "iOS")]
+    config = serve_config() if connected else {}
+    return {
+        "installed": installed,
+        "state": state,
+        "connected": connected,
+        "pc": ((data.get("Self") or {}).get("DNSName") or "").rstrip(".") if connected else "",
+        "https": connected and bool(data.get("CertDomains")),
+        "serve": port_443_target(config) == LOCAL,
+        "funnel": any((config.get("AllowFunnel") or {}).values()),
+        "phone": ("online" if any(p.get("Online") for p in phones) else
+                  "offline" if phones else "none"),
+        "password": password.configurada(),
+        "running": running(),
+    }
+
+
+def login_url():
+    """The sign-in page Tailscale itself reports, asking it to start a login when needed."""
+    data = status_json()
+    state = data.get("BackendState")
+    if state == "Stopped":               # signed in, only disconnected
+        try:
+            tailscale("up", timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return ""
+    if state == "Running" or not tailscale_program():
+        return ""
+    if not data.get("AuthURL"):          # `login` keeps waiting for the browser: leave it running
+        subprocess.Popen([tailscale_program(), "login"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN)
+    for _ in range(30):
+        url = data.get("AuthURL") or ""
+        if url.startswith("https://"):
+            return url
+        time.sleep(0.5)
+        data = status_json()
+    return ""
+
+
+def start():
+    result = turn_on()
+    if not result["on"]:
+        print("\n" + result["problem"])
         return 1
+    print("Servidor ligado em", LOCAL, "(só neste PC)")
     link = f"https://{tailnet()[0]}/#{load_token()}"
     print("\nNo celular (com o Tailscale ligado), leia o QR code ou abra o link.")
     print("O link é a chave de acesso: não o compartilhe.\n")
@@ -501,12 +629,18 @@ def start():
     return 0
 
 
+def autostart(wait=180):
+    """At Windows logon: Tailscale may take a while to connect."""
+    until = time.monotonic() + wait
+    while not tailnet()[0] and time.monotonic() < until:
+        time.sleep(5)
+    result = turn_on()
+    (FOLDER / "call_autostart.log").write_text(result["problem"] or "ok", encoding="utf-8")
+    return 0 if result["on"] else 1
+
+
 def stop():
-    serve_off()
-    if request("/shutdown", data=b"", token=load_token()):
-        print("Servidor desligado.")
-    else:
-        print("O servidor já estava desligado.")
+    print("Servidor desligado." if turn_off() else "O servidor já estava desligado.")
     return 0
 
 
@@ -515,6 +649,8 @@ def main(command):
         return start()
     if command == "stop":
         return stop()
+    if command == "autostart":
+        return autostart()
     if command == "status":
         name, _, https = tailnet()
         print("Servidor:", "ligado" if running() else "desligado")
