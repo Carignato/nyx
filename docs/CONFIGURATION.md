@@ -7,7 +7,7 @@ O instalador cria o atalho **Nyx** na área de trabalho (abre o Painel do Nyx) e
 
 | Atalho | O que faz |
 |---|---|
-| Painel do Nyx | Todos os passos num só lugar, com o estado de cada um, e a opção de iniciar com o Windows |
+| Painel do Nyx | Tudo num só lugar, em cinco seções (veja abaixo) |
 | Iniciar o Nyx | Liga o assistente agora (caso ele não inicie sozinho) |
 | Conectar mensagens | WhatsApp, Teams, Facebook e Gmail, com teste de envio que confere se a mensagem saiu |
 | Parear celular | Mostra se o Android está conectado; conecta, pareia e espelha (scrcpy) |
@@ -17,15 +17,35 @@ O instalador cria o atalho **Nyx** na área de trabalho (abre o Painel do Nyx) e
 | Faça a Nyx te conhecer | Entrevista opcional por voz: a Nyx pergunta sobre você e guarda as respostas |
 | Adicionar conectores | Liga conectores MCP extras |
 
+O Painel do Nyx tem um menu à esquerda. Cada informação aparece em uma seção só:
+
+| Seção | O que tem |
+|---|---|
+| Início | Assistente (rodando ou parado, Iniciar agora) e Conta do Claude (Entrar) |
+| Conectores | Cartões com o logo de cada serviço: WhatsApp, Teams, Messenger, Gmail, Celular Android, Stremio, Steam e Outros conectores. Clicar abre a janela do serviço |
+| Conversa | Tratamento, Faça a Nyx te conhecer e Outro ponto de entrada |
+| Segurança | Senha falada e Permissões e Minhas regras |
+| Sistema | Iniciar com o Windows, pasta da instalação e versão |
+
+Os logos vêm do Simple Icons; origem e licença em `assets/icons/CREDITS.md`. Para testar uma
+seção: `Nyx-Panel.exe --secao conectores --capturar <png>`.
+
 Todas as janelas seguem o visual do instalador. Os `.cmd` antigos continuam funcionando e
 só abrem a janela correspondente.
 
 "Parear celular" é a Nyx mexendo no celular; "Outro ponto de entrada" é você falando com a Nyx
-de outro aparelho. Os passos estão no [README](../README.pt-BR.md#outro-ponto-de-entrada). A escolha
-"Também fora de casa" fica em `%LOCALAPPDATA%\Nyx\call.json`. Ligar junto com o Windows grava o
+de outro aparelho, só na rede de casa. Os passos estão no
+[README](../README.pt-BR.md#outro-ponto-de-entrada). Ligar junto com o Windows grava o
 valor `NyxCall` em `HKCU\...\Run` (`call_server.py autostart`, que espera a rede; o resultado fica
 em `assistente\call_autostart.log`). Se o antivírus tiver um firewall próprio, libere nele a porta
 TCP 8766.
+
+## Chat por texto
+
+Painel do Nyx > Conversa > **Chat por texto** (ou clique direito na carinha > **Escrever para a
+Nyx**). Escreva e tecle Enter (Shift+Enter quebra a linha). Se houver senha falada, digite-a
+uma vez. No celular, abra o Outro ponto de entrada e toque em **Escrever em vez de falar**, ou
+use **Chat com a Nyx** na página do Stremio. O botão Parar funciona como dizer "pare".
 
 ## Permissões e Minhas regras
 

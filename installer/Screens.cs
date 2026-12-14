@@ -6,8 +6,10 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Management;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -324,6 +326,7 @@ static class Telas
             case "phone-qr": return new QrForm(root);
             case "call": return new CallForm(root);
             case "call-qr": return new CallQrForm(root);
+            case "stremio": return new StremioForm(root);
             default: return null;
         }
     }
@@ -493,7 +496,14 @@ class MessagesForm : NyxDialog
         {
             var row = new Row { Key = info[0], Name = info[1] };
             row.Dot = Theme.Label("●", 0, y + 5, 22, 24, Theme.Muted);
-            var name = Theme.Label(row.Name, 24, y + 6, 150, 24, Theme.Text);
+            row.Dot.Visible = false;                  // the logo takes its place; State says it
+            var logo = new PictureBox { Bounds = new Rectangle(0, y + 3, 28, 28),
+                                        SizeMode = PictureBoxSizeMode.Zoom,
+                                        Image = info[0] == "teams"
+                                            ? Icons.Glyph('\uE8BD', 28, Color.FromArgb(80, 89, 201), Color.White)
+                                            : Icons.Brand(info[0] == "facebook" ? "messenger" : info[0], 28) };
+            Page.Controls.Add(logo);
+            var name = Theme.Label(row.Name, 36, y + 6, 140, 24, Theme.Text);
             row.State = Theme.Label("verificando...", 178, y + 6, 170, 24, Theme.Muted);
             row.Connect = Lockable(Theme.Button("Conectar", 355, y, 100));
             row.Disconnect = Lockable(Theme.Button("Desconectar", 462, y, 110));
@@ -1473,55 +1483,38 @@ class CallForm : NyxDialog
         public Button Action;
     }
 
-    const string TailscaleDownload = "https://tailscale.com/download/windows";
-    const string TailscaleOther = "https://tailscale.com/download";
-    const string TailscaleDns = "https://login.tailscale.com/admin/dns";
-
-    readonly Row password, network, firewall, account, certificates, device;
+    readonly Row password, network, firewall;
     readonly Label stateLine, messageLine;
     readonly Button toggle, showQr, revoke;
-    readonly CheckBox outside, autostart;
+    readonly CheckBox autostart;
     readonly Timer timer;
-    string enableUrl = "", program = "";
+    string program = "";
     int port;
-    bool busy, running, published, installed, firewallOn, loading;
+    bool busy, running, published, firewallOn, loading;
 
     public CallForm(string root)
         : base(root, "Criar outro ponto de entrada para conversar com a Nyx",
                "Criar outro ponto de entrada",
                "Converse com a Nyx pelo navegador de um celular, tablet ou outro computador, na "
-               + "rede da sua casa. (Para a Nyx mexer no celular, use o passo 4.)")
+               + "rede da sua casa. (Para a Nyx mexer no celular, use Conectores > Celular.)")
     {
         password = AddRow(88, "Senha falada", "Criar senha", delegate { OpenPassword(); });
         network = AddRow(128, "Rede de casa", "Abrir ajustes",
                          delegate { Telas.OpenUrl("ms-settings:network"); });
         firewall = AddRow(168, "Firewall do Windows", "Liberar", delegate { AllowFirewall(); });
-        outside = Theme.Check("Também fora de casa (opcional, usa o Tailscale)", 0, 210, 430);
-        outside.CheckedChanged += delegate { if (!loading) SetOutside(); };
-        Page.Controls.Add(outside);
-        account = AddRow(236, "Tailscale neste PC", "Baixar", delegate
-        {
-            if (installed) Login(); else Telas.OpenUrl(TailscaleDownload);
-        });
-        certificates = AddRow(276, "HTTPS e Serve do Tailscale", "Abrir a página", delegate
-        {
-            Telas.OpenUrl(enableUrl.Length > 0 ? enableUrl : TailscaleDns);
-        });
-        device = AddRow(316, "Tailscale no outro aparelho", "Como instalar",
-                        delegate { Telas.OpenUrl(TailscaleOther); });
 
-        Page.Controls.Add(new Label { Bounds = new Rectangle(0, 357, 575, 1),
+        Page.Controls.Add(new Label { Bounds = new Rectangle(0, 214, 575, 1),
                                       BackColor = Color.FromArgb(48, 60, 88) });
-        stateLine = Theme.Label("●  Conferindo...", 0, 361, 575, 24, Theme.Muted);
+        stateLine = Theme.Label("●  Conferindo...", 0, 218, 575, 24, Theme.Muted);
         stateLine.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
-        messageLine = Theme.Label("", 0, 386, 575, 36, Theme.Muted);
-        toggle = Lockable(Theme.PrimaryButton("Ligar", 0, 425, 140));
+        messageLine = Theme.Label("", 0, 243, 575, 36, Theme.Muted);
+        toggle = Lockable(Theme.PrimaryButton("Ligar", 0, 282, 140));
         toggle.Click += delegate { Toggle(); };
-        showQr = Lockable(Theme.Button("QR code e link", 148, 425, 190));
+        showQr = Lockable(Theme.Button("QR code e link", 148, 282, 190));
         showQr.Click += delegate { ShowQr(); };
-        revoke = Lockable(Theme.Button("Gerar link novo", 346, 425, 160));
+        revoke = Lockable(Theme.Button("Gerar link novo", 346, 282, 160));
         revoke.Click += delegate { Revoke(); };
-        autostart = Theme.Check("Ligar sozinho junto com o Windows", 0, 462, 420);
+        autostart = Theme.Check("Ligar sozinho junto com o Windows", 0, 319, 420);
         autostart.Height = 20;
         autostart.CheckedChanged += delegate
         {
@@ -1532,8 +1525,6 @@ class CallForm : NyxDialog
         Page.Controls.AddRange(new Control[] { stateLine, messageLine, toggle, showQr, revoke, autostart });
         // Hidden while they cannot be used: disabled flat buttons are unreadable on this theme.
         toggle.Visible = showQr.Visible = revoke.Visible = autostart.Visible = false;
-        outside.Visible = false;
-        foreach (var row in new[] { account, certificates, device }) Hide(row);
 
         // Each step is done outside this window: keep checking while it is open.
         timer = new Timer { Interval = 6000 };
@@ -1557,11 +1548,6 @@ class CallForm : NyxDialog
         row.Action.Click += onClick;
         Page.Controls.AddRange(new Control[] { row.Title, row.Detail, row.Action });
         return row;
-    }
-
-    static void Hide(Row row)
-    {
-        row.Title.Visible = row.Detail.Visible = row.Action.Visible = false;
     }
 
     // `done` is null while an earlier step still blocks this one.
@@ -1602,17 +1588,14 @@ class CallForm : NyxDialog
             messageLine.Text = Api.Text(answer, "erro");
             return;
         }
-        bool hasPassword = Api.Flag(answer, "password"), away = Api.Flag(answer, "outside");
+        bool hasPassword = Api.Flag(answer, "password");
         var addresses = Items(answer, "lan_addresses");
         var secure = Items(answer, "lan_private");
         var listening = Items(answer, "listening");
         firewallOn = Api.Flag(answer, "firewall");
         program = Api.Text(answer, "program");
         int.TryParse(Api.Text(answer, "port"), out port);
-        installed = Api.Flag(answer, "installed");
         running = Api.Flag(answer, "running");
-        bool connected = Api.Flag(answer, "connected"), https = Api.Flag(answer, "https");
-        bool serving = Api.Flag(answer, "serve"), funnel = Api.Flag(answer, "funnel");
 
         Mark(password, hasPassword, hasPassword ? "criada: a Nyx pede ao começar a conversa"
                                                 : "obrigatória para ligar");
@@ -1624,53 +1607,21 @@ class CallForm : NyxDialog
                                               : "pede permissão de administrador (uma vez)");
 
         loading = true;
-        outside.Visible = true;
-        outside.Checked = away;
         autostart.Checked = Telas.CallStartsWithWindows();
         loading = false;
-        if (away)
-        {
-            var state = Api.Text(answer, "state");
-            account.Action.Text = installed ? "Entrar" : "Baixar";
-            Mark(account, connected, connected ? Api.Text(answer, "pc")
-                 : !installed ? "instale o Tailscale (grátis para uso pessoal)"
-                 : state == "Stopped" ? "desconectado: clique em Entrar"
-                 : "entre com a sua conta (abre o navegador)");
-            certificates.Action.Text = enableUrl.Length > 0 ? "Liberar" : "Abrir a página";
-            if (!connected) Mark(certificates, null, "depois de entrar");
-            else if (!https) Mark(certificates, false, "ative \"HTTPS Certificates\" na página");
-            else if (enableUrl.Length > 0 && !serving)
-                Mark(certificates, false, "libere o Serve na página e ligue de novo");
-            else Mark(certificates, true, serving ? "publicado só na sua rede Tailscale"
-                                                  : "certificados ativados");
-            var peer = Api.Text(answer, "phone");
-            Mark(device, connected ? (bool?)(peer != "none") : null,
-                 !connected ? "depois de entrar"
-                 : peer == "online" ? "aparelho conectado à sua rede"
-                 : peer == "offline" ? "aparelho na sua rede, mas desligado agora"
-                 : "instale no aparelho e entre com a mesma conta");
-        }
-        else foreach (var row in new[] { account, certificates, device }) Hide(row);
 
         bool homeReady = secure.Count > 0 && firewallOn;
-        bool awayReady = away && connected && https && !funnel;
-        var open = new List<string>();
-        if (listening.Count > 0) open.Add("rede de casa");
-        if (running && away && serving) open.Add("fora de casa");
-        published = open.Count > 0;
-        if (published) Say(stateLine, "●  Ligado: " + string.Join(" e ", open), Theme.Success);
+        published = listening.Count > 0;
+        if (published) Say(stateLine, "●  Ligado na rede de casa", Theme.Success);
         else if (running) Say(stateLine, "●  Ligado, mas nenhuma entrada aberta", Theme.Accent);
         else Say(stateLine, "●  Desligado", Theme.Muted);
-        if (away && funnel)
-            Say(messageLine, "Há um Tailscale Funnel ligado (acesso pela internet). Desligue-o "
-                             + "antes.", Theme.Error);
-        else if (messageLine.Tag == null)
+        if (messageLine.Tag == null)
             Say(messageLine, published
                 ? "Quem tiver o link e souber a senha controla este PC. Não o compartilhe."
-                : hasPassword && (homeReady || awayReady) ? "Clique em Ligar quando quiser usar."
+                : hasPassword && homeReady ? "Clique em Ligar quando quiser usar."
                 : "Complete os passos acima para poder ligar.", Theme.Muted);
         toggle.Text = running ? "Desligar" : "Ligar";
-        toggle.Visible = running || (hasPassword && (homeReady || awayReady));
+        toggle.Visible = running || (hasPassword && homeReady);
         showQr.Visible = published;
         revoke.Visible = hasPassword;
         autostart.Visible = hasPassword || autostart.Checked;
@@ -1683,13 +1634,11 @@ class CallForm : NyxDialog
         while (busy) await Task.Delay(100);
         busy = true;
         SetBusy(true);
-        outside.Enabled = false;
         Say(messageLine, waiting, Theme.Accent);
         var answer = await Api.Call(Root, command, null);
         busy = false;
         if (IsDisposed) return answer;
         SetBusy(false);
-        outside.Enabled = true;
         messageLine.Tag = null;
         if (Api.Failed(answer)) Keep(Api.Text(answer, "erro"), Theme.Error);
         timer.Start();
@@ -1702,16 +1651,12 @@ class CallForm : NyxDialog
         messageLine.Tag = "keep";
     }
 
-    // What call-start and call-outside answer.
+    // What call-start answers.
     void Report(Dictionary<string, object> answer)
     {
         if (Api.Failed(answer)) return;
-        enableUrl = Api.Text(answer, "enable_url");
         var problem = Api.Text(answer, "problem");
-        if (enableUrl.Length > 0)
-            Keep("Falta liberar na sua conta Tailscale: clique em Liberar e ligue de novo.",
-                 Theme.Error);
-        else if (problem.Length > 0) Keep(problem, Theme.Error);
+        if (problem.Length > 0) Keep(problem, Theme.Error);
     }
 
     async void Toggle()
@@ -1755,33 +1700,6 @@ class CallForm : NyxDialog
         Check();
     }
 
-    async void SetOutside()
-    {
-        var answer = await Do(outside.Checked ? "Ativando o acesso de fora..."
-                              : "Desativando o acesso de fora...",
-                              "call-outside", outside.Checked ? "on" : "off");
-        if (IsDisposed) return;
-        enableUrl = "";
-        if (running) Report(answer);
-        Check();
-    }
-
-    async void Login()
-    {
-        var answer = await Do("Pedindo a página de entrada ao Tailscale...", "call-login");
-        if (IsDisposed) return;
-        var url = Api.Text(answer, "url");
-        if (url.StartsWith("https://"))
-        {
-            Telas.OpenUrl(url);
-            Keep("Termine o login no navegador. Esta janela confere sozinha.", Theme.Accent);
-        }
-        else if (!Api.Failed(answer))
-            Keep("Se nada mudar, clique no ícone do Tailscale perto do relógio e escolha "
-                 + "\"Log in\" ou \"Connect\".", Theme.Accent);
-        Check();
-    }
-
     void OpenPassword()
     {
         timer.Stop();
@@ -1817,9 +1735,8 @@ class CallQrForm : NyxDialog
     readonly PictureBox picture;
     readonly TextBox link;
     readonly Label note;
-    readonly Button copy, other;
-    Dictionary<string, object> home, away;
-    bool showingHome;
+    readonly Button copy;
+    Dictionary<string, object> home;
 
     public CallQrForm(string root)
         : base(root, "QR code da Nyx", "QR code e link",
@@ -1829,9 +1746,6 @@ class CallQrForm : NyxDialog
         picture = new PictureBox { Bounds = new Rectangle(0, 92, 270, 270), BackColor = Color.White,
                                    SizeMode = PictureBoxSizeMode.CenterImage, Visible = false };
         note = Theme.Label("Gerando o código...", 286, 92, 289, 290, Theme.Accent);
-        other = Theme.Button("", 0, 372, 270);
-        other.Visible = false;
-        other.Click += delegate { Present(!showingHome); };
         link = Theme.Input(0, 424, 440);
         link.ReadOnly = true;
         link.UseSystemPasswordChar = true;          // copied, not read over your shoulder
@@ -1842,7 +1756,7 @@ class CallQrForm : NyxDialog
             try { Clipboard.SetText(link.Text); copy.Text = "✓ Copiado"; }
             catch (Exception error) { Alert(error.Message, true); }
         };
-        Page.Controls.AddRange(new Control[] { picture, note, other, link, copy });
+        Page.Controls.AddRange(new Control[] { picture, note, link, copy });
         Shown += delegate { Fetch(); };
         Finish();
     }
@@ -1854,33 +1768,232 @@ class CallQrForm : NyxDialog
         if (Api.Failed(answer)) { Say(note, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
         object value;
         home = answer.TryGetValue("home", out value) ? value as Dictionary<string, object> : null;
-        away = answer.TryGetValue("outside", out value) ? value as Dictionary<string, object> : null;
-        if (home == null && away == null) return;
-        other.Visible = home != null && away != null;
-        Present(home != null);
+        if (home == null) return;
+        Present();
     }
 
-    void Present(bool atHome)
+    void Present()
     {
-        showingHome = atHome;
-        var entry = atHome ? home : away;
+        var entry = home;
         var rows = new List<string>();
         foreach (var row in (IEnumerable)entry["qr"]) rows.Add((string)row);
         picture.Image = QrForm.Draw(rows.ToArray(), picture.Width);
         picture.Visible = copy.Visible = true;
         link.Text = Api.Text(entry, "link");
         copy.Text = "Copiar link";
-        other.Text = atHome ? "Ver o de fora de casa" : "Ver o da rede de casa";
         var print = Api.Text(entry, "fingerprint");
-        Say(note, atHome
-            ? "REDE DE CASA\r\nO aparelho precisa estar no mesmo Wi-Fi ou rede do PC.\r\n\r\n"
+        Say(note, "REDE DE CASA\r\nO aparelho precisa estar no mesmo Wi-Fi ou rede do PC.\r\n\r\n"
               + "Na primeira vez o navegador avisa que a conexão não é particular, porque o "
               + "certificado foi criado por este PC. Toque em \"Avançado\" e em continuar (no "
               + "iPhone: \"Mostrar detalhes\" e \"visitar este site\")."
               + (print.Length > 29 ? "\r\n\r\nImpressão digital (SHA-256) começa com:\r\n"
                                      + print.Substring(0, 29) : "")
-              + "\r\n\r\nSe o IP do PC mudar, leia o QR code de novo."
-            : "FORA DE CASA\r\nLigue o Tailscale no aparelho antes de abrir.",
+              + "\r\n\r\nSe o IP do PC mudar, leia o QR code de novo.",
             Theme.Text);
     }
 }
+
+// ---------- Stremio: films and series by voice (assistente/stremio.py) ----------
+
+// Status of Stremio and of the phone page, the QR code that opens the page on the phone and
+// the steps to pin it to the home screen. The Nyx opens this window in phone mode.
+class StremioForm : NyxDialog
+{
+    readonly Label appLine, serverLine, phoneLine, currentLine, qrNote;
+    readonly PictureBox picture;
+    readonly Timer timer;
+    bool asking, haveQr;
+
+    public StremioForm(string root)
+        : base(root, "Stremio da Nyx", "Stremio",
+               "Peça por voz: \"veja se tem o filme Jogos Vorazes\". Para assistir no celular, "
+               + "diga \"quero ver no celular\".")
+    {
+        var card = new Panel { Bounds = new Rectangle(0, 88, 575, 116), BackColor = Theme.Panel };
+        appLine = Theme.Label("●  Conferindo...", 12, 8, 550, 24, Theme.Muted);
+        serverLine = Theme.Label("", 12, 32, 550, 24, Theme.Muted);
+        phoneLine = Theme.Label("", 12, 56, 550, 24, Theme.Muted);
+        currentLine = Theme.Label("", 12, 82, 550, 24, Theme.Muted);
+        card.Controls.AddRange(new Control[] { appLine, serverLine, phoneLine, currentLine });
+        Page.Controls.Add(card);
+
+        var refresh = Lockable(Theme.Button("Atualizar", 0, 212, 110));
+        refresh.Click += delegate { Check(); };
+        var open = Lockable(Theme.Button("Abrir o Stremio", 118, 212, 160));
+        open.Click += delegate { Run("stremio-open", "Abrindo o Stremio..."); };
+        var phone = Lockable(Theme.Button("Ligar a página do celular", 286, 212, 230));
+        phone.Click += delegate { Run("stremio-phone", "Ligando a página do celular..."); };
+        Page.Controls.AddRange(new Control[] { refresh, open, phone });
+
+        picture = new PictureBox { Bounds = new Rectangle(0, 254, 210, 210), BackColor = Color.White,
+                                   SizeMode = PictureBoxSizeMode.CenterImage, Visible = false };
+        qrNote = Theme.Label("", 0, 254, 210, 210, Theme.Muted);
+        var steps = Theme.Label(
+            "No celular (só na primeira vez):\r\n"
+            + "1. Conecte o celular no mesmo Wi-Fi do PC.\r\n"
+            + "2. Leia o QR code com a câmera e abra no Chrome.\r\n"
+            + "3. No Chrome: ⋮ > Adicionar à tela inicial.\r\n"
+            + "4. Configurações > Apps: Chrome sem restrição de bateria.\r\n"
+            + "5. Tenha o VLC instalado: o botão \"Abrir no VLC\" usa ele.\r\n\r\n"
+            + "Se o IP do PC mudar, leia o QR code de novo e refaça o atalho.\r\n"
+            + "O vídeo só toca com o Stremio do PC aberto. O QR code é a chave de acesso: "
+            + "não compartilhe nem fotografe.",
+            222, 254, 353, 216, Theme.Text);
+        Page.Controls.AddRange(new Control[] { picture, qrNote, steps });
+
+        timer = new Timer { Interval = 5000 };
+        timer.Tick += delegate { if (!asking) Check(); };
+        Shown += delegate { Check(); timer.Start(); };
+        FormClosed += delegate { timer.Dispose(); };
+        Finish();
+    }
+
+    static void Mark(Label label, bool on, string yes, string no)
+    {
+        Say(label, (on ? "✓  " : "✗  ") + (on ? yes : no), on ? Theme.Success : Theme.Error);
+    }
+
+    async void Check()
+    {
+        asking = true;
+        // The QR code is drawn once; later checks only ask for the status (finding the IP is slow).
+        var answer = await Api.Call(Root, haveQr ? new[] { "stremio-status", "brief" }
+                                                 : new[] { "stremio-status" }, null);
+        asking = false;
+        if (IsDisposed) return;
+        if (Api.Failed(answer))
+        {
+            Say(appLine, "✗  " + Api.Text(answer, "erro"), Theme.Error);
+            return;
+        }
+        bool app = Api.Flag(answer, "app"), web = Api.Flag(answer, "web");
+        Mark(appLine, app || web, app ? "Stremio aberto (app do PC)" : "Stremio Web aberto (Edge)",
+             "Stremio fechado: clique em Abrir o Stremio");
+        Mark(serverLine, Api.Flag(answer, "server"), "Servidor de vídeo ligado (porta 11470)",
+             "Servidor de vídeo desligado: abra o Stremio");
+        Mark(phoneLine, Api.Flag(answer, "phone"), "Página do celular ligada (porta 8787)",
+             "Página do celular desligada");
+        var current = Api.Text(answer, "current");
+        Say(currentLine, current.Length > 0 ? "No celular agora: " + current
+                                            : "Nada escolhido para o celular ainda.", Theme.Muted);
+        var rows = new List<string>();
+        object value;
+        if (answer.TryGetValue("qr", out value) && value is IEnumerable)
+            foreach (var row in (IEnumerable)value) rows.Add((string)row);
+        if (haveQr) return;
+        if (rows.Count > 0)
+        {
+            haveQr = true;
+            if (picture.Image == null) picture.Image = QrForm.Draw(rows.ToArray(), picture.Width);
+            picture.Visible = true;
+            qrNote.Visible = false;
+        }
+        else
+        {
+            picture.Visible = false;
+            qrNote.Visible = true;
+            Say(qrNote, "Sem QR code: falta o config.json da página do celular. Ligue a página "
+                        + "uma vez.", Theme.Muted);
+        }
+    }
+
+    async void Run(string command, string message)
+    {
+        SetBusy(true);
+        Say(appLine, message, Theme.Accent);
+        var answer = await Api.Call(Root, new[] { command }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) Alert(Api.Text(answer, "erro"), true);
+        Check();
+    }
+}
+
+// ---------- icons: service logos (assets\icons, see CREDITS.md) and Windows glyphs ----------
+
+static class Icons
+{
+    // Tile behind the Nyx's own items (assistant, password, folder...).
+    public static readonly Color Tint = Color.FromArgb(38, 48, 74);
+
+    // Brand colors from Simple Icons; near-black brands get a tone that shows on the dark theme.
+    static readonly Dictionary<string, Color> Brands = new Dictionary<string, Color>
+    {
+        { "whatsapp", Color.FromArgb(0x25, 0xD3, 0x66) },
+        { "messenger", Color.FromArgb(0x08, 0x66, 0xFF) },
+        { "gmail", Color.FromArgb(0xEA, 0x43, 0x35) },
+        { "android", Color.FromArgb(0x3D, 0xDC, 0x84) },
+        { "stremio", Color.FromArgb(0x68, 0x5C, 0xEE) },
+        { "steam", Color.FromArgb(0x17, 0x1A, 0x21) },
+        { "claude", Color.FromArgb(0xD9, 0x77, 0x57) },
+        { "modelcontextprotocol", Color.FromArgb(0x0B, 0x0B, 0x0B) },
+    };
+
+    static GraphicsPath Rounded(RectangleF box, float radius)
+    {
+        var path = new GraphicsPath();
+        float d = radius * 2;
+        path.AddArc(box.X, box.Y, d, d, 180, 90);
+        path.AddArc(box.Right - d, box.Y, d, d, 270, 90);
+        path.AddArc(box.Right - d, box.Bottom - d, d, d, 0, 90);
+        path.AddArc(box.X, box.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    // Drawn at twice the size so it stays sharp when Windows scales the window.
+    static Bitmap Tile(int size, Color back, out Graphics g)
+    {
+        int px = size * 2;
+        var image = new Bitmap(px, px);
+        g = Graphics.FromImage(image);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.Clear(Color.Transparent);
+        if (back.A > 0)
+            using (var brush = new SolidBrush(back))
+            using (var path = Rounded(new RectangleF(0, 0, px - 1, px - 1), px * 0.22f))
+                g.FillPath(brush, path);
+        return image;
+    }
+
+    // A glyph of the Segoe MDL2 Assets font (Windows 10 and 11) on a rounded tile.
+    public static Image Glyph(char glyph, int size, Color back, Color fore)
+    {
+        Graphics g;
+        var image = Tile(size, back, out g);
+        using (g)
+        using (var font = new Font("Segoe MDL2 Assets", size * 2 * (back.A > 0 ? 0.48f : 0.8f),
+                                   GraphicsUnit.Pixel))
+        using (var brush = new SolidBrush(fore))
+        using (var format = new StringFormat { Alignment = StringAlignment.Center,
+                                               LineAlignment = StringAlignment.Center })
+            g.DrawString(glyph.ToString(), font, brush, new RectangleF(0, 0, size * 2, size * 2),
+                         format);
+        if (back.A > 0) return image;
+        var small = new Bitmap(image, size, size);   // menu icons: real size, no scaling
+        image.Dispose();
+        return small;
+    }
+
+    // The white logo of a service on a tile of its brand color; a generic glyph if missing.
+    public static Image Brand(string name, int size)
+    {
+        Color color;
+        var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("icon-" + name + ".png");
+        if (stream == null || !Brands.TryGetValue(name, out color))
+            return Glyph('\uE71B', size, Tint, Theme.Accent);
+        Graphics g;
+        var image = Tile(size, color, out g);
+        using (g)
+        using (stream)
+        using (var logo = Image.FromStream(stream))
+        {
+            float inner = size * 2 * 0.6f, at = size * 2 * 0.2f;
+            g.DrawImage(logo, at, at, inner, inner);
+        }
+        return image;
+    }
+}
+

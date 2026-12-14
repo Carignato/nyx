@@ -22,6 +22,10 @@ runs commands on your machine.
 - Listens for the wake phrase offline (Vosk) and transcribes speech on your own PC (Whisper).
 - Asks for a spoken password on every call (optional, recommended).
 - Runs PowerShell commands and controls Chrome and Steam.
+- Optional: finds films and series in Stremio by voice and sends them to your phone
+  (needs the separate `stremio-web` helper folder).
+- Text chat too, on the PC or on the phone over your home network, with the same password
+  and rules.
 - Asks for "confirmo" ("I confirm") before deleting or sending.
 - Shows a **face** on the screen (the jaguar from the logo) that sleeps, wakes up, listens,
   thinks and talks along with it.
@@ -81,15 +85,11 @@ and **visit this website**). Pick **Olá** (Portuguese) or **Hi** (English), tap
 allow the microphone and say your spoken password. If the PC's address changes, scan the QR code
 again. **Desligar** turns it off and offers to remove the firewall rule.
 
-**Away from home (optional).** Check **Também fora de casa** to also use your
-[Tailscale](https://tailscale.com) network: Tailscale on both devices, signed in to the same
-account, with **HTTPS Certificates** and **Serve** enabled. The window checks these too.
-
 **Ligar sozinho junto com o Windows** keeps it on after a restart (off by default).
 `start-call.cmd` and `stop-call.cmd` in the `assistente` folder do the same from a terminal.
 
 The link holds the pairing key: do not share it. **Gerar link novo** replaces it. Nothing is opened
-to the internet (no port forwarding, no `tailscale funnel`). One conversation at a time, with the
+to the internet (no port forwarding). One conversation at a time, with the
 usual password and "confirm" rules. Anything that opens a window on the PC (such as the Claude Code
 agent) still has to be answered on the PC. A long silence ends the conversation.
 

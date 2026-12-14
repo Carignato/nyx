@@ -40,6 +40,8 @@ import english
 import game_mode
 import password
 import steam
+from stremio import Stremio
+import stremio as stremio_tool
 import state
 import timings
 import web
@@ -639,6 +641,12 @@ class Voz:
         return None
 
     async def preparar(self):
+        """Loads the voices once: the preload (before the wake call) and the call share it."""
+        if getattr(self, "_preparo", None) is None:
+            self._preparo = asyncio.ensure_future(self._preparar())
+        await asyncio.shield(self._preparo)
+
+    async def _preparar(self):
         PASTA_FRASES.mkdir(exist_ok=True)
         if not vozes.disponivel():
             logging.warning("Vozes locais ausentes: baixando")
@@ -850,7 +858,7 @@ class Interruptor:
 
 # Files holding passwords or sessions: no tool may read, change or send them.
 PROTECTED_FILES = ("password.json", "gmail.json", "messengers/profiles", "call_token", "call_key",
-                   "call-link")
+                   "call-link", "chat_secret", "chat-window")
 
 
 def touches_protected_file(tool_input):
@@ -958,6 +966,7 @@ def atividade_de(ferramenta, dados):
                  "mcp__steam__steam": "usando a Steam",
                  "mcp__web__web": "consultando a internet",
                  "mcp__celular__celular": "mexendo no celular",
+                 "mcp__stremio__stremio": "procurando no Stremio",
                  }.get(ferramenta, "usando uma ferramenta")
     return frase[:120].rstrip(". ")
 
@@ -1426,6 +1435,7 @@ class Conversa:
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
         self.navegador = Navegador()
         self.celular = Celular()
+        self.stremio = Stremio()
         if CONHECER:
             # Interview: no terminal, browser or files; only the note-taking tool.
             return ClaudeAgentOptions(
@@ -1444,6 +1454,8 @@ class Conversa:
                 include_partial_messages=True,
             )
         extras, self.confirmar, _ = connectors.carregar()
+        if stremio_tool.disponivel():
+            extras["stremio"] = self.stremio.servidor()
         mensagens = self.mensagens.servidor()
         if mensagens:
             extras["mensagens"] = mensagens
@@ -1496,6 +1508,7 @@ class Conversa:
             await asyncio.sleep(0.05)
         self.voz.calar()
         self.navegador.parar()
+        self.stremio.parar()
         self.mensagens.parar()
         self.email.stop()
         if self.terminal.trava.locked():
@@ -1643,6 +1656,28 @@ class Conversa:
         return ("[Informação automática: o histórico desta conversa foi compactado. Anotações "
                 "do que veio antes, para continuar sem perder o fio (não comente sobre elas):\n"
                 + fio + "]\n")
+
+    async def sessao_inicial(self):
+        """The session opened before the wake call, when still good; else a new one."""
+        preparo, self.preparo = getattr(self, "preparo", None), None
+        if preparo:
+            cliente = await preparo.cliente()
+            if cliente:
+                self.reusou_sessao = True
+                return cliente
+        return await self._nova_sessao()
+
+    async def avisar_pronta(self, vozes):
+        """nyx.log: time from the wake call until the Claude session and the voices are ready."""
+        gatilho = getattr(self, "gatilho", None)
+        if not gatilho:
+            return
+        try:
+            await vozes
+        except Exception:
+            return
+        registrar_no_nyx_log(f"Pronta para ouvir {time.time() - gatilho:.1f} s após o gatilho "
+                             f"(sessão pré-aberta: {'sim' if getattr(self, 'reusou_sessao', False) else 'não'})")
 
     async def _nova_sessao(self):
         from claude_agent_sdk import ClaudeSDKClient
@@ -1881,7 +1916,8 @@ class Conversa:
                                       else depois_do_whisper(self.terminal.executar("$null")))
         aquecer_mensagens = asyncio.create_task(asyncio.sleep(0) if CONHECER
                                                 else depois_do_whisper(self.mensagens.aquecer()))
-        cliente = await self._nova_sessao()
+        cliente = await self.sessao_inicial()
+        asyncio.create_task(self.avisar_pronta(preparo))
         try:
             await saudacao
             await asyncio.sleep(0.3)
@@ -1999,15 +2035,115 @@ def precarregar():
     modelo_vosk()
 
 
-async def principal(saudar=None, language="pt"):
-    voz = Voz()
+DADOS = Path(os.environ.get("LOCALAPPDATA", "")) / "Nyx"
+# Files in DADOS that change all the time and do not go into the session.
+FORA_DA_MARCA = {"state.txt", "command.txt", "face.ini"}
+
+
+def marca_dos_dados():
+    """What the session options are built from (rules, profile, connectors, accounts). A change
+    after the preload means the pre-opened session is stale."""
+    itens = []
+    for pasta, padrao in ((DADOS, "*"), (DADOS / "messengers" / "profiles", "*.connected"),
+                          (PASTA, "*.md"), (PASTA / "persona", "*.md")):
+        try:
+            for arquivo in pasta.glob(padrao):
+                if arquivo.is_file() and arquivo.name not in FORA_DA_MARCA \
+                        and arquivo.suffix != ".log":
+                    itens.append((str(arquivo), arquivo.stat().st_mtime_ns))
+        except OSError:
+            pass
+    return sorted(itens)
+
+
+def sessao_viva(cliente):
+    processo = getattr(getattr(cliente, "_transport", None), "_process", None)
+    return processo is None or getattr(processo, "returncode", None) is None
+
+
+def registrar_no_nyx_log(texto):
+    """One line in nyx.log (nyx.py opens it in append mode, so both processes can write)."""
+    agora = datetime.now()
+    try:
+        with (PASTA / "nyx.log").open("a", encoding="utf-8") as log:
+            log.write(f"{agora:%Y-%m-%d %H:%M:%S},{agora.microsecond // 1000:03d} {texto}\n")
+    except OSError:
+        pass
+
+
+class Preparo:
+    """Before the wake call (conversation.py --espera): loads the Kokoro voices and opens the
+    Claude session with the tools, so the call only reuses them. Anything that failed or went
+    stale is redone at the call, as before."""
+
+    def __init__(self):
+        self.voz = Voz()
+        self.conversa = Conversa(self.voz, None, None, None)   # microphone and Whisper come at the call
+        self.marca = marca_dos_dados()
+        self.vozes = asyncio.create_task(self.voz.preparar())
+        self.sessao = asyncio.create_task(self.conversa._nova_sessao())
+        self.vozes.add_done_callback(lambda t: t.cancelled() or not t.exception() or logging.warning(
+            "Pré-carga das vozes falhou: %r", t.exception()))
+
+    async def cliente(self):
+        try:
+            cliente = await self.sessao          # still connecting: waiting beats starting over
+        except Exception as erro:
+            logging.warning("Sessão pré-aberta falhou: %r", erro)
+            return None
+        if marca_dos_dados() == self.marca and sessao_viva(cliente):
+            return cliente
+        logging.info("Sessão pré-aberta descartada (dados mudaram ou o processo caiu)")
+        try:
+            await asyncio.wait_for(cliente.disconnect(), 5)
+        except Exception:
+            pass
+        return None
+
+    async def fechar(self):
+        """nyx.py closed without a call: ends the Claude process cleanly."""
+        try:
+            cliente = await asyncio.wait_for(self.sessao, 30)
+            await asyncio.wait_for(cliente.disconnect(), 5)
+        except Exception:
+            pass
+
+
+async def esperar_chamado():
+    """--espera: preloads, then waits for "ir <language> [time]" from nyx.py."""
+    preparo = Preparo()
+    ordem = (await asyncio.to_thread(sys.stdin.readline)).split()
+    if ordem[:1] != ["ir"]:
+        await preparo.fechar()
+        return None
+    language = ordem[1] if len(ordem) > 1 else "pt"
+    try:
+        gatilho = float(ordem[2]) if len(ordem) > 2 else None
+    except ValueError:
+        gatilho = None
+    import sounddevice
+    sounddevice._terminate()      # rereads the devices: they may have changed while waiting
+    sounddevice._initialize()
+    timings.ativo = True
+    marcar("conversa")
+    return await principal(sys.stdin.readline, language, preparo, gatilho)
+
+
+async def principal(saudar=None, language="pt", preparo=None, gatilho=None):
+    voz = preparo.voz if preparo else Voz()
     try:
         mic = Microfone()
         transcritor = Transcritor()
         mic.parcial = transcritor.adiantar
         mic.idioma = lambda: transcritor.idioma
         interruptor = Interruptor(mic, transcritor, voz)
-        conversa = Conversa(voz, mic, transcritor, interruptor)
+        if preparo:
+            conversa = preparo.conversa
+            conversa.mic, conversa.transcritor, conversa.interruptor = mic, transcritor, interruptor
+            conversa.preparo = preparo
+        else:
+            conversa = Conversa(voz, mic, transcritor, interruptor)
+        conversa.gatilho = gatilho
         conversa.saudar = saudar
         conversa.start_language(language)
         await conversa.rodar()
@@ -2022,6 +2158,8 @@ async def principal(saudar=None, language="pt"):
 if __name__ == "__main__":
     saudar = None
     language = "pt"                   # "en" when the wake call was "Hi Nyx"
+    logging.basicConfig(filename=PASTA / "conversation.log", filemode="w", level=logging.INFO,
+                        encoding="utf-8", format="%(asctime)s %(message)s")
     if "--espera" in sys.argv:        # opened by nyx.py before the wake call
         precarregar()
         try:                          # installations from before "Hi Nyx" lack these two files
@@ -2030,20 +2168,14 @@ if __name__ == "__main__":
                 configure.write_english_greetings(only_missing=True)
         except Exception as error:
             print("English greetings not written:", error, file=sys.stderr)
-        order = sys.stdin.readline().split()
-        if order[:1] != ["ir"]:
+        pausar = asyncio.run(esperar_chamado())
+        if pausar is None:
             sys.exit(0)               # nyx.py closed
-        language = order[1] if len(order) > 1 else "pt"
-        saudar = sys.stdin.readline   # comes back when it finishes greeting
-        import sounddevice
-        sounddevice._terminate()      # rereads the devices: they may have changed while waiting
-        sounddevice._initialize()
+        sys.exit(SAIDA_PAUSA if pausar else 0)
     if CONHECER:                      # opened by the "Faça a Nyx te conhecer" button
         precarregar()
         saudar = lambda: None         # without the wake-call greeting: the interview opens by speaking
     timings.ativo = True
     marcar("conversa")
-    logging.basicConfig(filename=PASTA / "conversation.log", filemode="w", level=logging.INFO,
-                        encoding="utf-8", format="%(asctime)s %(message)s")
     if asyncio.run(principal(saudar, language)):
         sys.exit(SAIDA_PAUSA)

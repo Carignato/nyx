@@ -27,9 +27,12 @@ $tema = Join-Path $PSScriptRoot 'Theme.cs'
 $telas = Join-Path $PSScriptRoot 'Screens.cs'
 
 # Control panel first: the installer carries it and copies it next to the project.
+# Service logos (assets\icons, see CREDITS.md) go in as "icon-<name>.png" resources.
+$icones = Get-ChildItem (Join-Path $raiz 'assets\icons\*.png') |
+    ForEach-Object { "/resource:$($_.FullName),icon-$($_.Name)" }
 $painel = Join-Path $dist 'Nyx-Panel.exe'
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
-    "/out:$painel" "/win32icon:$icone" "/resource:$logo,logo.png" `
+    "/out:$painel" "/win32icon:$icone" "/resource:$logo,logo.png" @icones `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     /reference:System.Management.dll /reference:System.Web.Extensions.dll `
     (Join-Path $PSScriptRoot 'Panel.cs') $tema $telas

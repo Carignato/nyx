@@ -7,7 +7,6 @@ import ipaddress
 import json
 import os
 import ssl
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -51,14 +50,14 @@ async def main():
           token in call_server.TOKEN_FILE.read_text(encoding="utf-8"), False)
 
     has_password = [True]
-    server = call_server.Server(token, ["https://pc.example.ts.net"], make_call=FakeCall,
+    server = call_server.Server(token, ["https://pc.example.local"], make_call=FakeCall,
                                 has_password=lambda: has_password[0])
     runner = web.AppRunner(server.application())
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
     url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
-    good = {"Origin": "https://pc.example.ts.net", "Authorization": f"Bearer {token}"}
+    good = {"Origin": "https://pc.example.local", "Authorization": f"Bearer {token}"}
     offer = {"sdp": "x", "language": "en"}
     async with aiohttp.ClientSession() as session:
         async def status(path, headers, body=offer):
@@ -78,7 +77,6 @@ async def main():
         check("other origin", await status("/offer", {**good, "Origin": "https://evil.example"}), 403)
         check("other host (DNS rebinding)", await status(
             "/offer", {**good, "Host": "evil.example"}), 403)
-        check("funnel refused", await status("/offer", {**good, "Tailscale-Funnel-Request": "?1"}), 403)
         check("bad request", await status("/offer", good, {}), 400)
         has_password[0] = False
         check("no spoken password", await status("/offer", good), 428)
@@ -88,8 +86,8 @@ async def main():
         check("only one call", await status("/offer", good), 409)
         local = {"Authorization": good["Authorization"]}
         check("shutdown without token", await status("/shutdown", {}), 403)
-        check("shutdown through tailscale", await status(
-            "/shutdown", {**local, "X-Forwarded-For": "100.64.0.1"}), 403)
+        check("shutdown through a proxy", await status(
+            "/shutdown", {**local, "X-Forwarded-For": "10.0.0.9"}), 403)
         check("shutdown from a page", await status("/shutdown", good), 403)
         check("shutdown on this PC", await status("/shutdown", local), 200)
     await runner.cleanup()
@@ -109,10 +107,6 @@ async def main():
         "mcp__ps__powershell", {"command": "notepad call_server.py"}), "programa")
     # An early transcription decides the pause; this crashed when the argument hid the module.
     check("pause of a transcribed sentence", conversation.pause_blocks("que horas são?", False, 1.8) > 0, True)
-
-    serve = {"Web": {"pc.ts.net:443": {"Handlers": {"/": {"Proxy": call_server.LOCAL}}}}}
-    check("our serve entry", call_server.port_443_target(serve), call_server.LOCAL)
-    check("no serve entry", call_server.port_443_target({}), "")
 
 
 async def check_home_network():
@@ -164,60 +158,23 @@ async def check_home_network():
 
 
 def check_setup():
-    """The panel screen's checks and buttons, with a fake Tailscale and no real server."""
+    """The panel screen's checks and buttons, with no real server. Home network only."""
     server_up = [False]
-    state = {"data": {}, "serve": {}, "commands": []}
-    installed = ["tailscale.exe"]
-
-    def tailscale(*arguments, timeout=30):
-        state["commands"].append(arguments)
-        if arguments[0] == "status":
-            out = json.dumps(state["data"])
-        elif arguments[:2] == ("serve", "status"):
-            out = json.dumps(state["serve"])
-        elif arguments[:2] == ("serve", "--bg"):
-            if state.get("serve_disabled"):
-                raise subprocess.TimeoutExpired("tailscale", timeout, output=
-                    "Serve is not enabled on your tailnet.\nTo enable, visit:\n\n"
-                    "  https://login.tailscale.com/f/serve?node=abc\n")
-            state["serve"], out = {"Web": {"pc.ts.net:443": {"Handlers": {"/": {
-                "Proxy": call_server.LOCAL}}}}}, ""
-        else:
-            state["serve"], out = {}, ""
-        return subprocess.CompletedProcess(arguments, 0, out, "")
-
     with_password = [False]
     home = {"addresses": ["192.168.1.10"], "private": [], "firewall": False, "ready": {}}
     call_server.lan_state = lambda: dict(home)
-    call_server.server_status = lambda: ({"lan": list(home["ready"]),
-                                          "outside": call_server.outside_enabled()}
-                                         if server_up[0] else None)
-    call_server.tailscale = tailscale
-    call_server.tailscale_program = lambda: installed[0]
+    call_server.server_status = lambda: {"lan": list(home["ready"])} if server_up[0] else None
     call_server.password.configurada = lambda: with_password[0]
     call_server.running = lambda: server_up[0]
     call_server.spawn_server = lambda: server_up.__setitem__(0, True) or True
     call_server.shutdown_server = lambda: server_up.__setitem__(0, False) or True
 
-    installed[0] = None
-    check("not installed", call_server.setup_status()["installed"], False)
-    installed[0] = "tailscale.exe"
-    state["data"] = {"BackendState": "NeedsLogin", "AuthURL": "https://login.tailscale.com/a/xyz"}
-    check("not signed in", call_server.setup_status()["connected"], False)
-    started, real_popen = [], subprocess.Popen
-    subprocess.Popen = lambda *a, **k: started.append(a)
-    check("sign-in page is the one reported", call_server.login_url(),
-          "https://login.tailscale.com/a/xyz")
-    subprocess.Popen = real_popen
-    check("no second login when a page is pending", started, [])
-    state["data"] = {"BackendState": "Running", "CertDomains": ["pc.ts.net"],
-                     "Self": {"DNSName": "pc.ts.net.", "TailscaleIPs": ["100.64.0.2"]},
-                     "Peer": {"a": {"OS": "android", "Online": True}}}
     found = call_server.setup_status()
-    check("signed in with HTTPS and phone", (found["connected"], found["https"], found["phone"],
-                                             found["pc"]), (True, True, "online", "pc.ts.net"))
+    check("status: home network fields only", sorted(found), sorted(
+        ["lan_addresses", "lan_private", "firewall", "program", "port", "listening",
+         "password", "running"]))
     result = call_server.turn_on()
-    check("no password: stays off", (result["on"], server_up[0], state["serve"]), (False, False, {}))
+    check("no password: stays off", (result["on"], server_up[0]), (False, False))
     with_password[0] = True
     result = call_server.turn_on()
     check("public network: stays off", (result["on"], result["problem"], server_up[0]),
@@ -225,31 +182,21 @@ def check_setup():
     home["private"] = ["192.168.1.10"]
     check("no firewall rule: stays off", call_server.turn_on()["problem"], call_server.NO_FIREWALL)
     home.update(firewall=True, ready={"192.168.1.10": None})
-    check("home network without Tailscale", (call_server.turn_on()["on"], state["serve"]), (True, {}))
+    token = call_server.load_token()
+    call_server.CONFIG_FILE.write_text('{"outside": true}', encoding="utf-8")   # old setting
+    check("home network on", call_server.turn_on()["on"], True)
+    check("old away-from-home setting removed, pairing kept",
+          (call_server.CONFIG_FILE.exists(), call_server.load_token()), (False, token))
     found = call_server.pairing()
     first = found["home"]["link"]
-    check("home link", first, f"https://192.168.1.10:{call_server.LAN_PORT}/#"
-          + call_server.load_token())
-    check("nothing outside unless asked", found["outside"], None)
+    check("home link", first, f"https://192.168.1.10:{call_server.LAN_PORT}/#" + token)
+    check("only the home link", sorted(found), ["home"])
     check("QR is square", len(found["home"]["qr"]), len(found["home"]["qr"][0]))
-    state["serve_disabled"] = True
-    result = call_server.set_outside(True)
-    check("serve disabled: its page, home still on", (result["on"], result["enable_url"]),
-          (True, "https://login.tailscale.com/f/serve?node=abc"))
-    state["serve_disabled"] = False
-    check("away from home on", call_server.set_outside(True)["problem"], "")
-    check("both links", call_server.pairing()["outside"]["link"],
-          "https://pc.ts.net/#" + call_server.load_token())
-    check("status has no token", call_server.load_token() in json.dumps(call_server.setup_status()),
-          False)
+    check("status has no token", token in json.dumps(call_server.setup_status()), False)
     check("revoke", (call_server.revoke(), server_up[0]), ("", True))
     check("new link after revoke", call_server.pairing()["home"]["link"] != first, True)
-    call_server.set_outside(False)
-    check("away from home off", (state["serve"], call_server.pairing()["outside"]), ({}, None))
     call_server.turn_off()
-    check("turns off", (server_up[0], state["serve"], call_server.pairing()), (False, {}, None))
-    check("never funnel", any("funnel" in part for command in state["commands"] for part in command),
-          False)
+    check("turns off", (server_up[0], call_server.pairing()), (False, None))
     check("tools cannot print the link", conversation.touches_protected_file(
         {"command": "python panel_api.py call-link"}), True)
     check("panel bridge asks", conversation.motivo_confirmacao(

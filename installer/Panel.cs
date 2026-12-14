@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Painel do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.8.2.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
 
 static class PanelProgram
 {
@@ -56,6 +56,10 @@ static class PanelProgram
             if (Telas.Open(null, wanted, root)) return 0;
         }
         var window = new ControlPanel(root);
+        // --secao <name>: opens on that section (inicio, conectores, conversa, seguranca, sistema).
+        int section = Array.IndexOf(args, "--secao");
+        if (section >= 0 && section + 1 < args.Length)
+            window.Select(ControlPanel.SectionIndex(args[section + 1]));
         int capture = Array.IndexOf(args, "--capturar");
         if (capture >= 0 && capture + 1 < args.Length)
         {
@@ -69,26 +73,43 @@ static class PanelProgram
 
 class ControlPanel : Form
 {
-    // A numbered step: button, what it does and its current state.
-    class Step
+    // A line of a section: icon, name, one short state line and one button.
+    class Row
     {
+        public Label State;
         public Button Button;
-        public Label Status;
     }
 
-    static readonly Dictionary<string, string> MessagingNames = new Dictionary<string, string>
+    // A connector card on the Conectores page.
+    class Tile
     {
-        { "whatsapp", "WhatsApp" }, { "teams", "Teams" }, { "facebook", "Facebook" },
+        public Panel Card;
+        public Label State;
+    }
+
+    static readonly string[][] MessagingNames =
+    {
+        new[] { "whatsapp", "WhatsApp", "whatsapp" },
+        new[] { "teams", "Teams", "" },
+        new[] { "facebook", "Messenger", "messenger" },
     };
+
+    static readonly string[] SectionNames = { "Início", "Conectores", "Conversa", "Segurança",
+                                              "Sistema" };
+    static readonly char[] SectionGlyphs = { '\uE80F', '\uE71B', '\uE8BD', '\uE72E', '\uE713' };
 
     readonly string root;
     readonly string assistantDir;
     readonly string dataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nyx");
-    Step account, password, messaging, phone, start;
+    readonly List<Panel> pages = new List<Panel>();
+    readonly List<Button> navButtons = new List<Button>();
+    readonly Dictionary<string, Tile> tiles = new Dictionary<string, Tile>();
+    readonly ToolTip tips = new ToolTip { AutoPopDelay = 15000 };
+    Row assistant, account, password;
+    Label wakeHint;
     CheckBox autostart;
     bool loadingAutostart;
-    Label hint;
     bool refreshing;
     DateTime lastRefresh = DateTime.MinValue;
 
@@ -98,74 +119,45 @@ class ControlPanel : Form
         assistantDir = Path.Combine(root, "assistente");
         SuspendLayout();
         Theme.ApplyWindow(this, "Painel do Nyx");
-
-        var sidebar = Theme.Sidebar();
         var name = Telas.AssistantName();
-        var title = Theme.Label(name, 20, 215, 180, 34, Theme.Text);
+
+        // Left: small logo, the name and the menu. Each item shows one page on the right.
+        var sidebar = new Panel { Bounds = new Rectangle(0, 0, 220, 560), BackColor = Theme.Panel };
+        var logo = new PictureBox { Bounds = new Rectangle(50, 18, 120, 120),
+                                    SizeMode = PictureBoxSizeMode.Zoom };
+        var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png");
+        if (resource != null) logo.Image = Image.FromStream(resource);
+        var title = Theme.Label(name, 20, 142, 180, 32, Theme.Text);
         title.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
         title.TextAlign = ContentAlignment.MiddleCenter;
-        hint = Theme.Label("", 20, 255, 180, 60, Theme.Muted);
-        hint.TextAlign = ContentAlignment.TopCenter;
-        var folder = Theme.Label(root, 14, 500, 192, 44, Theme.Muted);
-        folder.Font = new Font("Segoe UI", 7.5f);
-        sidebar.Controls.AddRange(new Control[] { title, hint, folder });
+        sidebar.Controls.AddRange(new Control[] { logo, title });
+        for (int i = 0; i < SectionNames.Length; i++)
+        {
+            int index = i;
+            var item = new Button
+            {
+                Text = "   " + SectionNames[i], Bounds = new Rectangle(0, 190 + i * 46, 220, 44),
+                FlatStyle = FlatStyle.Flat, BackColor = Theme.Panel, ForeColor = Theme.Text,
+                TextAlign = ContentAlignment.MiddleLeft, ImageAlign = ContentAlignment.MiddleLeft,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                Padding = new Padding(18, 0, 0, 0), Font = new Font("Segoe UI", 11f),
+                Image = Icons.Glyph(SectionGlyphs[i], 22, Color.Transparent, Theme.Muted),
+                UseVisualStyleBackColor = false, Cursor = Cursors.Hand,
+            };
+            item.FlatAppearance.BorderSize = 0;
+            item.FlatAppearance.MouseOverBackColor = Color.FromArgb(34, 44, 68);
+            item.Click += delegate { Select(index); };
+            navButtons.Add(item);
+            sidebar.Controls.Add(item);
+        }
         Controls.Add(sidebar);
 
-        var page = new Panel { Bounds = new Rectangle(248, 20, 590, 480) };
-        page.Controls.Add(Theme.Title("Painel do " + name, 0, 0, 590));
-        page.Controls.Add(Theme.Label("Faça os passos na ordem. Cada botão abre uma janela "
-                                      + "própria, e o estado se atualiza quando você volta "
-                                      + "para cá.", 0, 44, 580, 44, Theme.Muted));
-
-        account = AddStep(page, 92, "1. Entrar na conta", "Conecte o Claude Code à sua conta.",
-            delegate { Launch("cmd.exe", "/k claude", root); });
-        password = AddStep(page, 144, "2. Criar senha",
-            "Senha falada para ações sensíveis.",
-            delegate { Telas.Open(this, "senha", root); });
-        messaging = AddStep(page, 196, "3. Conectar mensagens",
-            "WhatsApp, Teams, Facebook e Gmail. Você faz o login.",
-            delegate { Telas.Open(this, "mensagens", root); });
-        phone = AddStep(page, 248, "4. Celular",
-            "A Nyx controla um Android pela rede (scrcpy).",
-            delegate { Telas.Open(this, "celular", root); });
-        start = AddStep(page, 300, "5. Iniciar agora", "Liga o assistente e fica esperando o "
-            + "chamado.", delegate { StartAssistant(); });
-
-        page.Controls.Add(new Label { Bounds = new Rectangle(0, 340, 575, 1),
-                                      BackColor = Color.FromArgb(48, 60, 88) });
-        var connectors = Theme.Button("Conectores", 0, 350, 140);
-        connectors.Click += delegate { Telas.Open(this, "conectores", root); };
-        var nameButton = Theme.Button("Tratamento", 147, 350, 140);
-        nameButton.Click += delegate { Telas.Open(this, "nome", root); };
-        var permissionsButton = Theme.Button("Permissões", 294, 350, 140);
-        permissionsButton.Click += delegate { Telas.Open(this, "permissoes", root); };
-        var folder2 = Theme.Button("Abrir a pasta", 441, 350, 134);
-        folder2.Click += delegate { Launch("explorer.exe", "\"" + root + "\"", null); };
-        var getToKnow = Theme.Button("Faça a Nyx te conhecer", 0, 390, 287);
-        var callButton = Theme.Button("Criar outro ponto de entrada", 294, 390, 281);
-        callButton.Click += delegate { Telas.Open(this, "call", root); };
-        var tips = new ToolTip();
-        tips.SetToolTip(getToKnow, "Opcional: ela pergunta sobre você por voz.");
-        tips.SetToolTip(callButton, "Converse com a Nyx por outro aparelho, pelo navegador.");
-        getToKnow.Click += delegate
-        {
-            bool ok;
-            var message = Telas.StartInterview(root, out ok);
-            MessageBox.Show(this, message, Text, MessageBoxButtons.OK,
-                            ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-        };
-        page.Controls.AddRange(new Control[] { getToKnow, callButton });
-        autostart = Theme.Check("Iniciar o Nyx junto com o Windows", 0, 432, 420);
-        autostart.CheckedChanged += delegate
-        {
-            if (loadingAutostart) return;
-            try { Telas.SetStartsWithWindows(root, autostart.Checked); }
-            catch (Exception error) { MessageBox.Show(this, error.Message, Text); }
-        };
-        page.Controls.AddRange(new Control[] { connectors, nameButton, permissionsButton, folder2, autostart });
-        page.Controls.Add(Theme.Label("Dica: digite \"nyx\" no menu Iniciar do Windows para abrir este painel.", 0, 460, 575, 36,
-            Theme.Muted));
-        Controls.Add(page);
+        BuildHome(name);
+        BuildConnectors();
+        BuildConversation();
+        BuildSecurity();
+        BuildSystem();
+        foreach (var page in pages) Controls.Add(page);
 
         var close = Theme.PrimaryButton("Fechar", 736, 508, 100);
         close.Click += delegate { Close(); };
@@ -174,51 +166,205 @@ class ControlPanel : Form
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
         ResumeLayout(false);
+        Select(0);
 
         // The user finishes each step in another window; refresh when they come back.
         Activated += delegate { RefreshSoon(); RefreshPhone(); };
-        Shown += delegate { RefreshSoon(); RefreshPhone(); };
+        Shown += delegate { RefreshSoon(); RefreshPhone(); RefreshStremio(); };
         var phoneTimer = new Timer { Interval = 15000 };
         phoneTimer.Tick += delegate { if (ActiveForm == this) RefreshPhone(); };
         phoneTimer.Start();
         FormClosed += delegate { phoneTimer.Dispose(); };
     }
 
-    protected override bool ShowWithoutActivation { get { return Telas.Testing; } }
-
-    protected override CreateParams CreateParams
+    // Shows one section (also used by --secao in tests).
+    public void Select(int index)
     {
-        get
+        if (index < 0 || index >= pages.Count) return;
+        for (int i = 0; i < pages.Count; i++)
         {
-            var p = base.CreateParams;
-            if (Telas.Testing) p.ExStyle |= 0x08000000;       // WS_EX_NOACTIVATE
-            return p;
+            bool on = i == index;
+            pages[i].Visible = on;
+            navButtons[i].BackColor = on ? Theme.Background : Theme.Panel;
+            navButtons[i].ForeColor = on ? Theme.Accent : Theme.Text;
+            var old = navButtons[i].Image;
+            navButtons[i].Image = Icons.Glyph(SectionGlyphs[i], 22, Color.Transparent,
+                                              on ? Theme.Accent : Theme.Muted);
+            if (old != null) old.Dispose();
         }
     }
 
-    Step AddStep(Panel page, int y, string title, string description, EventHandler onClick)
+    public static int SectionIndex(string name)
     {
-        var button = Theme.Button(title, 0, y, 190);
-        button.Click += onClick;
-        var text = Theme.Label(description, 205, y - 2, 370, 22, Theme.Text);
-        var status = Theme.Label("conferindo...", 205, y + 20, 370, 22, Theme.Muted);
-        page.Controls.AddRange(new Control[] { button, text, status });
-        return new Step { Button = button, Status = status };
+        var wanted = name.ToLowerInvariant();
+        string[] keys = { "inicio", "conectores", "conversa", "seguranca", "sistema" };
+        return Array.IndexOf(keys, wanted);
     }
 
-    void AddExtra(Panel page, int y, string title, string description, EventHandler onClick)
+    Panel NewPage(string title, string subtitle)
     {
-        var button = Theme.Button(title, 0, y, 190);
-        button.Click += onClick;
-        page.Controls.Add(button);
-        page.Controls.Add(Theme.Label(description, 205, y + 8, 370, 22, Theme.Muted));
+        var page = new Panel { Bounds = new Rectangle(248, 20, 590, 480), Visible = false };
+        page.Controls.Add(Theme.Title(title, 0, 0, 590));
+        if (subtitle != null)
+            page.Controls.Add(Theme.Label(subtitle, 0, 42, 580, 22, Theme.Muted));
+        pages.Add(page);
+        return page;
+    }
+
+    Row AddRow(Panel page, int y, Image icon, string title, string state, string buttonText,
+               EventHandler onClick, string tip)
+    {
+        var picture = new PictureBox { Bounds = new Rectangle(0, y + 8, 40, 40), Image = icon,
+                                       SizeMode = PictureBoxSizeMode.Zoom };
+        var name = Theme.Label(title, 54, y + 6, 360, 22, Theme.Text);
+        name.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        var stateLabel = Theme.Label(state, 54, y + 30, 360, 22, Theme.Muted);
+        stateLabel.AutoEllipsis = true;
+        page.Controls.AddRange(new Control[] { picture, name, stateLabel });
+        Button button = null;
+        if (buttonText != null)
+        {
+            button = Theme.Button(buttonText, 425, y + 11, 150);
+            button.Click += onClick;
+            page.Controls.Add(button);
+        }
+        page.Controls.Add(new Label { Bounds = new Rectangle(0, y + 60, 575, 1),
+                                      BackColor = Color.FromArgb(40, 50, 74) });
+        if (tip != null)
+            foreach (Control control in new Control[] { picture, name, stateLabel })
+                tips.SetToolTip(control, tip);
+        return new Row { State = stateLabel, Button = button };
+    }
+
+    void AddTile(Panel page, string key, int column, int row, Image icon, string title,
+                 string state, string screen, string tip)
+    {
+        var card = new Panel { Bounds = new Rectangle(column * 293, 60 + row * 86, 282, 74),
+                               BackColor = Theme.Panel };
+        var picture = new PictureBox { Bounds = new Rectangle(14, 15, 44, 44), Image = icon,
+                                       SizeMode = PictureBoxSizeMode.Zoom };
+        var name = Theme.Label(title, 70, 13, 200, 24, Theme.Text);
+        name.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        var stateLabel = Theme.Label(state, 70, 39, 205, 22, Theme.Muted);
+        stateLabel.AutoEllipsis = true;
+        card.Controls.AddRange(new Control[] { picture, name, stateLabel });
+        foreach (Control control in new Control[] { card, picture, name, stateLabel })
+        {
+            if (tip != null) tips.SetToolTip(control, tip);
+            if (screen == null) continue;
+            control.Cursor = Cursors.Hand;
+            control.Click += delegate { Telas.Open(this, screen, root); };
+            control.MouseEnter += delegate { card.BackColor = Color.FromArgb(34, 44, 68); };
+            control.MouseLeave += delegate { card.BackColor = Theme.Panel; };
+        }
+        page.Controls.Add(card);
+        tiles[key] = new Tile { Card = card, State = stateLabel };
+    }
+
+    // ---------- pages ----------
+
+    void BuildHome(string name)
+    {
+        var page = NewPage("Início", null);
+        wakeHint = Theme.Label("", 0, 46, 575, 34, Theme.Text);
+        wakeHint.Font = new Font("Segoe UI", 13f);
+        page.Controls.Add(wakeHint);
+        assistant = AddRow(page, 92, Icons.Glyph('\uE720', 40, Icons.Tint, Theme.Accent),
+            "Assistente", "conferindo...", "Iniciar agora", delegate { StartAssistant(); },
+            "Liga o assistente, que fica esperando o chamado.");
+        account = AddRow(page, 156, Icons.Brand("claude", 40), "Conta do Claude", "conferindo...",
+            "Entrar", delegate { Launch("cmd.exe", "/k claude", root); },
+            "Conecta o Claude Code à sua conta. Abre um terminal com o comando claude.");
+        page.Controls.Add(Theme.Label("Primeira vez? Entre na conta, crie a senha em Segurança e "
+            + "ligue o que quiser em Conectores.", 0, 236, 575, 44, Theme.Muted));
+    }
+
+    void BuildConnectors()
+    {
+        var page = NewPage("Conectores", "Clique num serviço para conectar ou ver os detalhes.");
+        string messages = "O login é feito por você, na janela do navegador. Senhas, QR code e "
+            + "códigos nunca passam pelo Claude.";
+        AddTile(page, "whatsapp", 0, 0, Icons.Brand("whatsapp", 44), "WhatsApp", "conferindo...",
+                "mensagens", messages);
+        AddTile(page, "teams", 1, 0, Icons.Glyph('\uE8BD', 44, Color.FromArgb(80, 89, 201), Color.White),
+                "Teams", "conferindo...", "mensagens", messages);
+        AddTile(page, "facebook", 0, 1, Icons.Brand("messenger", 44), "Messenger", "conferindo...",
+                "mensagens", messages);
+        AddTile(page, "gmail", 1, 1, Icons.Brand("gmail", 44), "Gmail", "conferindo...",
+                "mensagens", messages);
+        AddTile(page, "phone", 0, 2, Icons.Brand("android", 44), "Celular Android",
+                "conferindo...", "celular", "A Nyx controla um Android pela rede (scrcpy). "
+                + "No celular: Opções do desenvolvedor > Depuração por Wi-Fi.");
+        AddTile(page, "stremio", 1, 2, Icons.Brand("stremio", 44), "Stremio", "conferindo...",
+                "stremio", "Filmes e séries por voz, e o QR code da página do celular.");
+        AddTile(page, "steam", 0, 3, Icons.Brand("steam", 44), "Steam", "pronta, nada a configurar",
+                null, "A Nyx abre jogos e telas da Steam por voz.");
+        AddTile(page, "extras", 1, 3, Icons.Brand("modelcontextprotocol", 44), "Outros conectores",
+                "servidores MCP extras", "conectores",
+                "Ligue qualquer servidor MCP. Vale na próxima vez que você chamar a Nyx.");
+    }
+
+    void BuildConversation()
+    {
+        var page = NewPage("Conversa", null);
+        AddRow(page, 50, Icons.Glyph('\uE77B', 40, Icons.Tint, Theme.Accent), "Tratamento",
+            "Como a Nyx chama você", "Alterar", delegate { Telas.Open(this, "nome", root); }, null);
+        AddRow(page, 114, Icons.Glyph('\uE716', 40, Icons.Tint, Theme.Accent),
+            "Faça a Nyx te conhecer", "Opcional: ela pergunta sobre você por voz", "Começar",
+            delegate
+            {
+                bool ok;
+                var message = Telas.StartInterview(root, out ok);
+                MessageBox.Show(this, message, Text, MessageBoxButtons.OK,
+                                ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }, null);
+        AddRow(page, 178, Icons.Glyph('\uE8EA', 40, Icons.Tint, Theme.Accent), "Outro ponto de entrada",
+            "Converse pelo navegador de outro aparelho", "Abrir",
+            delegate { Telas.Open(this, "call", root); },
+            "Celular, tablet ou outro computador.");
+        AddRow(page, 242, Icons.Glyph('\uE8F2', 40, Icons.Tint, Theme.Accent), "Chat por texto",
+            "Escreva para a Nyx, no PC ou no celular", "Abrir",
+            delegate { Launch(Pythonw(), "chat_server.py open", assistantDir); },
+            "Mesmas ferramentas, regras e permissões da voz. Pede a senha, se houver uma.");
+    }
+
+    void BuildSecurity()
+    {
+        var page = NewPage("Segurança", null);
+        password = AddRow(page, 50, Icons.Glyph('\uE72E', 40, Icons.Tint, Theme.Accent),
+            "Senha falada", "conferindo...", "Criar senha",
+            delegate { Telas.Open(this, "senha", root); }, "Senha para ações sensíveis.");
+        AddRow(page, 114, Icons.Glyph('\uEA18', 40, Icons.Tint, Theme.Accent),
+            "Permissões e Minhas regras", "O que ela faz sozinha, confirma ou nunca faz", "Abrir",
+            delegate { Telas.Open(this, "permissoes", root); }, null);
+    }
+
+    void BuildSystem()
+    {
+        var page = NewPage("Sistema", null);
+        AddRow(page, 50, Icons.Glyph('\uE7E8', 40, Icons.Tint, Theme.Accent), "Iniciar com o Windows",
+            "Liga o Nyx sozinho quando você entra no Windows", null, null, null);
+        autostart = Theme.Check("Ligado", 425, 66, 150);
+        autostart.CheckedChanged += delegate
+        {
+            if (loadingAutostart) return;
+            try { Telas.SetStartsWithWindows(root, autostart.Checked); }
+            catch (Exception error) { MessageBox.Show(this, error.Message, Text); }
+        };
+        page.Controls.Add(autostart);
+        AddRow(page, 114, Icons.Glyph('\uE838', 40, Icons.Tint, Theme.Accent), "Pasta da instalação",
+            root, "Abrir a pasta", delegate { Launch("explorer.exe", "\"" + root + "\"", null); },
+            root);
+        var version = Assembly.GetExecutingAssembly().GetName().Version;
+        page.Controls.Add(Theme.Label("Versão " + version.ToString(3) + ". Dica: digite \"nyx\" no "
+            + "menu Iniciar para abrir este painel.", 0, 196, 575, 44, Theme.Muted));
     }
 
     // ---------- state ----------
 
     struct State
     {
-        public bool LoggedIn, HasPassword, Running, Autostart;
+        public bool LoggedIn, HasPassword, Running, Autostart, Gmail;
         public List<string> Accounts;
     }
 
@@ -250,9 +396,9 @@ class ControlPanel : Form
         state.HasPassword = File.Exists(Path.Combine(dataDir, "password.json"));
         var profiles = Path.Combine(dataDir, @"messengers\profiles");
         foreach (var service in MessagingNames)
-            if (File.Exists(Path.Combine(profiles, service.Key + ".connected")))
-                state.Accounts.Add(service.Value);
-        if (File.Exists(Path.Combine(dataDir, "gmail.json"))) state.Accounts.Add("Gmail");
+            if (File.Exists(Path.Combine(profiles, service[0] + ".connected")))
+                state.Accounts.Add(service[0]);
+        state.Gmail = File.Exists(Path.Combine(dataDir, "gmail.json"));
         state.Running = Telas.IsRunning();
         state.Autostart = Telas.StartsWithWindows();
         return state;
@@ -260,17 +406,20 @@ class ControlPanel : Form
 
     void ShowState(State state)
     {
-        Mark(account, state.LoggedIn, "conta conectada", "ainda não entrou");
-        Mark(password, state.HasPassword, "senha criada", "ainda sem senha");
-        Mark(messaging, state.Accounts.Count > 0, string.Join(", ", state.Accounts),
-             "nenhuma conta conectada (opcional)");
-        Mark(start, state.Running, "rodando", "parado");
-        start.Button.Text = state.Running ? "5. Já está rodando" : "5. Iniciar agora";
+        Mark(account.State, state.LoggedIn, "conectada", "ainda não entrou");
+        Mark(password.State, state.HasPassword, "criada", "ainda sem senha");
+        password.Button.Text = state.HasPassword ? "Trocar senha" : "Criar senha";
+        Mark(assistant.State, state.Running, "rodando", "parado");
+        assistant.Button.Text = state.Running ? "Já está rodando" : "Iniciar agora";
+        wakeHint.Text = state.Running ? "Diga \"Olá " + Telas.AssistantName() + "\"."
+                                      : "O assistente está parado.";
+        wakeHint.ForeColor = state.Running ? Theme.Text : Theme.Accent;
+        foreach (var service in MessagingNames)
+            Optional(tiles[service[0]].State, state.Accounts.Contains(service[0]));
+        Optional(tiles["gmail"].State, state.Gmail);
         loadingAutostart = true;
         autostart.Checked = state.Autostart;
         loadingAutostart = false;
-        hint.Text = state.Running ? "Diga \"Olá " + Telas.AssistantName() + "\"."
-                                  : "Clique em Iniciar agora para usar.";
     }
 
     bool checkingPhone;
@@ -291,22 +440,45 @@ class ControlPanel : Form
             var model = Api.Text(answer, "model");
             int code = model.IndexOf(" (");           // the marketing name is enough here
             if (code > 0) model = model.Substring(0, code);
-            headline = "✓ conectado: " + model + " — " + Api.Text(answer, "address");
+            headline = "✓ " + model;
         }
-        else if (state == "paired") headline = "!  pareado, mas não conectado: clique para resolver";
-        else if (state == "disconnected" || state == "missing")
-            headline = "•  desconectado (opcional)";
+        else if (state == "paired") headline = "!  pareado, não conectado";
+        else if (state == "disconnected" || state == "missing") headline = "•  desconectado";
         else headline = "✗ " + (Api.Failed(answer) ? Api.Text(answer, "erro")
                                                    : Api.Text(answer, "message"));
-        phone.Status.AutoEllipsis = true;
-        phone.Status.Text = headline;
-        phone.Status.ForeColor = color;
+        var label = tiles["phone"].State;
+        label.Text = headline;
+        label.ForeColor = color;
+        tips.SetToolTip(label, headline + (state == "connected" ? " — " + Api.Text(answer, "address")
+                                                                 : ""));
     }
 
-    static void Mark(Step step, bool done, string yes, string no)
+    async void RefreshStremio()
     {
-        step.Status.Text = (done ? "✓ " : "•  ") + (done ? yes : no);
-        step.Status.ForeColor = done ? Theme.Success : Theme.Accent;
+        var answer = await Api.Call(root, new[] { "stremio-status", "brief" }, null);
+        if (IsDisposed) return;
+        var label = tiles["stremio"].State;
+        if (Api.Failed(answer)) { Say(label, "•  não instalado", Theme.Muted); return; }
+        bool open = Api.Flag(answer, "app") || Api.Flag(answer, "web");
+        Say(label, open ? "✓ aberto" : "•  fechado", open ? Theme.Success : Theme.Muted);
+    }
+
+    static void Mark(Label label, bool done, string yes, string no)
+    {
+        Say(label, (done ? "✓ " : "•  ") + (done ? yes : no), done ? Theme.Success : Theme.Accent);
+    }
+
+    // Connectors are optional: "not connected" is grey, not a warning.
+    static void Optional(Label label, bool connected)
+    {
+        Say(label, connected ? "✓ conectado" : "•  não conectado",
+            connected ? Theme.Success : Theme.Muted);
+    }
+
+    static void Say(Label label, string text, Color color)
+    {
+        label.Text = text;
+        label.ForeColor = color;
     }
 
     // ---------- actions ----------

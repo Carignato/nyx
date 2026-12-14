@@ -298,11 +298,6 @@ def cmd_call_link():                      # holds the pairing key: only the QR w
     return found
 
 
-def cmd_call_outside(value):
-    import call_server
-    return call_server.set_outside(value == "on")
-
-
 def cmd_call_revoke():
     import call_server
     problem = call_server.revoke()
@@ -311,9 +306,40 @@ def cmd_call_revoke():
     return {}
 
 
-def cmd_call_login():
-    import call_server
-    return {"url": call_server.login_url()}
+def cmd_stremio_status(brief=False):
+    """Status of Stremio and the phone page, and the QR code (it holds the access code,
+    so only the Stremio window asks for it; the link itself is never returned)."""
+    import stremio
+    estado = stremio.situacao()
+    raiz = stremio.pasta()
+    if not raiz:
+        raise ErroConector("Não achei a pasta do Stremio (D:\\stremio-web).")
+    if brief:                             # main panel: status only, no QR code
+        return estado
+    try:
+        import segno
+        link = stremio.link_do_celular(raiz)
+        estado["qr"] = ["".join("1" if ponto else "0" for ponto in linha)
+                        for linha in segno.make(link, error="l").matrix]
+    except (OSError, ValueError, KeyError):
+        estado["qr"] = []
+    return estado
+
+
+def cmd_stremio_open():
+    import stremio
+    raiz = stremio.pasta()
+    if not raiz:
+        raise ErroConector("Não achei a pasta do Stremio.")
+    return {"message": stremio.abrir_stremio(raiz)}
+
+
+def cmd_stremio_phone():
+    import stremio
+    raiz = stremio.pasta()
+    if not raiz:
+        raise ErroConector("Não achei a pasta do Stremio.")
+    return {"message": stremio.ligar_servidor_celular(raiz)}
 
 
 COM_ENTRADA = ("gmail-salvar", "senha-definir", "conectores-adicionar", "config-gravar",
@@ -368,12 +394,14 @@ def main():
             r = cmd_call_stop()
         elif comando == "call-link":
             r = cmd_call_link()
-        elif comando == "call-outside":
-            r = cmd_call_outside(argumentos[1])
         elif comando == "call-revoke":
             r = cmd_call_revoke()
-        elif comando == "call-login":
-            r = cmd_call_login()
+        elif comando == "stremio-status":
+            r = cmd_stremio_status(argumentos[1:] == ["brief"])
+        elif comando == "stremio-open":
+            r = cmd_stremio_open()
+        elif comando == "stremio-phone":
+            r = cmd_stremio_phone()
         elif comando == "permissoes-ler":
             r = cmd_permissoes_ler()
         elif comando == "permissoes-proprias":

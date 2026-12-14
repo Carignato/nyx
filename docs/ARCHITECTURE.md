@@ -6,6 +6,7 @@ microfone → nyx.py (chamado, offline)
                     ├ ps        PowerShell persistente      terminal.py
                     ├ nav       Chrome por CDP (9333)       browser.py
                     ├ steam     links steam://              steam.py
+                    ├ stremio   Stremio por CDP (9336/9335)  stremio.py (se houver D:\stremio-web)
                     ├ web       Obscura e Firecrawl         web.py
                     ├ celular   adb pela rede               phone.py
                     ├ mensagens WhatsApp/Teams/Facebook web  messages.py → messengers/
@@ -24,6 +25,13 @@ conectores extras, o contexto ficou entre 8 e 10 mil tokens nos testes.
    áudio) e abre o modo conversa, já pré-carregado, avisando o idioma (`ir pt` ou `ir en`). Se
    o modelo em português ouvir "olá", o inglês é ignorado. As frases fixas em inglês ficam em
    `english.py`.
+   Enquanto espera o chamado, a conversa pré-carregada (`conversation.py --espera`) já deixa as
+   vozes Kokoro carregadas e a sessão do Claude aberta, com as ferramentas (`Preparo`). No
+   chamado ela só reaproveita: o `nyx.log` registra "Pronta para ouvir X s após o gatilho". Se
+   regras, perfil, conectores ou contas mudarem depois da pré-carga, a sessão é aberta de novo
+   no chamado. O `nyx.py` refaz a pré-carga em segundo plano quando o código muda, quando o
+   processo cai ou a cada 6 horas. Custo com a Nyx parada: cerca de 550 MB a mais de memória
+   (vozes e o processo `claude.exe`), com CPU perto de zero.
 2. Se houver senha cadastrada, o programa a pede (três tentativas).
 3. A fala é transcrita localmente. Frases sem o nome dela, fora da janela curta depois da
    fala dela, são descartadas ali mesmo (`Conversa.para_mim`). Comandos simples (hora, parar,
@@ -79,6 +87,32 @@ a saudação toca; com ele pronto, um envio leva de 0,2 a 1,2 segundo.
 Os seletores das páginas ficam no topo de `messengers/<serviço>.py`. Os sites mudam o HTML
 sem aviso; quando uma ação falhar, esse é o lugar de ajustar.
 
+## Chat por texto
+
+`assistente/chat_server.py` (127.0.0.1:8767) é um processo à parte, aberto sob demanda pelo
+painel (Conversa > Chat por texto), pelo menu da carinha ou pelo celular. A conversa é a mesma
+classe `Conversa` da voz, com texto no lugar do microfone e do alto-falante: mesmas ferramentas,
+regras, tabela de permissões, arquivos protegidos e "pare". Cada frase dela vira um balão no
+chat; o pedido de confirmação vira os botões Confirmo / Não (ou "confirmo" escrito).
+
+- Uma sessão do Claude só para o chat, aberta quando o processo sobe (e de novo quando uma
+  janela aparece depois de ela ter sido fechada). A primeira resposta não espera a sessão.
+- Voz e texto nunca dividem a sessão. Enquanto houver conversa por voz (`state.txt` diferente
+  de dormindo, pausada ou erro), as mensagens do chat esperam ela acabar: a voz tem prioridade.
+  Se a voz for chamada no meio de uma resposta do chat, as duas seguem em processos separados;
+  uma ferramenta que só aceita um uso por vez (perfil dos mensageiros) recusa o segundo.
+- Regras, permissões ou contas mudaram: a próxima mensagem abre uma sessão nova com o resumo
+  do fio. 30 minutos sem mensagens fecham a sessão; 5 minutos sem nenhuma janela aberta
+  encerram o processo. Um `.py` novo reinicia o servidor na próxima abertura, se estiver ocioso.
+- O logo da Nyx (`assets/logo.png`/`logo.ico`) vai como favicon e manifest (`/chat-icon.png`,
+  `/favicon.ico`, `/chat.webmanifest`, sem login): a janela `--app` mostra a onça no título, na
+  barra de tarefas (botão próprio, separado do Edge) e no Alt+Tab.
+- PC: janela do Edge em modo app (`--app`, perfil `%LOCALAPPDATA%\Nyx\chat-window`) aberta com
+  um ingresso de uso único. Celular: `call_server.py` serve `chat.html` em `/chat` e repassa
+  `/chat/api/*` ao chat.
+- Histórico só na memória do processo, compartilhado entre PC e celular. Log em
+  `assistente/chat.log`.
+
 ## Firecrawl com Obscura
 
 ```
@@ -98,7 +132,6 @@ O Obscura divide a rede do `playwright-service`, então a porta CDP não é publ
 | `%LOCALAPPDATA%\Nyx\password.json` | resumo criptográfico da senha |
 | `%LOCALAPPDATA%\Nyx\call_token.json` | chave de pareamento do outro ponto de entrada, criptografada (DPAPI) |
 | `%LOCALAPPDATA%\Nyx\call_cert.pem`, `call_key.pem`, `call_cert.json` | certificado HTTPS da rede de casa; a chave é cifrada |
-| `%LOCALAPPDATA%\Nyx\call.json` | se o acesso fora de casa está ligado |
 | `assistente/call.log`, `call_autostart.log` | servidor do outro ponto de entrada |
 | `%LOCALAPPDATA%\Nyx\chrome-profile` | perfil do navegador, com logins |
 | `%LOCALAPPDATA%\Nyx\connectors.json` | seus conectores, talvez com chaves |

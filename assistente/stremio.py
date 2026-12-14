@@ -1,0 +1,1249 @@
+"""Controls Stremio (desktop app or Stremio Web) over the Chrome DevTools port.
+
+Absorbs the stremio-web helper (D:\\stremio-web): same routes, selectors and rules.
+The desktop app (WebView2, port 9336) is preferred; Stremio Web in Edge (port 9335,
+opened by abrir-stremio.bat) is the fallback. Never closes either of them.
+
+Sources are read from the links on the page: each "#/player/..." link carries the stream
+(zlib + base64 JSON with infoHash, fileIdx and the Torrentio description), so seeds, size,
+codec and audio language come from there, not from screenshots.
+
+Phone mode writes <folder>\\celular\\atual.json (title, video, subtitle) for the small page
+served by celular\\servidor.py (port 8787) on the home network (same Wi-Fi as the PC).
+"""
+import asyncio
+import base64
+import json
+import os
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import zlib
+from pathlib import Path
+from urllib.parse import quote, unquote
+from urllib.request import Request, urlopen
+
+PORTA_APP = 9336         # desktop app (WebView2 policy in HKLM)
+PORTA_WEB = 9335         # Stremio Web in Edge (abrir-stremio.bat)
+PORTA_STREAM = 11470     # Stremio streaming server
+PORTA_CELULAR = 8787     # celular/servidor.py
+BASE = "https://web.stremio.com/"
+SUBS = "https://opensubtitles-v3.strem.io/subtitles/{tipo}/{id}.json"
+META = "https://v3-cinemeta.strem.io/meta/{tipo}/{id}.json"
+FONTE = 'a[class*="label-container"]'
+CONFIG = Path(os.environ.get("LOCALAPPDATA", "")) / "Nyx" / "stremio.json"
+PADRAO = Path(r"D:\stremio-web")
+
+# Spoken subtitle language -> OpenSubtitles code (first one found wins).
+IDIOMAS = {
+    "pt": ["pob", "por"], "pt-br": ["pob", "por"], "portugues": ["pob", "por"],
+    "en": ["eng"], "ingles": ["eng"], "es": ["spa"], "espanhol": ["spa"],
+    "fr": ["fre", "fra"], "frances": ["fre", "fra"], "it": ["ita"], "italiano": ["ita"],
+    "de": ["ger", "deu"], "alemao": ["ger", "deu"], "ja": ["jpn"], "japones": ["jpn"],
+}
+NOMES_LEGENDA = {"pob": "Português (Brasil)", "por": "Português", "eng": "English",
+                 "spa": "Español", "fre": "Français", "fra": "Français", "ita": "Italiano",
+                 "ger": "Deutsch", "deu": "Deutsch", "jpn": "日本語"}
+
+DESCRICAO = """Controla o Stremio (filmes e séries) no PC. Ações:
+assistir: o caminho normal para "quero assistir X". alvo = título em INGLÊS (ou o id de buscar);
+tipo = movie ou series; em série, temporada e episodio; audio = dublado ou original;
+legenda = idioma (pt, en...) ou "nenhuma". Busca, escolhe a melhor fonte, toca no PC, tenta a
+próxima se a primeira falhar (até 3), põe a legenda e atualiza a página do celular. O pedido do
+usuário já é a autorização: não pergunte "posso tocar?".
+As respostas de assistir e tocar vêm em duas partes: "PARA FALAR:" é o que você diz (repita quase
+igual, curto); "SÓ SE PEDIREM:" traz qualidade, addon, seeds e falhas, que você NÃO fala, só usa
+se o usuário perguntar ("qual fonte?", "que qualidade?").
+status: o que está aberto e o que aparece na tela.
+abrir: abre o Stremio Web e o servidor de vídeo (as outras ações já abrem sozinhas se estiver fechado).
+buscar: alvo = título em INGLÊS, sem temporada/episódio. Devolve títulos com id (tt...).
+Use só para "veja se tem X" (responda só "Tem sim, quer que eu coloque?", sem detalhes) ou
+quando assistir achar títulos parecidos.
+abrir_titulo: alvo = id de buscar; tipo = movie ou series; em série, temporada e episodio.
+fontes: lista as fontes de TODOS os addons instalados para o título/episódio aberto, filtradas. audio = dublado ou original;
+legenda = idioma (pt, en...) ou vazio. Devolve as melhores com número, qualidade, seeds.
+tocar: alvo = número da fonte (quando o usuário escolher uma da lista).
+legenda: no player, alvo = idioma (pt, en...).
+tecla: no player, alvo = Space, f, ArrowRight, ArrowLeft, ArrowUp, ArrowDown, Escape.
+celular: alvo = número da fonte; titulo = nome a mostrar; legenda = idioma. Prepara a página
+do celular e abre no PC a janela com o QR code. Não toca nada no PC.
+voltar: volta à página anterior. Fora do player só se o usuário mandar: forcar = true."""
+
+ESQUEMA = {
+    "type": "object",
+    "properties": {
+        "acao": {"type": "string", "enum": ["assistir", "status", "abrir", "buscar",
+                                            "abrir_titulo", "fontes", "tocar", "legenda",
+                                            "tecla", "celular", "voltar"]},
+        "alvo": {"type": "string"},
+        "tipo": {"type": "string", "enum": ["movie", "series"]},
+        "temporada": {"type": "integer"},
+        "episodio": {"type": "integer"},
+        "audio": {"type": "string", "enum": ["dublado", "original", "qualquer"]},
+        "legenda": {"type": "string"},
+        "titulo": {"type": "string"},
+        "forcar": {"type": "boolean"},
+    },
+    "required": ["acao"],
+}
+
+
+# ---------- settings and local services ----------
+
+def pasta():
+    """Folder of the stremio-web helper, or None when it is not on this PC."""
+    try:
+        escolhida = Path(json.loads(CONFIG.read_text(encoding="utf-8"))["folder"])
+    except (OSError, ValueError, KeyError, TypeError):
+        escolhida = PADRAO
+    return escolhida if escolhida.is_dir() else None
+
+
+def escutando(porta, host="127.0.0.1"):
+    try:
+        with socket.create_connection((host, porta), timeout=0.4):
+            return True
+    except OSError:
+        return False
+
+
+VIRTUAIS = re.compile(r"(?i)tailscale|hyper-v|vethernet|wsl|virtualbox|vmware|vpn|tap-|"
+                      r"wireguard|wintun|loopback|bluetooth")
+LISTAR_REDES = (
+    "Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and "
+    "$_.NetAdapter.Status -eq 'Up' } | ForEach-Object { [pscustomobject]@{ "
+    "alias = $_.InterfaceAlias; description = $_.InterfaceDescription; "
+    "ip = @($_.IPv4Address)[0].IPAddress; metric = (Get-NetIPInterface "
+    "-InterfaceIndex $_.InterfaceIndex -AddressFamily IPv4).InterfaceMetric } } | "
+    "ConvertTo-Json -Compress")
+
+
+def ip_local_valido(ip):
+    """Private home-network address: not Tailscale (100.64/10), not link-local."""
+    try:
+        partes = [int(p) for p in str(ip).split(".")]
+    except ValueError:
+        return False
+    if len(partes) != 4:
+        return False
+    a, b = partes[0], partes[1]
+    return a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+
+
+def escolher_ip(redes):
+    """Best adapter: has the default route, is not virtual, lowest metric."""
+    boas = [r for r in redes if ip_local_valido(r.get("ip"))
+            and not VIRTUAIS.search(f"{r.get('alias', '')} {r.get('description', '')}")]
+    boas.sort(key=lambda r: r.get("metric") or 9999)
+    return boas[0]["ip"] if boas else None
+
+
+def ip_da_rede_local():
+    """IP of this PC on the home network, found now (it may change).
+    Override: "phone_ip" in %LOCALAPPDATA%\\Nyx\\stremio.json."""
+    try:
+        fixo = json.loads(CONFIG.read_text(encoding="utf-8")).get("phone_ip")
+        if fixo:
+            return str(fixo)
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        saida = subprocess.run(["powershell", "-NoProfile", "-Command", LISTAR_REDES],
+                               capture_output=True, text=True, timeout=15,
+                               creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()
+        redes = json.loads(saida) if saida else []
+        escolhido = escolher_ip(redes if isinstance(redes, list) else [redes])
+        if escolhido:
+            return escolhido
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))           # picks the default-route interface; nothing is sent
+        ip = s.getsockname()[0]
+    finally:
+        s.close()
+    if not ip_local_valido(ip):
+        raise RuntimeError("não achei o IP do PC na rede de casa; ponha \"phone_ip\" em stremio.json")
+    return ip
+
+
+def python_de_console():
+    # The base interpreter, not the venv's python.exe: that one is a launcher whose child
+    # dies with it. servidor.py only needs the standard library.
+    exe = Path(getattr(sys, "_base_executable", "") or sys.executable)
+    console = exe.with_name("python.exe")
+    return console if console.is_file() else exe
+
+
+def ligar_servidor_celular(raiz):
+    """Starts celular/servidor.py hidden if port 8787 is closed. Output is discarded:
+    the server prints the access code, which must not land in any log."""
+    if escutando(PORTA_CELULAR):
+        return "já estava ligado"
+    script = raiz / "celular" / "servidor.py"
+    if not script.is_file():
+        raise RuntimeError(f"não achei {script}")
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS
+    for extra in (subprocess.CREATE_BREAKAWAY_FROM_JOB, 0):   # outlive the caller's job if allowed
+        try:
+            subprocess.Popen([str(python_de_console()), str(script)], cwd=str(script.parent),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, creationflags=flags | extra)
+            break
+        except OSError:
+            if not extra:
+                raise
+    for _ in range(40):
+        if escutando(PORTA_CELULAR):
+            return "liguei agora"
+        time.sleep(0.25)
+    raise RuntimeError("o servidor do celular não subiu na porta 8787")
+
+
+RUNTIME = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Stremio" / "stremio-runtime.exe"
+LOG = Path(__file__).resolve().parent / "stremio.log"
+
+
+def _lancar(argumentos, pasta_de_trabalho, flags):
+    """Starts a program that must outlive this process. Out of the caller's job when Windows
+    allows it: the venv launcher and the conversation's job kill their children on exit."""
+    for extra in (subprocess.CREATE_BREAKAWAY_FROM_JOB, 0):
+        try:
+            return subprocess.Popen(argumentos, cwd=str(pasta_de_trabalho),
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, creationflags=flags | extra)
+        except OSError:
+            if not extra:
+                raise
+
+
+def achar_edge():
+    for base in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        caminho = Path(os.environ.get(base, "")) / "Microsoft/Edge/Application/msedge.exe"
+        if caminho.is_file():
+            return caminho
+    raise RuntimeError("não achei o Microsoft Edge")
+
+
+def _esperar(porta, segundos):
+    for _ in range(segundos * 4):
+        if escutando(porta):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+# Playback must not slow down while the window is minimized or behind others.
+SEM_FREIO = ["--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+             "--disable-backgrounding-occluded-windows"]
+FORA_DA_TELA = -32000          # Windows' own position for minimized windows
+LUGAR = (80, 60)               # where a hidden window comes back (main monitor), then maximized
+
+
+def abrir_stremio(raiz, espera=20, escondido=False):
+    """Same as abrir-stremio.bat, without cmd: the streaming server (11470) and Stremio Web in
+    Edge (9335). Waits for the ports and returns what happened; raises when one did not start.
+    escondido: the window starts off the screen, without taking the focus (the Nyx minimizes it
+    once connected and shows it only to play on the PC)."""
+    feito, falhas = [], []
+    if not escutando(PORTA_STREAM):
+        if not RUNTIME.is_file():
+            raise RuntimeError(f"não achei o Stremio instalado ({RUNTIME})")
+        _lancar([str(RUNTIME), "server.js"], RUNTIME.parent, subprocess.CREATE_NO_WINDOW)
+        (feito if _esperar(PORTA_STREAM, espera) else falhas).append("servidor de vídeo")
+    if not (escutando(PORTA_APP) or escutando(PORTA_WEB)):
+        posicao = [f"--window-position={FORA_DA_TELA},{FORA_DA_TELA}"] if escondido else []
+        _lancar([str(achar_edge()), f"--user-data-dir={raiz / 'perfil'}",
+                 f"--remote-debugging-port={PORTA_WEB}", "--no-first-run",
+                 "--no-default-browser-check", *SEM_FREIO, *posicao,
+                 "--app=https://web.stremio.com"],
+                raiz, subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+        (feito if _esperar(PORTA_WEB, espera) else falhas).append("Stremio Web")
+    if falhas:
+        raise RuntimeError("não subiu: " + ", ".join(falhas))
+    return ("Abri: " + ", ".join(feito) + ".") if feito else "O Stremio já estava aberto."
+
+
+def pid_na_porta(porta):
+    """PID of the process listening on 127.0.0.1:<porta> (the Edge that serves the CDP port)."""
+    saida = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True,
+                           creationflags=subprocess.CREATE_NO_WINDOW).stdout
+    for linha in saida.splitlines():
+        partes = linha.split()
+        if len(partes) >= 5 and partes[1].endswith(f":{porta}") and partes[3] in ("LISTENING", "ESCUTANDO"):
+            return int(partes[4])
+    return 0
+
+
+def trazer_para_frente(porta):
+    """Brings the Stremio window to the front (Windows only lets a background process do that
+    right after a key press, so an Alt press is sent first, as the taskbar does)."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    dono = pid_na_porta(porta)
+    if not dono:
+        return False
+    alvo = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cada(hwnd, _):
+        processo = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(processo))
+        if processo.value == dono and user32.IsWindowVisible(hwnd):
+            texto = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, texto, 256)
+            if texto.value:                  # the browser window, not its helper windows
+                alvo.append(hwnd)
+        return True
+    user32.EnumWindows(cada, 0)
+    if not alvo:
+        return False
+    user32.keybd_event(0x12, 0, 0, 0)            # Alt down
+    user32.keybd_event(0x12, 0, 2, 0)            # Alt up
+    return bool(user32.SetForegroundWindow(alvo[0]))
+
+
+def registrar(acao, texto):
+    """One line per tool call in stremio.log (no links or codes), for diagnosis."""
+    import logging
+    from datetime import datetime
+    limpo = re.sub(r"https?://\S+", "<link>", " ".join(str(texto).split()))[:160]
+    logging.info("stremio %s: %s", acao, limpo)
+    try:
+        if LOG.exists() and LOG.stat().st_size > 200_000:
+            LOG.write_text("", encoding="utf-8")
+        with LOG.open("a", encoding="utf-8") as arquivo:
+            arquivo.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {acao}: {limpo}\n")
+    except OSError:
+        pass
+
+
+def link_do_celular(raiz):
+    """Login link with the access code (only for the QR window; never spoken or logged)."""
+    config = json.loads((raiz / "celular" / "config.json").read_text(encoding="utf-8"))
+    ip = ip_da_rede_local()
+    return f"http://{ip}:{PORTA_CELULAR}/entrar?code={config['codigo']}"
+
+
+def situacao():
+    """Status for the panel: no secrets."""
+    raiz = pasta()
+    estado = {"folder": str(raiz) if raiz else "", "app": escutando(PORTA_APP),
+              "web": escutando(PORTA_WEB), "server": escutando(PORTA_STREAM),
+              "phone": escutando(PORTA_CELULAR), "current": ""}
+    if raiz:
+        try:
+            atual = json.loads((raiz / "celular" / "atual.json").read_text(encoding="utf-8"))
+            estado["current"] = str(atual.get("titulo", ""))
+        except (OSError, ValueError):
+            pass
+    return estado
+
+
+# ---------- reading the sources (pure functions, tested offline) ----------
+
+def decodificar_fonte(href):
+    """'#/player/<zlib+base64 JSON>/...' -> stream dict (infoHash, fileIdx, name...)."""
+    if "#/player/" not in href:
+        return None
+    bruto = unquote(href.split("#/player/", 1)[1].split("/", 1)[0])
+    bruto += "=" * (-len(bruto) % 4)
+    try:
+        return json.loads(zlib.decompress(base64.b64decode(bruto)).decode("utf-8"))
+    except (ValueError, zlib.error):
+        return None
+
+
+def _bandeiras(texto):
+    """Country codes of the flag emojis (🇧🇷 -> BR)."""
+    letras = [chr(ord(c) - 0x1F1E6 + 65) for c in texto if 0x1F1E6 <= ord(c) <= 0x1F1FF]
+    return {"".join(letras[i:i + 2]) for i in range(0, len(letras) - 1, 2)}
+
+
+PT_TEXTO = re.compile(r"(?i)\b(dual|dublado|dub|nacional|pt-?br|portugu[eê]s|multi[- ]?audio)\b")
+
+
+DEBRID = re.compile(r"(?i)debrid|premiumize|torbox|offcloud|\[(RD|AD|PM|DL|TB|OC|ED)\+?\]")
+
+
+def resumir_fonte(stream, indice=0, addon=""):
+    nome = str(stream.get("name", ""))
+    desc = str(stream.get("description") or stream.get("title") or "")
+    texto = f"{nome}\n{desc}\n{(stream.get('behaviorHints') or {}).get('filename', '')}"
+    linhas = [l.strip() for l in desc.splitlines() if l.strip()]
+    seeds = re.search(r"(?i)(?:👤|👥|seed(?:er)?s?\s*:?)\s*(\d+)", desc)
+    tamanho = re.search(r"(?:💾\s*)?([\d.,]+\s*[KMGT])i?B\b", desc)
+    site = re.search(r"⚙️?\s*([^\n]+)", desc)
+    qualidade = nome.split("\n", 1)[1].strip() if "\n" in nome else ""
+    if not qualidade:
+        achada = re.search(r"(?i)\b(2160p|4k|1440p|1080p|720p|480p)\b", texto)
+        qualidade = achada.group(1) if achada else "?"
+    if re.search(r"(?i)x\.?265|hevc|h\.?265", texto):
+        codec = "x265"
+    elif re.search(r"(?i)x\.?264|avc|h\.?264", texto):
+        codec = "x264"
+    else:
+        codec = "?"
+    bandeiras = _bandeiras(desc)
+    portugues = bool(bandeiras & {"BR", "PT"}) if bandeiras else bool(PT_TEXTO.search(texto))
+    return {
+        "indice": indice,
+        "qualidade": qualidade,
+        "seeds": int(seeds.group(1)) if seeds else 0,
+        "tamanho": (tamanho.group(1) + "B") if tamanho else "",
+        "site": site.group(1).strip() if site else "",
+        "codec": codec,
+        "portugues": portugues,
+        "idiomas": sorted(bandeiras),
+        "nome": linhas[0][:90] if linhas else nome.replace("\n", " "),
+        "infoHash": stream.get("infoHash", ""),
+        "fileIdx": stream.get("fileIdx"),
+        "url": stream.get("url", ""),
+        "addon": addon,
+        # A link with no torrent (HTTP, debrid): no seeds to count.
+        "direto": not stream.get("infoHash") and bool(stream.get("url")),
+        "debrid": bool(DEBRID.search(f"{addon}\n{nome}")),
+        # Opens another app or site (Netflix, YouTube): never played here.
+        "externo": not stream.get("infoHash") and not stream.get("url"),
+    }
+
+
+def _nota_qualidade(qualidade):
+    q = qualidade.lower()
+    for nota, chave in ((4, "1080"), (3, "720"), (2, "1440"), (1, "2160"), (1, "4k")):
+        if chave in q:
+            return nota
+    return 0
+
+
+GRANDE_GB = 15     # remuxes this big stall over torrent: listed after the lighter ones
+
+
+def _gigabytes(tamanho):
+    achado = re.match(r"([\d.,]+)\s*([KMGT])B", tamanho or "")
+    if not achado:
+        return 0.0
+    valor = float(achado.group(1).replace(",", "."))
+    return valor * {"K": 1e-6, "M": 1e-3, "G": 1, "T": 1e3}[achado.group(2)]
+
+
+def _grupo(f):
+    """Debrid links start at once (2); torrents depend on seeds (1); other direct links (0)."""
+    if f.get("direto"):
+        return 2 if f.get("debrid") else 0
+    return 1
+
+
+def filtrar(fontes, audio="qualquer", navegador=False):
+    """(matching, others). Matching: audio as asked, a torrent with seeds or a direct link,
+    and in the browser no x265 (Edge cannot decode it). Best first: debrid links, then
+    torrents, then other direct links; inside each: light, x264, 1080p, most seeds."""
+    def serve(f):
+        if f.get("externo"):
+            return False
+        if not f.get("direto") and f["seeds"] <= 0:
+            return False
+        if audio == "dublado" and not f["portugues"]:
+            return False
+        if navegador and f["codec"] == "x265":
+            return False
+        return True
+
+    def ordem(f):
+        leve = _gigabytes(f["tamanho"]) <= GRANDE_GB
+        return (_grupo(f), leve, f["codec"] == "x264", _nota_qualidade(f["qualidade"]),
+                f["seeds"])
+
+    boas = sorted((f for f in fontes if serve(f)), key=ordem, reverse=True)
+    outras = sorted((f for f in fontes if not serve(f)), key=lambda f: f["seeds"], reverse=True)
+    return boas, outras
+
+
+def frase_fonte(f):
+    partes = [f"{f['indice']}: {f['qualidade']}",
+              ("link direto" + (" (debrid)" if f.get("debrid") else "")) if f.get("direto")
+              else f"{f['seeds']} seeds", f["codec"]]
+    if f["tamanho"]:
+        partes.append(f["tamanho"])
+    partes.append("áudio PT" if f["portugues"] else "sem áudio PT")
+    if f["site"]:
+        partes.append(f["site"])
+    if f.get("addon"):
+        partes.append(f"addon {f['addon']}")
+    return ", ".join(partes) + f" ({f['nome']})"
+
+
+ESPERA_ADDON = 8      # seconds per addon; a slow one is left out
+
+
+def base_do_addon(transporte):
+    """'https://x/cfg/manifest.json' -> 'https://x/cfg'. None for the old protocol."""
+    transporte = str(transporte or "")
+    return transporte[:-len("/manifest.json")] if transporte.endswith("/manifest.json") else None
+
+
+def addons_do_perfil(lista):
+    """The installed addons (profile.addons of Stremio) in a short form. The transport URL may
+    carry the addon's own settings (keys of a debrid account): kept in memory only."""
+    addons = []
+    for item in lista or []:
+        manifesto = item.get("manifest") or {}
+        base = base_do_addon(item.get("transportUrl"))
+        if not base:
+            continue
+        recursos = {}
+        for recurso in manifesto.get("resources") or []:
+            if isinstance(recurso, str):
+                recursos[recurso] = (manifesto.get("types") or [], manifesto.get("idPrefixes"))
+            elif isinstance(recurso, dict) and recurso.get("name"):
+                recursos[recurso["name"]] = (recurso.get("types") or manifesto.get("types") or [],
+                                             recurso.get("idPrefixes", manifesto.get("idPrefixes")))
+        busca = any(any(e.get("name") == "search" for e in c.get("extra") or [])
+                    or "search" in (c.get("extraSupported") or [])
+                    for c in manifesto.get("catalogs") or [])
+        addons.append({"nome": str(manifesto.get("name") or base), "base": base,
+                       "transporte": item.get("transportUrl"), "recursos": recursos,
+                       "busca": busca})
+    return addons
+
+
+def suporta(addon, recurso, tipo, video_id):
+    if recurso not in addon["recursos"]:
+        return False
+    tipos, prefixos = addon["recursos"][recurso]
+    if tipos and tipo not in tipos:
+        return False
+    return not prefixos or any(str(video_id).startswith(p) for p in prefixos)
+
+
+def consultar_addons(addons, recurso, tipo, video_id, abrir=urlopen, espera=ESPERA_ADDON):
+    """Asks every addon that serves `recurso` for this title, in parallel.
+    ({addon name: [items]}, [(addon name, short error)]). Failures are only logged by name."""
+    from concurrent.futures import ThreadPoolExecutor
+    chave = "streams" if recurso == "stream" else "subtitles"
+    alvos = [a for a in addons if suporta(a, recurso, tipo, video_id)]
+
+    def um(addon):
+        url = f"{addon['base']}/{recurso}/{tipo}/{quote(str(video_id), safe=':')}.json"
+        pedido = Request(url, headers={"User-Agent": "Nyx"})
+        with abrir(pedido, timeout=espera, context=ssl.create_default_context()) as resposta:
+            return json.load(resposta).get(chave) or []
+
+    achados, falhas = {}, []
+    if not alvos:
+        return achados, falhas
+    with ThreadPoolExecutor(max_workers=min(8, len(alvos))) as grupo:
+        tarefas = {a["nome"]: grupo.submit(um, a) for a in alvos}
+        for nome, tarefa in tarefas.items():
+            try:
+                achados[nome] = tarefa.result(timeout=espera + 2)
+            except Exception as erro:
+                curto = type(erro).__name__ + (f" {erro.code}" if hasattr(erro, "code") else "")
+                falhas.append((nome, curto))
+                registrar("addon", f"{nome}: {curto}")
+    return achados, falhas
+
+
+def chave_da_fonte(stream):
+    if stream.get("infoHash"):
+        return f"{stream['infoHash'].lower()}:{stream.get('fileIdx') or 0}"
+    return str(stream.get("url") or stream.get("externalUrl") or stream.get("ytId") or "")
+
+
+def juntar_fontes(da_pagina, dos_addons):
+    """Page links (playable on the PC) plus what the addons answered that the page did not show.
+    da_pagina: [(href, stream, addon)]; dos_addons: {addon: [stream]}. Returns summaries."""
+    fontes, vistas = [], set()
+    for href, stream, addon in da_pagina:
+        chave = chave_da_fonte(stream)
+        if chave in vistas:
+            continue
+        vistas.add(chave)
+        resumo = resumir_fonte(stream, len(fontes), addon)
+        resumo["href"] = href
+        fontes.append(resumo)
+    for addon, streams in dos_addons.items():
+        for stream in streams:
+            chave = chave_da_fonte(stream)
+            if not chave or chave in vistas:
+                continue
+            vistas.add(chave)
+            resumo = resumir_fonte(stream, len(fontes), addon)
+            resumo["href"] = ""                  # not on the page: phone only
+            fontes.append(resumo)
+    return fontes
+
+
+def legendas_disponiveis(tipo, video_id, idioma, abrir=urlopen, addons=None):
+    """(code, url) of the first subtitle in the asked language, or (None, None). Asks every
+    installed subtitle addon (OpenSubtitles v3 alone when the list is unknown)."""
+    codigos = IDIOMAS.get(_simples(idioma), [idioma.lower()[:3]])
+    lista = []
+    if addons:
+        achados, _ = consultar_addons(addons, "subtitles", tipo, video_id, abrir)
+        for itens in achados.values():
+            lista += itens
+    if not lista:
+        pedido = Request(SUBS.format(tipo=tipo, id=quote(video_id, safe=":")),
+                         headers={"User-Agent": "Nyx"})
+        with abrir(pedido, timeout=10, context=ssl.create_default_context()) as resposta:
+            lista = json.load(resposta).get("subtitles", [])
+    for codigo in codigos:
+        for item in lista:
+            if item.get("lang") == codigo:
+                return codigo, item.get("url")
+    return None, None
+
+
+def metadados(tipo, imdb, video_id, abrir=urlopen):
+    """Fields for the phone home screen: name, season/episode, episode name, poster URL."""
+    pedido = Request(META.format(tipo=tipo, id=imdb), headers={"User-Agent": "Nyx"})
+    with abrir(pedido, timeout=10, context=ssl.create_default_context()) as resposta:
+        meta = json.load(resposta).get("meta") or {}
+    dados = {"tipo": tipo, "poster_url": meta.get("poster") or ""}
+    if tipo != "series":
+        dados["filme"] = meta.get("name") or ""
+        return dados
+    partes = video_id.split(":")
+    temporada, episodio = (int(partes[1]), int(partes[2])) if len(partes) == 3 else (None, None)
+    dados.update(serie=meta.get("name") or "", temporada=temporada, episodio=episodio,
+                 nome_episodio="")
+    for video in meta.get("videos") or []:
+        if video.get("season") == temporada and (video.get("episode") or video.get("number")) == episodio:
+            dados["nome_episodio"] = video.get("name") or video.get("title") or ""
+            break
+    return dados
+
+
+def baixar_poster(url, destino, abrir=urlopen):
+    """Saves the poster next to the phone page (served locally, no outside link)."""
+    if not url:
+        return False
+    pedido = Request(url, headers={"User-Agent": "Nyx"})
+    with abrir(pedido, timeout=15, context=ssl.create_default_context()) as resposta:
+        destino.write_bytes(resposta.read(5_000_000))
+    return True
+
+
+TENTATIVAS = 3     # sources tried by "assistir" before giving up
+
+# Spoken name of each subtitle language, for the short sentence the Nyx says.
+FALA_IDIOMA = {"pt": "português", "pt-br": "português", "portugues": "português",
+               "en": "inglês", "ingles": "inglês", "es": "espanhol", "espanhol": "espanhol",
+               "fr": "francês", "frances": "francês", "it": "italiano", "italiano": "italiano",
+               "de": "alemão", "alemao": "alemão", "ja": "japonês", "japones": "japonês"}
+
+
+def para_falar(falar, detalhes=()):
+    """Tool answer in two parts: what the Nyx says, and technical details she only gives
+    when the user asks (quality, addon, seeds, failed attempts)."""
+    texto = "PARA FALAR: " + falar
+    detalhes = [d.strip().rstrip(".") for d in detalhes if d and d.strip()]
+    if detalhes:
+        texto += " SÓ SE PEDIREM (não fale): " + "; ".join(detalhes) + "."
+    return texto
+
+
+def _frase_legenda(pedida, resultado):
+    """', com legenda em português' when the player took the subtitle; otherwise says it
+    was not found. Empty when no subtitle was asked."""
+    if _sem_legenda(pedida):
+        return ""
+    nome = FALA_IDIOMA.get(_simples(pedida), pedida)
+    if resultado.endswith("escolhida."):
+        return f", com legenda em {nome}"
+    return f", mas não achei legenda em {nome}"
+
+
+def _sem_legenda(idioma):
+    return _simples(idioma or "") in ("", "nenhuma", "sem", "sem legenda", "nao", "none", "off")
+
+
+def _simples(texto):
+    import unicodedata
+    texto = unicodedata.normalize("NFKD", str(texto).lower()).encode("ascii", "ignore").decode()
+    return texto.strip()
+
+
+# ---------- the page ----------
+
+class Stremio:
+    def __init__(self):
+        self.motor = self.browser = self.pagina = None
+        self.porta = None
+        self.fontes = []          # last listing, index -> summary
+        self.video = None         # (tipo, id, video id) of the open title/episode
+        self.consulta = ""
+        self.resultados = []      # last search: (name, tipo, id)
+        self.pedido_legenda = ""  # subtitle language asked for the open title
+        self._addons = None       # installed addons, read from the Stremio profile
+        self.por_addon, self.falhas_addons = {}, []
+        self.tarefa = None
+
+    async def _conectar(self):
+        if self.browser and self.browser.is_connected() and self.pagina and not self.pagina.is_closed():
+            return self.pagina
+        porta = PORTA_APP if escutando(PORTA_APP) else PORTA_WEB if escutando(PORTA_WEB) else None
+        abriu = not porta
+        if abriu:                        # closed: open it now, hidden, instead of asking the user
+            await asyncio.to_thread(abrir_stremio, pasta(), 20, True)
+            porta = PORTA_WEB
+            await asyncio.sleep(3)           # Stremio Web loads its page after the port opens
+        from playwright.async_api import async_playwright
+        self.motor = self.motor or await async_playwright().start()
+        # Never browser.close(): over CDP it could close the user's app.
+        self.browser = await self.motor.chromium.connect_over_cdp(f"http://127.0.0.1:{porta}",
+                                                                  timeout=4000)
+        paginas = []
+        for _ in range(20):                  # a freshly opened window may still be loading
+            paginas = [p for c in self.browser.contexts for p in c.pages if "stremio" in p.url]
+            if paginas:
+                break
+            await asyncio.sleep(0.5)
+        if not paginas:
+            raise RuntimeError("Conectei, mas não achei a página do Stremio.")
+        self.pagina, self.porta = paginas[-1], porta
+        if abriu:
+            await self.janela("minimized")
+        return self.pagina
+
+    async def janela(self, estado=None):
+        """Reads (and with estado, sets) the window state over CDP: "minimized", "normal",
+        "maximized". A window the Nyx opened off the screen is brought back first."""
+        cdp = await self.pagina.context.new_cdp_session(self.pagina)
+        try:
+            janela = await cdp.send("Browser.getWindowForTarget")
+            atual = janela["bounds"]
+            if estado in ("normal", "maximized"):
+                if atual.get("windowState") != "normal":
+                    await cdp.send("Browser.setWindowBounds", {"windowId": janela["windowId"],
+                                                               "bounds": {"windowState": "normal"}})
+                if atual.get("left", 0) <= FORA_DA_TELA // 2:          # still off the screen
+                    await cdp.send("Browser.setWindowBounds", {
+                        "windowId": janela["windowId"],
+                        "bounds": {"left": LUGAR[0], "top": LUGAR[1], "width": 1280,
+                                   "height": 760}})
+            if estado:
+                await cdp.send("Browser.setWindowBounds", {"windowId": janela["windowId"],
+                                                           "bounds": {"windowState": estado}})
+            return estado or atual.get("windowState", "")
+        finally:
+            await cdp.detach()
+
+    async def mostrar(self):
+        """Shows the window to play on the PC: restored, maximized and in front.
+        A window the user left visible keeps its size; only a hidden one is maximized."""
+        try:
+            estado = await self.janela()
+            cdp = await self.pagina.context.new_cdp_session(self.pagina)
+            try:
+                bounds = (await cdp.send("Browser.getWindowForTarget"))["bounds"]
+            finally:
+                await cdp.detach()
+            escondida = estado == "minimized" or bounds.get("left", 0) <= FORA_DA_TELA // 2
+            if escondida:
+                await self.janela("maximized")
+            await self.pagina.bring_to_front()
+            await asyncio.to_thread(trazer_para_frente, self.porta)
+        except Exception as erro:            # playing matters more than the window
+            registrar("mostrar", f"FALHOU {type(erro).__name__}: {erro}")
+
+    @property
+    def no_navegador(self):
+        return self.porta == PORTA_WEB
+
+    async def _rota(self, rota, forcar=False):
+        pagina = await self._conectar()
+        if "#/player" in pagina.url and not forcar:
+            raise RuntimeError("Tem um vídeo aberto no player. Pergunte se pode sair dele "
+                               "(forcar = true).")
+        await pagina.evaluate("h => { location.hash = h; }", rota.lstrip("#"))
+        await asyncio.sleep(1.5)
+        return pagina
+
+    async def tela(self):
+        pagina = await self._conectar()
+        url = pagina.url
+        if "#/player" in url:
+            info = await pagina.evaluate("""() => { const v = document.querySelector('video');
+                return { v: v ? {p: v.paused, t: Math.round(v.currentTime), e: !!v.error} : null,
+                         txt: document.body.innerText.slice(0, 200).replace(/\\s+/g, ' ') }; }""")
+            v = info["v"]
+            if v:
+                estado = "COM ERRO" if v["e"] else "PAUSADO" if v["p"] else "TOCANDO"
+                return f"Player: vídeo {estado} em {v['t']} s."
+            return f"Player aberto. Texto: {info['txt']}"
+        if "#/detail" in url:
+            n = await pagina.locator(FONTE).count()
+            return f"Página do título, {n} fontes na tela, nada tocando."
+        if "#/search" in url:
+            return "Página de busca."
+        return "Página " + (url.split("#", 1)[1] if "#" in url else "/")
+
+    async def status(self):
+        s = situacao()
+        partes = ["app do PC aberto" if s["app"] else "Stremio Web aberto" if s["web"]
+                  else "Stremio fechado",
+                  "servidor de vídeo ligado" if s["server"] else "servidor de vídeo DESLIGADO",
+                  "página do celular ligada" if s["phone"] else "página do celular desligada"]
+        if s["app"] or s["web"]:
+            try:
+                partes.append(await self.tela())
+            except Exception as erro:
+                partes.append(f"não consegui ler a tela: {erro}")
+        return "; ".join(partes)
+
+    async def buscar(self, texto, forcar=False):
+        texto = re.sub(r"(?i)\bS\d+\s*E\d+\b|\b(temporada|season|epis[oó]dio|episode|ep)\s*\d+",
+                       "", texto)
+        texto = " ".join(texto.split())
+        if not texto:
+            return "Diga o título."
+        self.consulta = texto
+        pagina = await self._rota("#/search?search=" + quote(texto), forcar)
+        palavras = [p for p in texto.lower().split() if len(p) > 1]
+        achados = []
+        for _ in range(10):
+            itens = await pagina.evaluate("""() => { const seen = new Set();
+                return [...document.querySelectorAll('a[title][href*="/detail/"]')]
+                  .map(a => ({nome: a.title, href: a.getAttribute('href')}))
+                  .filter(x => x.href.split('/').length === 4 && !seen.has(x.href) && seen.add(x.href)); }""")
+            if itens:
+                achados = [i for i in itens if all(p in i["nome"].lower() for p in palavras)] or itens
+                break
+            await asyncio.sleep(1.5)
+        if not achados:
+            return (f'Nada para "{texto}". O catálogo usa o nome original em inglês: '
+                    "tente de novo com ele.")
+        linhas, self.resultados = [], []
+        for item in achados[:8]:
+            partes = item["href"].strip("#/").split("/")   # detail/<tipo>/<id>
+            if len(partes) >= 3:
+                partes[2] = unquote(partes[2])      # other catalogs use ids like "cs:123"
+                self.resultados.append((item["nome"], partes[1], partes[2]))
+                linhas.append(f"{item['nome']} ({partes[1]}, id {partes[2]})")
+        return "Resultados: " + "; ".join(linhas)
+
+    async def abrir_titulo(self, video_id, tipo, temporada=None, episodio=None, forcar=False):
+        if not re.fullmatch(r"[\w.:-]+", video_id or ""):
+            return "Use o id que veio de buscar."
+        if tipo == "series" and not re.fullmatch(r"tt\d+", video_id):
+            return "Essa série não é do catálogo principal (id tt...): não sei abrir o episódio."
+        if tipo == "series":
+            if not (temporada and episodio):
+                return "Em série, pergunte a temporada e o episódio antes."
+            alvo = f"{video_id}:{temporada}:{episodio}"
+            rota = f"#/detail/series/{video_id}/{quote(alvo, safe='')}"
+        else:
+            tipo, alvo = "movie", video_id
+            rota = f"#/detail/movie/{quote(video_id, safe='')}/{quote(video_id, safe='')}"
+        await self._rota(rota, forcar)
+        self.video, self.fontes = (tipo, video_id, alvo), []
+        return "Aberto. Agora use fontes."
+
+    async def addons(self):
+        """Installed addons, from Stremio's own profile (localStorage). The account key is
+        never read; addon settings stay in memory."""
+        if self._addons is None:
+            pagina = await self._conectar()
+            lista = await pagina.evaluate("""() => { try {
+                return JSON.parse(localStorage.getItem('profile')).addons.map(
+                    a => ({transportUrl: a.transportUrl, manifest: a.manifest}));
+              } catch (e) { return []; } }""")
+            self._addons = addons_do_perfil(lista)
+        return self._addons
+
+    def _nome_do_addon(self, href):
+        partes = href.split("#/player/", 1)[1].split("/") if "#/player/" in href else []
+        if len(partes) > 1:
+            transporte = unquote(partes[1])
+            for addon in self._addons or []:
+                if addon["transporte"] == transporte:
+                    return addon["nome"]
+        return ""
+
+    async def _ler_fontes(self):
+        addons = await self.addons()
+        consulta = None
+        if self.video:
+            consulta = asyncio.ensure_future(asyncio.to_thread(
+                consultar_addons, addons, "stream", self.video[0], self.video[2]))
+        da_pagina = await self._ler_da_pagina()
+        dos_addons, self.falhas_addons = (await consulta) if consulta else ({}, [])
+        fontes = juntar_fontes(da_pagina, dos_addons)
+        self.por_addon = {}
+        for f in fontes:
+            self.por_addon[f["addon"] or "?"] = self.por_addon.get(f["addon"] or "?", 0) + 1
+        return fontes
+
+    async def _ler_da_pagina(self):
+        pagina = await self._conectar()
+        anterior, estavel = -1, 0
+        for _ in range(20):                # sources arrive addon by addon: wait until stable
+            n = await pagina.locator(FONTE).count()
+            estavel = estavel + 1 if n == anterior and n > 0 else 0
+            if estavel >= 2:
+                break
+            anterior = n
+            await asyncio.sleep(1)
+        hrefs = await pagina.evaluate(
+            "s => [...document.querySelectorAll(s)].map(a => a.getAttribute('href') || '')", FONTE)
+        achadas = []
+        for href in hrefs:
+            stream = decodificar_fonte(href)
+            if stream:
+                achadas.append((href, stream, self._nome_do_addon(href)))
+        return achadas
+
+    async def listar_fontes(self, audio="qualquer", legenda=""):
+        self.pedido_legenda = legenda
+        self.fontes = await self._ler_fontes()
+        if not self.fontes:
+            return "Nenhuma fonte nesta página. Em série, abra o episódio antes."
+        boas, outras = filtrar(self.fontes, audio, self.no_navegador)
+        contagem = ", ".join(f"{n} {q}" for n, q in sorted(self.por_addon.items(),
+                                                           key=lambda x: -x[1]))
+        partes = [f"{len(self.fontes)} fontes ({contagem})."]
+        if self.falhas_addons:
+            partes.append("Sem resposta: " + ", ".join(n for n, _ in self.falhas_addons) + ".")
+        if boas:
+            partes.append("Melhores com o pedido: " + " | ".join(frase_fonte(f) for f in boas[:3]))
+        else:
+            partes.append("Nenhuma com essas especificações. Alternativas: "
+                          + " | ".join(frase_fonte(f) for f in outras[:3]))
+        if self.no_navegador:
+            partes.append("No navegador, x265 não toca: só x264 entra nas melhores.")
+        if legenda and self.video:
+            try:
+                codigo, _ = await asyncio.to_thread(legendas_disponiveis, self.video[0],
+                                                    self.video[2], legenda, urlopen,
+                                                    self._addons)
+                partes.append(f"Legenda {legenda}: " + ("tem." if codigo else "não achei."))
+            except Exception as erro:
+                partes.append(f"Não consegui conferir a legenda: {erro}")
+        return " ".join(partes)
+
+    def _fonte(self, alvo):
+        if not self.fontes:
+            raise RuntimeError("Liste as fontes antes (ação fontes).")
+        try:
+            numero = int(str(alvo).strip())
+        except ValueError:
+            raise RuntimeError("alvo = número da fonte, da lista de fontes.")
+        for f in self.fontes:
+            if f["indice"] == numero:
+                return f
+        raise RuntimeError("Esse número não está na lista de fontes.")
+
+    async def _tocar_e_conferir(self, fonte, segundos=35):
+        """Opens the source in the player and waits until the video advances.
+        (True, "") when it plays; (False, reason) on decode error, no peers or timeout."""
+        if not fonte.get("href"):
+            return False, "essa fonte só vale para o celular (a página não a mostrou)"
+        pagina = await self._conectar()
+        await self.mostrar()                 # the only moment the window appears
+        await pagina.evaluate("h => { location.hash = h; }", fonte["href"].lstrip("#"))
+        sem_pares = 0
+        for segundo in range(1, segundos + 1):
+            await asyncio.sleep(1)
+            try:
+                video = await pagina.evaluate("""() => { const v = document.querySelector('video');
+                    return v ? {t: v.currentTime, e: v.error ? 1 : 0} : null; }""")
+            except Exception:                # the page is still swapping routes
+                video = None
+            if video and video["e"]:
+                return False, "erro ao decodificar"
+            if video and video["t"] > 0.5:
+                return True, ""
+            if fonte["infoHash"] and segundo >= 12 and segundo % 4 == 0:
+                try:
+                    pares = await asyncio.to_thread(_pares, fonte["infoHash"])
+                except Exception:
+                    pares = None
+                sem_pares = sem_pares + 1 if pares == 0 else 0
+                if sem_pares >= 2:
+                    return False, "sem peers"
+        return False, f"não começou em {segundos} s"
+
+    async def tocar(self, alvo):
+        fonte = self._fonte(alvo)
+        tocou, motivo = await self._tocar_e_conferir(fonte)
+        if not tocou:
+            return para_falar("Essa fonte não funcionou. Quer tentar outra?",
+                            [f"fonte {fonte['indice']}: {motivo}"])
+        detalhes = ["fonte " + frase_fonte(fonte)]
+        sobre_legenda = ""
+        if self.pedido_legenda and not _sem_legenda(self.pedido_legenda):
+            resultado = await self.legenda(self.pedido_legenda)
+            sobre_legenda = _frase_legenda(self.pedido_legenda, resultado)
+            detalhes.append(resultado)
+        detalhes.append(await self._sincronizar(fonte))
+        return para_falar(f"Pronto, tocando{sobre_legenda}.", detalhes)
+
+    async def assistir(self, alvo, tipo="movie", temporada=None, episodio=None,
+                       audio="qualquer", legenda=""):
+        """Search, pick the best source, play it (next one on failure), subtitle, phone."""
+        alvo = (alvo or "").strip()
+        if tipo == "series" and not (temporada and episodio):
+            return "Falta a temporada e o episódio."
+        if re.fullmatch(r"tt\d+|\w+:[\w.:-]+", alvo):
+            imdb, nome = alvo, ""
+        else:
+            resposta = await self.buscar(alvo, forcar=True)
+            candidatos = [r for r in self.resultados if r[1] == tipo] or self.resultados
+            if not candidatos:
+                return resposta
+            exatos = [r for r in candidatos if _simples(r[0]) == _simples(self.consulta)]
+            if not exatos and len(candidatos) > 1:
+                return ("Achei títulos parecidos, pergunte qual e chame assistir com o id: "
+                        + "; ".join(f"{n} ({t}, id {i})" for n, t, i in candidatos[:5]))
+            nome, tipo, imdb = (exatos or candidatos)[0]
+        aberto = await self.abrir_titulo(imdb, tipo, temporada, episodio, forcar=True)
+        if not aberto.startswith("Aberto"):
+            return aberto
+        self.pedido_legenda = legenda
+        self.fontes = await self._ler_fontes()
+        if not self.fontes:
+            return para_falar(f"Não achei {nome or 'esse título'} em nenhuma fonte agora.")
+        boas, outras = filtrar(self.fontes, audio, self.no_navegador)
+        if not boas:
+            pedido, outro = (("dublado", "em áudio original") if _simples(audio).startswith("dub")
+                             else ("com esse áudio", "com outro áudio"))
+            return para_falar(f"Não achei {nome or 'esse título'} {pedido}. Quer {outro}?",
+                            ["alternativas: " + " | ".join(frase_fonte(f) for f in outras[:3])])
+        falhas = []
+        no_pc = [f for f in boas if f.get("href")]
+        if not no_pc:
+            return para_falar("Não consigo tocar esse no PC agora, mas dá para ver no celular. Quer?",
+                            ["as fontes boas não aparecem na página do Stremio para tocar no PC",
+                             " | ".join(frase_fonte(f) for f in boas[:3])])
+        for fonte in no_pc[:TENTATIVAS]:
+            tocou, motivo = await self._tocar_e_conferir(fonte)
+            if tocou:
+                break
+            falhas.append(f"fonte {fonte['indice']}: {motivo}")
+        else:
+            return para_falar(f"Não consegui uma fonte que funcione agora para {nome or 'esse título'}.",
+                            [f"tentei {len(falhas)} fontes: {'; '.join(falhas)}"])
+        nome = nome or fonte["nome"]
+        if tipo == "series":
+            nome += f", temporada {temporada}, episódio {episodio}"
+        detalhes = ["fonte " + frase_fonte(fonte)]
+        sobre_legenda = ""
+        if legenda and not _sem_legenda(legenda):
+            resultado = await self.legenda(legenda)
+            sobre_legenda = _frase_legenda(legenda, resultado)
+            detalhes.append(resultado)
+        if falhas:
+            detalhes.append(f"antes falhou: {'; '.join(falhas)}")
+        detalhes.append(await self._sincronizar(fonte))
+        return para_falar(f"Pronto, tocando {nome}{sobre_legenda}.", detalhes)
+
+    async def _sincronizar(self, fonte):
+        """Keeps the phone page on what plays on the PC. Never fails the playback."""
+        try:
+            await self._preparar_celular(fonte, "", self.pedido_legenda, abrir_qr=False)
+            return "Página do celular atualizada."
+        except Exception as erro:
+            return f"Não atualizei a página do celular: {erro}."
+
+    async def legenda(self, idioma):
+        pagina = await self._conectar()
+        if "#/player" not in pagina.url:
+            return "Só funciona com o player aberto."
+        codigos = IDIOMAS.get(_simples(idioma), [])
+        nomes = [NOMES_LEGENDA[c] for c in codigos if c in NOMES_LEGENDA] or [idioma]
+        await pagina.keyboard.press("s")
+        await asyncio.sleep(1)
+        for nome in nomes:
+            item = pagina.get_by_text(nome, exact=True)
+            if await item.count():
+                await item.first.click(timeout=4000)
+                return f"Legenda {nome} escolhida."
+        await pagina.keyboard.press("Escape")
+        return f"Não achei legenda {nomes[0]} no menu do player."
+
+    async def tecla(self, tecla):
+        pagina = await self._conectar()
+        if "#/player" not in pagina.url:
+            return "Teclas só funcionam no player."
+        await pagina.keyboard.press(tecla)
+        await asyncio.sleep(1)
+        return f"Tecla {tecla} enviada. {await self.tela()}"
+
+    async def voltar(self, forcar=False):
+        pagina = await self._conectar()
+        if "#/player" in pagina.url and not forcar:
+            return "Isso fecha o vídeo. Pergunte antes (forcar = true)."
+        await pagina.go_back()
+        await asyncio.sleep(2)
+        return await self.tela()
+
+    async def celular(self, alvo, titulo="", legenda=""):
+        fonte = self._fonte(alvo)
+        if fonte.get("externo"):
+            return "Essa fonte abre outro aplicativo ou site; não dá para pôr na página do celular."
+        return await self._preparar_celular(fonte, titulo, legenda, abrir_qr=True)
+
+    async def _preparar_celular(self, fonte, titulo, legenda, abrir_qr):
+        """Writes celular/atual.json for this source and makes sure the phone server is up."""
+        raiz = pasta()
+        ip = await asyncio.to_thread(ip_da_rede_local)
+        base = f"http://{ip}:{PORTA_STREAM}"
+        dados = {"titulo": titulo or fonte["nome"], "video": video_do_celular(fonte, base),
+                 "legenda": ""}
+        if fonte.get("direto"):
+            # Direct links may be in a format the phone browser cannot play: the Stremio
+            # server converts them (HLS), as it does for torrents.
+            dados["video_hls"] = (f"{base}/hlsv2/nyx{zlib.crc32(dados['video'].encode()):08x}/master.m3u8"
+                                  f"?mediaURL={quote(dados['video'], safe='')}"
+                                  "&videoCodecs=h264&audioCodecs=aac&maxAudioChannels=2")
+        if _sem_legenda(legenda):
+            legenda = ""
+        aviso, codigo = "", None
+        if legenda and self.video:
+            codigo, url = await asyncio.to_thread(legendas_disponiveis, self.video[0],
+                                                  self.video[2], legenda, urlopen, self._addons)
+            if url:
+                dados["legenda"] = f"{base}/subtitles.srt?from={quote(url, safe='')}"
+            else:
+                aviso = f" Não achei legenda {legenda}."
+        if dados["legenda"]:
+            dados["legenda_idioma"] = codigo
+        if self.video:
+            try:
+                extra = await asyncio.to_thread(metadados, self.video[0], self.video[1],
+                                                self.video[2])
+                poster = extra.pop("poster_url", "")
+                dados.update(extra)
+                if not titulo:
+                    dados["titulo"] = extra.get("serie") or extra.get("filme") or dados["titulo"]
+                arquivo = raiz / "celular" / "poster.jpg"
+                if await asyncio.to_thread(baixar_poster, poster, arquivo):
+                    dados["poster"] = "poster.jpg"
+                elif arquivo.exists():
+                    arquivo.unlink()
+            except Exception as erro:            # the screen still works with the title only
+                aviso += f" Sem detalhes do título: {erro}."
+        destino = raiz / "celular" / "atual.json"
+        destino.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
+        servidor = await asyncio.to_thread(ligar_servidor_celular, raiz)
+        if not abrir_qr:
+            return dados
+        abrir_janela_qr()
+        partes = [f"Pronto: {dados['titulo']} na página do celular (servidor {servidor})."
+                  f"{aviso} Abri o QR code no PC."]
+        partes.append("O celular precisa estar no mesmo Wi-Fi do PC.")
+        if not escutando(PORTA_STREAM):
+            partes.append("O servidor de vídeo do Stremio está desligado: abra o Stremio no PC.")
+        return " ".join(partes)
+
+    async def executar(self, acao, alvo="", tipo="movie", temporada=None, episodio=None,
+                       audio="qualquer", legenda="", titulo="", forcar=False):
+        raiz = pasta()
+        if acao == "assistir":
+            return await self.assistir(alvo, tipo, temporada, episodio, audio, legenda)
+        if acao == "status":
+            return await self.status()
+        if acao == "abrir":
+            return await asyncio.to_thread(abrir_stremio, raiz, 20, True)
+        if acao == "buscar":
+            return await self.buscar(alvo, forcar)
+        if acao == "abrir_titulo":
+            return await self.abrir_titulo(alvo.strip(), tipo, temporada, episodio, forcar)
+        if acao == "fontes":
+            return await self.listar_fontes(audio, legenda)
+        if acao == "tocar":
+            return await self.tocar(alvo)
+        if acao == "legenda":
+            return await self.legenda(alvo or legenda)
+        if acao == "tecla":
+            return await self.tecla(alvo)
+        if acao == "celular":
+            return await self.celular(alvo, titulo, legenda)
+        if acao == "voltar":
+            return await self.voltar(forcar)
+        return "Ação desconhecida."
+
+    async def desligar(self):
+        """Drops the connection without closing Stremio."""
+        if self.motor:
+            await self.motor.stop()
+        self.motor = self.browser = self.pagina = None
+
+    def parar(self):
+        if self.tarefa:
+            self.tarefa.cancel()
+
+    def servidor(self):
+        """'stremio' tool for Claude, running inside this process."""
+        from claude_agent_sdk import create_sdk_mcp_server, tool
+
+        @tool("stremio", DESCRICAO, ESQUEMA)
+        async def stremio(argumentos):
+            self.tarefa = asyncio.ensure_future(self.executar(**argumentos))
+            try:
+                await asyncio.wait([self.tarefa])
+                if self.tarefa.cancelled():
+                    return {"content": [{"type": "text", "text": "O usuário mandou parar."}],
+                            "is_error": True}
+                saida = self.tarefa.result()
+                registrar(argumentos.get("acao", "?"), saida)
+                return {"content": [{"type": "text", "text": saida}]}
+            except Exception as erro:
+                registrar(argumentos.get("acao", "?"), f"FALHOU {type(erro).__name__}: {erro}")
+                return {"content": [{"type": "text", "text": f"Falhou: {erro}"[:600]}],
+                        "is_error": True}
+
+        return create_sdk_mcp_server("stremio", tools=[stremio])
+
+
+def video_do_celular(fonte, base):
+    """Video address the phone can reach: torrents through the Stremio server; direct links as
+    they are (a link to this PC's own address gets the home network address)."""
+    if fonte.get("infoHash"):
+        return f"{base}/{fonte['infoHash']}/{fonte.get('fileIdx') or 0}"
+    if not fonte.get("url"):
+        raise RuntimeError("a fonte não tem vídeo")
+    return re.sub(r"^http://(127\.0\.0\.1|localhost)(?=[:/])", base.rsplit(":", 1)[0],
+                  fonte["url"])
+
+
+def _ler_stats(info_hash):
+    url = f"http://127.0.0.1:{PORTA_STREAM}/{info_hash}/stats.json"
+    with urlopen(url, timeout=5) as resposta:
+        return json.load(resposta)
+
+
+def _pares(info_hash):
+    """Peers of a torrent in the streaming server, or None when unknown."""
+    return _ler_stats(info_hash).get("peers")
+
+
+def _stats(info_hash, _file_idx=None):
+    dados = _ler_stats(info_hash)
+    pares = dados.get("peers")
+    velocidade = dados.get("downloadSpeed")
+    if pares is None:
+        return ""
+    texto = f"{pares} peers"
+    if velocidade:
+        texto += f", {velocidade / 1_000_000:.1f} MB/s"
+    return texto
+
+
+def abrir_janela_qr():
+    """Opens the Stremio window of the Nyx panel (status and QR code)."""
+    painel = Path(__file__).resolve().parent.parent / "Nyx-Panel.exe"
+    if painel.is_file():
+        subprocess.Popen([str(painel), "--tela", "stremio"],
+                         creationflags=subprocess.DETACHED_PROCESS)
+
+
+def disponivel():
+    return pasta() is not None

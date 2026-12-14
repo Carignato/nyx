@@ -22,6 +22,10 @@ comandos na sua máquina.
 - Escuta o chamado sem rede (Vosk) e transcreve a fala no próprio PC (Whisper).
 - Pede uma senha falada a cada chamada (opcional, recomendada).
 - Executa comandos no PowerShell e controla o Chrome e a Steam.
+- Opcional: procura filmes e séries no Stremio por voz e manda para o celular (precisa da
+  pasta auxiliar `stremio-web`).
+- Também conversa por texto, no PC ou no celular pela rede de casa, com a mesma senha e as
+  mesmas regras.
 - Pede "confirmo" antes de excluir ou enviar.
 - Mostra uma **carinha** na tela (a onça do logo) que dorme, acorda, ouve, pensa e fala
   junto com ele.
@@ -78,15 +82,11 @@ site**). Escolha **Olá** (português) ou **Hi** (inglês), toque em **Falar**, 
 diga a senha. Se o IP do PC mudar, leia o QR code de novo. **Desligar** encerra e oferece remover a
 regra do Firewall.
 
-**Fora de casa (opcional).** Marque **Também fora de casa** para usar também a sua rede
-[Tailscale](https://tailscale.com): Tailscale nos dois aparelhos, na mesma conta, com **HTTPS
-Certificates** e **Serve** ativados. A janela também confere isso.
-
 **Ligar sozinho junto com o Windows** mantém ligado depois de reiniciar (vem desmarcado).
 `start-call.cmd` e `stop-call.cmd`, na pasta `assistente`, fazem o mesmo pelo terminal.
 
 O link contém a chave de pareamento: não o compartilhe. **Gerar link novo** troca a chave. Nada é
-aberto para a internet (sem redirecionamento de porta, sem `tailscale funnel`). Uma conversa por
+aberto para a internet (sem redirecionamento de porta). Uma conversa por
 vez, com a senha e o "confirmo" de sempre. O que abre uma janela no PC (como o agente do Claude
 Code) ainda precisa ser respondido no PC. Um silêncio longo encerra a conversa.
 

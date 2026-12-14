@@ -203,13 +203,37 @@ def avisar(processo, linha):
         pass                     # died: the exit code tells the reason
 
 
-def conversar(processo, language="pt"):
+# The preloaded conversation keeps a Claude session open; renewed now and then, while idle.
+RENOVAR_APOS = 6 * 3600
+
+
+def precisa_renovar(processo):
+    """Why the preloaded conversation must be redone, or "" when it is fine."""
+    if processo.poll() is not None:
+        return "o processo pré-carregado terminou"
+    if any(a.stat().st_mtime > processo.inicio for a in PASTA.glob("*.py")):
+        return "o código mudou"
+    if time.time() - processo.inicio > RENOVAR_APOS:
+        return "sessão antiga"
+    return ""
+
+
+def renovar(processo):
+    """Called while listening: redoes the preloaded conversation in the background."""
+    motivo = precisa_renovar(processo)
+    if not motivo:
+        return processo
+    logging.info("Renovando a conversa pré-carregada (%s)", motivo)
+    processo.kill()
+    return preparar()
+
+
+def conversar(processo, language="pt", gatilho=None):
     """Greets right away, releases conversation mode and waits for it to finish."""
-    mudou = any(a.stat().st_mtime > processo.inicio for a in PASTA.glob("*.py"))
-    if mudou or processo.poll() is not None:     # new code, or the preloaded one died
+    if precisa_renovar(processo) in ("o processo pré-carregado terminou", "o código mudou"):
         processo.kill()
         processo = preparar()
-    avisar(processo, f"ir {language}")
+    avisar(processo, f"ir {language} {gatilho or time.time():.3f}")
     # With a password, "o que deseja" only comes after it is accepted.
     waking, greeting = (WAKING_EN, GREETING_EN) if language == "en" else (ACORDANDO, RESPOSTA)
     tocar(waking if SENHA.exists() and waking.exists() else greeting)
@@ -235,6 +259,7 @@ def ouvir():
             pass
 
     conversa = preparar()
+    conferido = time.time()
     pausada = False                  # "Pausar a escuta" no menu da carinha
     while True:
         try:
@@ -245,6 +270,8 @@ def ouvir():
                 # No audio for 5 s = microphone gone; reopens.
                 while True:
                     bloco = fila.get(timeout=5)
+                    if time.time() - conferido > 30:
+                        conversa, conferido = renovar(conversa), time.time()
                     ordem = state.comando("acordar", "pausar", "retomar")   # comes from the mouse, on the face
                     if ordem == "pausar":
                         pausada = True
@@ -260,9 +287,10 @@ def ouvir():
                         language = detector.processar(bloco)
                         if language:
                             break
+            gatilho = time.time()
             logging.info("Gatilho detectado (%s)", language)
             state.definir("acordando")
-            pausada = conversar(conversa, language)
+            pausada = conversar(conversa, language, gatilho)
             state.definir("pausada" if pausada else "dormindo")
             conversa = preparar()
             with fila.mutex:     # do not hear the end of the conversation
@@ -316,7 +344,9 @@ def main():
     trava = kernel32.CreateMutexW(None, False, "Local\\Nyx")
     if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS
         return
-    logging.basicConfig(filename=PASTA / "nyx.log", filemode="w",
+    # Emptied here, then appended to: the conversation also writes its "ready" time in it.
+    (PASTA / "nyx.log").write_text("", encoding="utf-8")
+    logging.basicConfig(filename=PASTA / "nyx.log", filemode="a",
                         level=logging.INFO, encoding="utf-8",
                         format="%(asctime)s %(message)s")
     state.definir("dormindo")

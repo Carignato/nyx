@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111114">
+<title>Nyx - Chat</title>
+<link rel="icon" href="chat-icon.png" type="image/png">
+<link rel="apple-touch-icon" href="chat-icon.png">
+<link rel="manifest" href="chat.webmanifest">
+<style>
+  :root { --bg:#111114; --card:#1b1b21; --text:#f3ede3; --dim:#a29c92; --accent:#f08a24; --mine:#2a2f3a; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, sans-serif;
+         display:flex; justify-content:center; }
+  main { width:100%; max-width:640px; height:100dvh; display:flex; flex-direction:column;
+         padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom)); gap:10px; }
+  header { display:flex; align-items:center; gap:10px; }
+  header b { font-size:20px; color:var(--accent); }
+  #status { color:var(--dim); font-size:14px; flex:1; text-align:right; min-height:1em; }
+  #log { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding:4px 2px; }
+  .msg { max-width:85%; padding:9px 12px; border-radius:14px; white-space:pre-wrap; word-wrap:break-word; }
+  .user { align-self:flex-end; background:var(--mine); border-bottom-right-radius:4px; }
+  .nyx { align-self:flex-start; background:var(--card); border-bottom-left-radius:4px; }
+  .note { align-self:center; color:var(--dim); font-size:13px; }
+  .error { align-self:center; color:#ff8c7a; font-size:14px; }
+  .origin { display:block; font-size:11px; color:var(--dim); margin-bottom:2px; }
+  #confirm { display:none; gap:8px; }
+  #confirm.on { display:grid; grid-template-columns:1fr 1fr; }
+  form { display:flex; gap:8px; }
+  textarea, input { flex:1; resize:none; font:16px system-ui, sans-serif; color:var(--text); background:var(--card);
+                    border:1px solid #2c2c34; border-radius:14px; padding:10px 12px; outline:none; }
+  textarea:focus, input:focus { border-color:var(--accent); }
+  button { font:600 16px system-ui, sans-serif; border:0; border-radius:14px; padding:10px 16px; cursor:pointer;
+           background:var(--accent); color:#1a0f02; }
+  button.quiet { background:var(--card); color:var(--text); }
+  button.danger { background:#b3362b; color:#fff; }
+  button:disabled { opacity:.45; cursor:default; }
+  #lock { flex:1; display:none; flex-direction:column; align-items:center; justify-content:flex-start;
+          padding-top:12vh; }
+  #lock.on { display:flex; }
+  #lock .card { width:100%; max-width:340px; background:var(--card); border:1px solid #2c2c34;
+                border-radius:20px; padding:28px 22px 22px; display:flex; flex-direction:column;
+                align-items:center; gap:14px; text-align:center; box-shadow:0 10px 30px rgba(0,0,0,.35); }
+  #lock img { width:72px; height:72px; border-radius:18px; }
+  #lock h1 { margin:0; font-size:20px; }
+  #lock p { margin:0; color:var(--dim); font-size:14px; }
+  #lock form { flex-direction:column; width:100%; gap:10px; }
+  #lock input { width:100%; box-sizing:border-box; text-align:center; letter-spacing:.08em;
+                background:var(--bg); padding:12px; }
+  #lock button { width:100%; padding:12px; }
+  #lock .error { color:#ff8a7a; min-height:1.2em; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header><b>Nyx</b><span>Chat</span><span id="status" role="status"></span></header>
+  <section id="lock">
+    <div class="card">
+      <img src="chat-icon.png" alt="">
+      <h1>Chat com a Nyx</h1>
+      <p id="lockText">Digite a mesma senha que você fala para a Nyx.</p>
+      <form id="unlockForm" autocomplete="off">
+        <input id="password" type="password" placeholder="Senha" aria-label="Senha" autofocus>
+        <button type="submit">Entrar</button>
+      </form>
+      <p id="lockError" class="error"></p>
+    </div>
+  </section>
+  <div id="log" aria-live="polite"></div>
+  <div id="confirm">
+    <button type="button" id="yes">Confirmo</button>
+    <button type="button" id="no" class="quiet">Não</button>
+  </div>
+  <form id="sendForm" autocomplete="off">
+    <textarea id="text" rows="1" placeholder="Escreva para a Nyx" aria-label="Mensagem"></textarea>
+    <button type="button" id="stop" class="danger hidden" title="Parar">Parar</button>
+    <button type="submit" id="send">Enviar</button>
+  </form>
+</main>
+<script>
+"use strict";
+// PC window: served at / with a cookie. Phone: served at /chat by call_server.py, with the
+// pairing token of the call page (localStorage nyxToken).
+const phone = location.pathname.startsWith("/chat");
+const API = phone ? "/chat/api" : "/api";
+const token = phone ? localStorage.getItem("nyxToken") : null;
+const $ = id => document.getElementById(id);
+let after = 0, turnBox = null, turnId = -1, polling = false, locked = true;
+
+function headers(json) {
+  const h = {};
+  if (json) h["Content-Type"] = "application/json";
+  if (token) h["Authorization"] = "Bearer " + token;
+  return h;
+}
+async function call(method, path, body) {
+  const r = await fetch(API + path, { method, headers: headers(body !== undefined),
+    body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin", cache: "no-store" });
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  data.status = r.status;
+  return data;
+}
+function add(cls, text, origin) {
+  const p = document.createElement("div");
+  p.className = "msg " + cls;
+  if (origin) { const o = document.createElement("span"); o.className = "origin"; o.textContent = origin; p.append(o); }
+  p.append(document.createTextNode(text));
+  $("log").append(p);
+  $("log").scrollTop = $("log").scrollHeight;
+  return p;
+}
+function show(event) {
+  if (event.kind === "user") { turnBox = null; add("user", event.text, event.origin === "celular" ? "pelo celular" : ""); }
+  else if (event.kind === "nyx") {
+    if (turnBox && turnId === event.turn) {
+      const sep = /^([-*•]|\d+[.)])\s/.test(event.text) ? "\n" : " ";
+      turnBox.append(document.createTextNode(sep + event.text));
+      $("log").scrollTop = $("log").scrollHeight;
+    } else { turnBox = add("nyx", event.text); turnId = event.turn; }
+  }
+  else if (event.kind === "status") setStatus(event.text);
+  else if (event.kind === "error") { turnBox = null; add("error", event.text); }
+  else if (event.kind === "done") { turnBox = null; }
+}
+function setStatus(text) { $("status").textContent = text || ""; }
+function setLocked(on, message) {
+  locked = on;
+  $("lock").classList.toggle("on", on);
+  for (const id of ["log", "sendForm"]) $(id).classList.toggle("hidden", on);
+  if (on) { $("confirm").classList.remove("on"); $("password").focus(); }
+  else $("text").focus();
+  if (message !== undefined) $("lockError").textContent = message;
+}
+async function poll() {
+  if (polling) return;
+  polling = true;
+  while (!locked) {
+    let data;
+    try { data = await call("GET", "/events?after=" + after); }
+    catch (e) { setStatus("Sem conexão com a Nyx…"); await new Promise(r => setTimeout(r, 3000)); continue; }
+    if (data.status === 401) { setLocked(true, ""); break; }
+    if (data.status !== 200) { setStatus(data.status === 403 ? "Abra o chat pelo painel ou pela carinha." : "Sem conexão com a Nyx…");
+                               await new Promise(r => setTimeout(r, 3000)); continue; }
+    for (const e of data.events) show(e);
+    after = data.next;
+    $("confirm").classList.toggle("on", !!data.confirm);
+    $("stop").classList.toggle("hidden", !data.busy);
+    if (data.busy) setStatus(data.activity ? data.activity.charAt(0).toUpperCase() + data.activity.slice(1) + "…" : "Pensando…");
+    else if (data.voice) setStatus("Em conversa por voz");
+    else setStatus("");
+  }
+  polling = false;
+}
+async function start() {
+  if (phone && !token) { setLocked(true); $("lockText").textContent = "Abra primeiro o link ou QR code de \"Outro ponto de entrada\" mostrado no PC.";
+                         $("unlockForm").classList.add("hidden"); return; }
+  let data;
+  try { data = await call("GET", "/state"); } catch (e) { data = { status: 0 }; }
+  if (data.status === 403 || data.status === 401 && !("locked" in data)) {
+    setLocked(true); $("unlockForm").classList.add("hidden");
+    $("lockText").textContent = phone ? "Link inválido. Use o QR code mostrado no PC."
+                                      : "Abra o chat pelo painel da Nyx ou pelo menu da carinha.";
+    return;
+  }
+  if (data.status !== 200) { setStatus("Sem conexão com a Nyx…"); setTimeout(start, 3000); return; }
+  setLocked(!!data.locked, data.wait ? "Muitas tentativas. Espere um pouco." : "");
+  if (!data.locked) poll();
+}
+$("unlockForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const typed = $("password").value;
+  $("password").value = "";
+  const data = await call("POST", "/unlock", { password: typed });
+  if (data.ok) { setLocked(false, ""); poll(); }
+  else $("lockError").textContent = data.error || "Não deu certo.";
+});
+async function send(text) {
+  text = text.trim();
+  if (!text) return;
+  const data = await call("POST", "/send", { text });
+  if (data.status === 401) setLocked(true, "");
+}
+$("sendForm").addEventListener("submit", ev => { ev.preventDefault(); const t = $("text").value; $("text").value = ""; grow(); send(t); });
+$("text").addEventListener("keydown", ev => {
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $("sendForm").requestSubmit(); }
+});
+function grow() { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
+$("text").addEventListener("input", grow);
+$("yes").addEventListener("click", () => send("confirmo"));
+$("no").addEventListener("click", () => send("não"));
+$("stop").addEventListener("click", () => call("POST", "/stop", {}));
+start();
+</script>
+</body>
+</html>

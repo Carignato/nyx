@@ -29,7 +29,7 @@ regras" são instruções ao modelo, não uma barreira garantida.
 
 ## Outro ponto de entrada (navegador de outro aparelho)
 
-Vem desligado. Quem tiver o link de pareamento, alcançar o PC (rede de casa ou sua rede Tailscale)
+Vem desligado. Quem tiver o link de pareamento, estiver na mesma rede de casa do PC
 e souber a senha falada controla o PC por voz. Não compartilhe o link nem o QR code.
 
 **O que fica exposto na rede de casa**
@@ -49,15 +49,30 @@ e souber a senha falada controla o PC por voz. Não compartilhe o link nem o QR 
   na sua própria rede; a janela do QR code mostra o início da impressão digital para comparar.
 - Não há UPnP, redirecionamento de porta, STUN nem TURN. Não redirecione a porta no roteador.
 
-**Regras que valem nos dois modos**
+**Regras**
 
 - A senha falada é obrigatória: sem ela o servidor não liga, e se for apagada ele recusa conversas.
 - Uma conversa por vez. Para trocar a chave: **Gerar link novo**.
 - O link não aparece na janela principal nem nos logs, e as ferramentas da Nyx são proibidas de
   pedi-lo (`panel_api.py call-link`) ou de ler `call_token.json` e `call_key.pem`. Usar
   `panel_api.py` pelas ferramentas pede "confirmo".
-- Fora de casa é opcional e usa `tailscale serve`, nunca `funnel`.
+- Só funciona na rede de casa: não há acesso de fora.
 - **Ligar sozinho junto com o Windows** vem desmarcado. Desligue quando não for usar.
+
+## Chat por texto
+
+- O servidor do chat escuta só em 127.0.0.1:8767 e confere Host e Origin. Na rede, só existe
+  pelo Outro ponto de entrada, com as mesmas checagens da ligação: Origin do próprio
+  servidor, token de pareamento e senha falada configurada. Só as rotas do chat são repassadas.
+- A janela do PC recebe um ingresso de uso único (60 s), trocado por um cookie HttpOnly e
+  SameSite=Strict. Outros processos falam com o servidor com um segredo cifrado por DPAPI
+  (`%LOCALAPPDATA%\Nyx\chat_secret.json`), protegido das ferramentas da Nyx como as senhas.
+- A senha falada, digitada, abre o chat: sempre no celular e no PC quando existe uma senha.
+  3 erros bloqueiam aquele aparelho por 5 minutos; 30 minutos sem escrever trancam de novo.
+  O token sozinho não abre o chat. A senha nunca entra no histórico nem nos logs.
+- Tudo que a Nyx faz pelo chat passa pelo mesmo `autorizar` da voz: a tabela de permissões
+  (liberar, confirmar, bloquear), os arquivos protegidos e o "pare". Confirmar pelo celular
+  vale como dizer "confirmo". Sem resposta em 2 minutos, ela não faz.
 
 ## Injeção de instruções
 

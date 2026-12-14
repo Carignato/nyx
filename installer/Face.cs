@@ -1421,6 +1421,9 @@ class Janela : Form
         };
         menu.Items.Add(acordar);
         menu.Items.Add(pausar);
+        var escrever = new ToolStripMenuItem("Escrever para a Nyx (chat)");
+        escrever.Click += delegate { AbrirChat(); };
+        menu.Items.Add(escrever);
         menu.Items.Add(new ToolStripSeparator());
         var olhos = new ToolStripMenuItem("Olhos");
         for (int i = 1; i <= 6; i++)
@@ -1610,6 +1613,24 @@ class Janela : Form
     }
 
     // Tells nyx.py (or the conversation) what to do: acordar, pausar, retomar, parar.
+    // The chat window (assistente\chat_server.py open), from the install folder next to this exe.
+    void AbrirChat()
+    {
+        if (demo) return;
+        var pasta = Path.Combine(Application.StartupPath, "assistente");
+        var python = Path.Combine(pasta, @"venv\Scripts\pythonw.exe");
+        if (!File.Exists(python)) return;
+        try
+        {
+            var inicio = new ProcessStartInfo(python, "chat_server.py open");
+            inicio.WorkingDirectory = pasta;
+            inicio.UseShellExecute = false;
+            inicio.CreateNoWindow = true;
+            Process.Start(inicio);
+        }
+        catch (Exception) { }
+    }
+
     void Comando(string ordem)
     {
         if (demo) return;
