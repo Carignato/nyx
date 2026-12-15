@@ -33,3 +33,6 @@ dist/
 *.lock
 *.connected
 messengers/profiles/
+
+# Pasta de trabalho do Stremio (perfil do Edge, código do celular), criada na pasta de instalação
+/stremio/

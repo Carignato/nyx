@@ -86,6 +86,8 @@ Precisa do Claude Code instalado e do arquivo `%LOCALAPPDATA%\Nyx\agent_session.
 {"repo_path": "C:\\caminho\\do\\repositorio\\nyx"}
 ```
 
+(O caminho acima é só um exemplo: use a pasta onde você clonou o repositório.)
+
 ## Se a carinha sumir
 
 O arquivo `%LOCALAPPDATA%\Nyx\face.log` registra quando ela abre, fecha (e por quê) ou falha.

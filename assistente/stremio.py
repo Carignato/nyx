@@ -4,9 +4,10 @@ Needs the Stremio desktop app installed (its streaming server, port 11470). The 
 page (WebView2, port 9336) is preferred; Stremio Web in Edge (port 9335, own Edge profile) is
 the fallback. Never closes either of them.
 
-Working folder (see pasta()): "folder" in %LOCALAPPDATA%\\Nyx\\stremio.json, else the older
-D:\\stremio-web helper (layout "perfil" + "celular"), else the Nyx's own folder
-%LOCALAPPDATA%\\Nyx\\stremio (layout "edge-profile" + "phone", page code in stremio_phone/).
+Working folder (see pasta()): "folder" in %LOCALAPPDATA%\\Nyx\\stremio.json when set, else
+<install folder>\\stremio, next to assistente\\ wherever the Nyx is installed (layout
+"edge-profile" + "phone", page code in stremio_phone/). A folder set in "folder" may use the older
+helper layout ("perfil" + "celular").
 
 Sources are read from the links on the page: each "#/player/..." link carries the stream
 (zlib + base64 JSON with infoHash, fileIdx and the Torrentio description), so seeds, size,
@@ -19,6 +20,7 @@ stremio_phone/server.py, or <folder>\\celular\\atual.json for the older celular\
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
 import socket
@@ -40,9 +42,10 @@ SUBS = "https://opensubtitles-v3.strem.io/subtitles/{tipo}/{id}.json"
 META = "https://v3-cinemeta.strem.io/meta/{tipo}/{id}.json"
 FONTE = 'a[class*="label-container"]'
 CONFIG = Path(os.environ.get("LOCALAPPDATA", "")) / "Nyx" / "stremio.json"
-# Older helper folder (kept working as it is). Tests point NYX_STREMIO_OLD_FOLDER elsewhere.
-PADRAO = Path(os.environ.get("NYX_STREMIO_OLD_FOLDER") or r"D:\stremio-web")
-PROPRIA = Path(os.environ.get("LOCALAPPDATA", "")) / "Nyx" / "stremio"
+# Default working folder: derived from where this file is installed (<install>\assistente\..).
+PROPRIA = Path(__file__).resolve().parent.parent / "stremio"
+# Where version 1.9.1 kept it; moved to PROPRIA on first use.
+ANTERIOR = Path(os.environ.get("LOCALAPPDATA", "")) / "Nyx" / "stremio"
 PAGINA = Path(__file__).resolve().parent / "stremio_phone"     # phone page code (versioned)
 
 # Spoken subtitle language -> OpenSubtitles code (first one found wins).
@@ -102,23 +105,37 @@ ESQUEMA = {
 # ---------- settings and local services ----------
 
 def pasta(criar=False):
-    """Working folder: "folder" in stremio.json, else D:\\stremio-web (older setups), else the
-    Nyx's own folder. None when there is none yet; criar=True creates the Nyx's own folder."""
+    """Working folder: "folder" in stremio.json when set, else <install folder>\\stremio.
+    None when there is none yet; criar=True creates the default folder."""
     try:
         escolhida = Path(json.loads(CONFIG.read_text(encoding="utf-8"))["folder"])
         if escolhida.is_dir():
             return escolhida
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    if PADRAO.is_dir():
-        return PADRAO
+    mudar_anterior()
     if criar:
         (PROPRIA / "phone").mkdir(parents=True, exist_ok=True)
     return PROPRIA if PROPRIA.is_dir() else None
 
 
+def mudar_anterior():
+    """Moves the 1.9.1 folder (%LOCALAPPDATA%\\Nyx\\stremio) to the default one, once. Never
+    overwrites; if it cannot be moved (Edge still open), it is copied and the original kept."""
+    if PROPRIA.exists() or not ANTERIOR.is_dir() or ANTERIOR.resolve() == PROPRIA.resolve():
+        return
+    try:
+        ANTERIOR.rename(PROPRIA)
+    except OSError:
+        import shutil
+        try:
+            shutil.copytree(ANTERIOR, PROPRIA)
+        except (OSError, shutil.Error) as erro:
+            logging.warning("Could not move %s to %s: %r", ANTERIOR, PROPRIA, erro)
+
+
 def antiga(raiz):
-    """Older helper layout (D:\\stremio-web): Portuguese folder names, its own servidor.py."""
+    """Older helper layout ("perfil" + "celular"): Portuguese folder names, its own servidor.py."""
     return (raiz / "celular").is_dir() or (raiz / "perfil").is_dir()
 
 
@@ -229,8 +246,21 @@ def ip_da_rede_local():
 
 
 def python_de_console():
-    # The base interpreter, not the venv's python.exe: that one is a launcher whose child
-    # dies with it. servidor.py only needs the standard library.
+    """The base interpreter, not the venv's python.exe: that one is a launcher whose child
+    dies with it. The page server only needs the standard library. Found from the venv's
+    pyvenv.cfg ("home"), else sys.base_prefix; never a fixed path."""
+    pastas = []
+    try:
+        for linha in (Path(sys.prefix) / "pyvenv.cfg").read_text(encoding="utf-8").splitlines():
+            chave, _, valor = linha.partition("=")
+            if chave.strip().lower() == "home" and valor.strip():
+                pastas.append(Path(valor.strip()))
+    except OSError:
+        pass
+    pastas.append(Path(sys.base_prefix))
+    for pasta in pastas:
+        if (pasta / "python.exe").is_file():
+            return pasta / "python.exe"
     exe = Path(getattr(sys, "_base_executable", "") or sys.executable)
     console = exe.with_name("python.exe")
     return console if console.is_file() else exe
@@ -342,7 +372,7 @@ def abrir_stremio(raiz, espera=20, escondido=False):
     if not (escutando(PORTA_APP) or escutando(PORTA_WEB)):
         posicao = [f"--window-position={FORA_DA_TELA},{FORA_DA_TELA}"] if escondido else []
         # The Nyx's own profile stays clean: no Edge sync, so no synced extensions opening
-        # their own tabs (the older D:\\stremio-web profile keeps its original flags).
+        # their own tabs (a folder with the older helper layout keeps its original flags).
         limpo = [] if antiga(raiz) else ["--disable-sync", "--disable-extensions"]
         _lancar([str(achar_edge()), f"--user-data-dir={perfil_do_edge(raiz)}",
                  f"--remote-debugging-port={PORTA_WEB}", "--no-first-run",
@@ -1334,5 +1364,5 @@ def abrir_janela_qr():
 
 
 def disponivel():
-    """The tool is on when Stremio is installed or an older helper folder exists."""
+    """The tool is on when Stremio is installed or a working folder exists."""
     return RUNTIME.is_file() or pasta() is not None

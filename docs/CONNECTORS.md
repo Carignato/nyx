@@ -143,15 +143,21 @@ instalado no PC (`%LOCALAPPDATA%\Programs\Stremio\stremio-runtime.exe`).
 
 ### Pasta de trabalho
 
-- Usuário novo: `%LOCALAPPDATA%\Nyx\stremio\`, criada no primeiro uso, com `edge-profile\`
-  (perfil do Edge da Nyx, sem sincronização e sem extensões) e `phone\` (`config.json` com o
-  código de acesso gerado na primeira vez, `current.json` com o título atual e `poster.jpg`). O
-  código da página do celular é versionado em `assistente\stremio_phone\` (`server.py` e
-  ícones).
-- Compatibilidade: se existir `D:\stremio-web` (pasta auxiliar antiga) ou a chave `folder` em
-  `%LOCALAPPDATA%\Nyx\stremio.json`, a Nyx continua usando essa pasta do jeito antigo
-  (`perfil\`, `celular\servidor.py`, `celular\atual.json`). Ordem: `folder` (se existir),
-  `D:\stremio-web`, pasta da Nyx.
+- Padrão: `<pasta de instalação da Nyx>\stremio\` (por exemplo
+  `%LOCALAPPDATA%\Programs\Nyx\stremio\`), descoberta em tempo de execução a partir do próprio
+  `assistente\stremio.py`, criada no primeiro uso, com `edge-profile\` (perfil do Edge da Nyx,
+  sem sincronização e sem extensões) e `phone\` (`config.json` com o código de acesso gerado na
+  primeira vez, `current.json` com o título atual e `poster.jpg`). O código da página do celular
+  é versionado em `assistente\stremio_phone\` (`server.py` e ícones). O instalador só
+  sobrescreve arquivos do programa; essa pasta continua lá nas atualizações.
+- Outra pasta: só se estiver configurada em `folder` no `%LOCALAPPDATA%\Nyx\stremio.json`, por
+  exemplo `{"folder": "E:\\minha-pasta-do-stremio"}`. Se ela tiver o layout auxiliar antigo
+  (`perfil\`, `celular\servidor.py`, `celular\atual.json`), a Nyx usa do jeito antigo. Se a
+  pasta configurada não existir, volta para o padrão.
+- A versão 1.9.1 guardava em `%LOCALAPPDATA%\Nyx\stremio\`: no primeiro uso essa pasta é
+  movida para o padrão (copiada, se o Edge estiver aberto), sem sobrescrever nada.
+- O servidor da página do celular roda com o Python base do venv (`home` do
+  `venv\pyvenv.cfg`, ou `sys.base_prefix`), nunca com um caminho fixo.
 
 ### Como funciona
 

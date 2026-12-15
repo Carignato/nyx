@@ -81,7 +81,8 @@ Optional. Requirements: the Stremio desktop app for Windows and a Stremio accoun
    `assistente/stremio_addons.json`.
 4. **Celular** (Phone) tab: QR code for the phone page (same Wi-Fi as the PC).
 
-Nyx keeps its Stremio files in `%LOCALAPPDATA%\Nyx\stremio`. Details in
+Nyx keeps its Stremio files in the `stremio` folder inside its install folder
+(by default `%LOCALAPPDATA%\Programs\Nyx\stremio`). Details in
 [docs/CONNECTORS.md](docs/CONNECTORS.md) (in Portuguese).
 
 ## Another way into Nyx

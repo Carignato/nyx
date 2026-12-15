@@ -112,7 +112,7 @@ fixe a versão e use `"confirmar": true` nos que enviam, compram ou alteram dado
 - `assistente\stremio_addons.json` só aceita links públicos `https://` ou `stremio://`. Nunca
   ponha ali o link de instalação do seu perfil.
 - A página do celular (porta 8787) só abre com o código de acesso (cookie HttpOnly). O código
-  fica em `%LOCALAPPDATA%\Nyx\stremio\phone\config.json`; o QR code é a chave: não compartilhe.
+  fica em `<pasta de instalação>\stremio\phone\config.json`; o QR code é a chave: não compartilhe.
   Para trocar o código, apague esse arquivo e reinicie a página.
 - Addons de terceiros não são da Nyx nem do Stremio: instale só os que você confia.
 

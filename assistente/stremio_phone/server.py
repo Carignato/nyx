@@ -5,7 +5,7 @@ The code lives in <data>\\config.json ("code") and is created on the first run; 
 never prints it. The Nyx (assistente/stremio.py) writes <data>\\current.json (what to play) and
 <data>\\poster.jpg; the icons are next to this file.
 
-Usage: python server.py --data <folder>   (default: %LOCALAPPDATA%\\Nyx\\stremio\\phone)
+Usage: python server.py --data <folder>   (default: <install folder>\\stremio\\phone)
 """
 import argparse
 import hashlib
@@ -22,7 +22,8 @@ from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import urlopen
 
 HERE = os.path.dirname(os.path.abspath(__file__))          # icons
-DATA = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Nyx", "stremio", "phone")
+# Default data folder: <install folder>\stremio\phone (this file is in assistente\stremio_phone).
+DATA = os.path.join(os.path.dirname(os.path.dirname(HERE)), "stremio", "phone")
 PORTA = 8787
 COOKIE = "stremio_celular"
 

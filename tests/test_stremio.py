@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import sys
+import subprocess
 import zlib
 from pathlib import Path
 from urllib.parse import quote
@@ -248,8 +249,9 @@ def offline():
 
 
 def pastas():
-    """Working folder: the Nyx's own folder for a new user, the older D:\\stremio-web layout
-    kept as it is, and "folder" in stremio.json. All in a temporary folder."""
+    """Working folder: <install folder>\\stremio by default (wherever the Nyx is installed),
+    "folder" in stremio.json when set (older helper layout kept as it is), the 1.9.1 folder
+    moved once. All in a temporary folder."""
     import shutil
     import tempfile
     falhas = 0
@@ -261,14 +263,36 @@ def pastas():
         print(("OK  " if ok else "FALHOU ") + nome + ("" if ok else f": {obtido!r} != {esperado!r}"))
 
     base = Path(tempfile.mkdtemp(prefix="nyx-stremio-"))
-    guardado = stremio.CONFIG, stremio.PADRAO, stremio.PROPRIA
+    guardado = stremio.CONFIG, stremio.PROPRIA, stremio.ANTERIOR
     try:
+        confere("padrão segue a instalação", stremio.PROPRIA,
+                Path(stremio.__file__).resolve().parent.parent / "stremio")
+        confere("sem caminho fixo de disco", "stremio-web" in Path(stremio.__file__).read_text(
+            encoding="utf-8"), False)
+
+        # A copy of the program in another folder: the default must follow it.
+        instalada = base / "Outro Lugar" / "Nyx"
+        shutil.copytree(Path(stremio.__file__).parent / "stremio_phone",
+                        instalada / "assistente" / "stremio_phone")
+        shutil.copy2(stremio.__file__, instalada / "assistente" / "stremio.py")
+        conferir = ("import sys; sys.path.insert(0, sys.argv[1]); import stremio; "
+                    "sys.path.insert(0, sys.argv[1] + '/stremio_phone'); import server; "
+                    "print(stremio.PROPRIA); print(server.DATA)")
+        saida = subprocess.run([sys.executable, "-c", conferir, str(instalada / "assistente")],
+                               capture_output=True, text=True, timeout=60)
+        confere("instalação em outra pasta", saida.stdout.split("\n")[:2],
+                [str(instalada / "stremio"), str(instalada / "stremio" / "phone")])
+
+        python = stremio.python_de_console()
+        confere("python base sem caminho fixo", (python.is_file(), python.name,
+                                                 "venv" in python.parts), (True, "python.exe", False))
+
         stremio.CONFIG = base / "Nyx" / "stremio.json"
-        stremio.PADRAO = base / "stremio-web"
-        stremio.PROPRIA = base / "Nyx" / "stremio"
+        stremio.PROPRIA = instalada / "stremio"
+        stremio.ANTERIOR = base / "Nyx" / "stremio"
         confere("usuário novo: sem pasta ainda", stremio.pasta(), None)
         raiz = stremio.pasta(criar=True)
-        confere("cria a pasta da Nyx", (raiz, (raiz / "phone").is_dir()), (stremio.PROPRIA, True))
+        confere("cria a pasta na instalação", (raiz, (raiz / "phone").is_dir()), (stremio.PROPRIA, True))
         confere("layout novo", (stremio.antiga(raiz), stremio.perfil_do_edge(raiz).name,
                                 stremio.arquivo_atual(raiz).name), (False, "edge-profile", "current.json"))
         codigo = stremio.codigo_do_celular(raiz)
@@ -281,11 +305,24 @@ def pastas():
         confere("página do celular existe no repo", all((stremio.PAGINA / n).is_file() for n in (
             "server.py", "icon-192.png", "icon-512.png", "apple-touch-icon.png")), True)
 
-        antiga = stremio.PADRAO
+        # Folder of version 1.9.1 (%LOCALAPPDATA%\\Nyx\\stremio): moved once, never overwritten.
+        shutil.rmtree(stremio.PROPRIA)
+        (stremio.ANTERIOR / "phone").mkdir(parents=True)
+        (stremio.ANTERIOR / "phone" / "config.json").write_text('{"code": "x1"}', encoding="utf-8")
+        confere("pasta da 1.9.1 vai para a instalação", (stremio.pasta(), stremio.ANTERIOR.exists(),
+                stremio.codigo_do_celular(stremio.PROPRIA)), (stremio.PROPRIA, False, "x1"))
+        (stremio.ANTERIOR / "phone").mkdir(parents=True)
+        stremio.pasta()
+        confere("não sobrescreve", (stremio.codigo_do_celular(stremio.PROPRIA),
+                                    stremio.ANTERIOR.is_dir()), ("x1", True))
+
+        antiga = base / "ajudante-antigo"
         (antiga / "celular").mkdir(parents=True)
         (antiga / "perfil").mkdir()
         (antiga / "celular" / "config.json").write_text('{"codigo": "abc123"}', encoding="utf-8")
-        confere("D:\\stremio-web continua valendo", stremio.pasta(), antiga)
+        confere("pasta antiga sem folder não vale", stremio.pasta(), stremio.PROPRIA)
+        stremio.CONFIG.write_text(json.dumps({"folder": str(antiga)}), encoding="utf-8")
+        confere("folder com layout antigo", stremio.pasta(), antiga)
         confere("layout antigo intacto", (stremio.antiga(antiga), stremio.perfil_do_edge(antiga).name,
                                           stremio.arquivo_atual(antiga).relative_to(antiga).as_posix()),
                 (True, "perfil", "celular/atual.json"))
@@ -298,9 +335,10 @@ def pastas():
         stremio.CONFIG.write_text(json.dumps({"folder": str(outra)}), encoding="utf-8")
         confere("stremio.json manda", stremio.pasta(), outra)
         stremio.CONFIG.write_text(json.dumps({"folder": str(base / "sumiu")}), encoding="utf-8")
-        confere("pasta do stremio.json sumiu: volta para a antiga", stremio.pasta(), antiga)
+        confere("pasta do stremio.json sumiu: volta para a da instalação", stremio.pasta(),
+                stremio.PROPRIA)
     finally:
-        stremio.CONFIG, stremio.PADRAO, stremio.PROPRIA = guardado
+        stremio.CONFIG, stremio.PROPRIA, stremio.ANTERIOR = guardado
         shutil.rmtree(base, ignore_errors=True)
 
     html = ('<a href="https://dl.strem.io/stremio-shell-ng/v5.0.9/StremioSetup-v5.0.9_x64.exe">'
@@ -349,7 +387,6 @@ def pagina_do_celular():
     """Runs stremio_phone/server.py on a test port with a temporary data folder."""
     import shutil
     import socket
-    import subprocess
     import tempfile
     import time
     from urllib.error import HTTPError

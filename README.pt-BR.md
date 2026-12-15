@@ -78,7 +78,8 @@ Opcional. Requisitos: o app do Stremio para Windows e uma conta do Stremio. Abra
    `assistente/stremio_addons.json`.
 4. Aba **Celular**: QR code da página do celular (mesmo Wi-Fi do PC).
 
-A Nyx guarda os arquivos do Stremio em `%LOCALAPPDATA%\Nyx\stremio`. Detalhes em
+A Nyx guarda os arquivos do Stremio na pasta `stremio` dentro da pasta de instalação
+(por padrão `%LOCALAPPDATA%\Programs\Nyx\stremio`). Detalhes em
 [docs/CONNECTORS.md](docs/CONNECTORS.md).
 
 ## Outro ponto de entrada
