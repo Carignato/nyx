@@ -22,8 +22,8 @@ comandos na sua máquina.
 - Escuta o chamado sem rede (Vosk) e transcreve a fala no próprio PC (Whisper).
 - Pede uma senha falada a cada chamada (opcional, recomendada).
 - Executa comandos no PowerShell e controla o Chrome e a Steam.
-- Opcional: procura filmes e séries no Stremio por voz e manda para o celular (precisa da
-  pasta auxiliar `stremio-web`).
+- Opcional: procura filmes e séries no Stremio por voz e manda para o celular (veja
+  [Stremio](#stremio) abaixo).
 - Também conversa por texto, no PC ou no celular pela rede de casa, com a mesma senha e as
   mesmas regras.
 - Pede "confirmo" antes de excluir ou enviar.
@@ -61,6 +61,25 @@ dois idiomas, depois da saudação.
 Na conversa em inglês, alguns comandos do próprio programa (hora, tokens, modelo, pausa, modo
 jogo) ainda são reconhecidos e respondidos só em português. A imagem no topo traz a lista maior
 de comandos.
+
+## Stremio
+
+Opcional. Requisitos: o app do Stremio para Windows e uma conta do Stremio. Abra
+**Painel do Nyx > Conectores > Stremio**:
+
+1. **Instalar o Stremio**, se faltar: a Nyx baixa o instalador oficial de
+   [stremio.com/downloads](https://www.stremio.com/downloads), confere a assinatura digital
+   (Smart Code OOD) e só abre depois do seu "sim". O Stremio não vem dentro do instalador da Nyx.
+2. **Entrar na conta do Stremio**: abre o Stremio Web no perfil do Edge da Nyx, na tela de login.
+   O painel só mostra se a conta está conectada; nunca lê o seu e-mail.
+3. **Addons recomendados**: links para as páginas públicas oficiais dos addons com que a Nyx foi
+   testada (Torrentio, FrostStream). Cinemeta, YouTube, WatchHub, Public Domain Movies,
+   OpenSubtitles v3 e Local Files já vêm no Stremio. A lista fica em
+   `assistente/stremio_addons.json`.
+4. Aba **Celular**: QR code da página do celular (mesmo Wi-Fi do PC).
+
+A Nyx guarda os arquivos do Stremio em `%LOCALAPPDATA%\Nyx\stremio`. Detalhes em
+[docs/CONNECTORS.md](docs/CONNECTORS.md).
 
 ## Outro ponto de entrada
 

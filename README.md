@@ -23,7 +23,7 @@ runs commands on your machine.
 - Asks for a spoken password on every call (optional, recommended).
 - Runs PowerShell commands and controls Chrome and Steam.
 - Optional: finds films and series in Stremio by voice and sends them to your phone
-  (needs the separate `stremio-web` helper folder).
+  (see [Stremio](#stremio) below).
 - Text chat too, on the PC or on the phone over your home network, with the same password
   and rules.
 - Asks for "confirmo" ("I confirm") before deleting or sending.
@@ -64,6 +64,25 @@ created a password, say it after the greeting, the same one in both languages.
 In an English conversation, a few built-in commands (time, tokens, model, pause, game mode) are
 still recognized and answered in Portuguese only. The image at the top has the longer list of
 commands, in Portuguese.
+
+## Stremio
+
+Optional. Requirements: the Stremio desktop app for Windows and a Stremio account. Open
+**Painel do Nyx > Conectores > Stremio**:
+
+1. **Instalar o Stremio** (Install Stremio), if it is missing: Nyx downloads the official
+   installer from [stremio.com/downloads](https://www.stremio.com/downloads), checks its digital
+   signature (Smart Code OOD) and opens it only after you say yes. Stremio is not bundled.
+2. **Entrar na conta do Stremio** (Sign in): opens Stremio Web in Nyx's own Edge profile on the
+   sign-in screen. The panel only shows whether you are signed in; it never reads your e-mail.
+3. **Addons recomendados** (Recommended addons): links to the official public pages of the
+   addons Nyx was tested with (Torrentio, FrostStream). Cinemeta, YouTube, WatchHub, Public
+   Domain Movies, OpenSubtitles v3 and Local Files already come with Stremio. The list is in
+   `assistente/stremio_addons.json`.
+4. **Celular** (Phone) tab: QR code for the phone page (same Wi-Fi as the PC).
+
+Nyx keeps its Stremio files in `%LOCALAPPDATA%\Nyx\stremio`. Details in
+[docs/CONNECTORS.md](docs/CONNECTORS.md) (in Portuguese).
 
 ## Another way into Nyx
 

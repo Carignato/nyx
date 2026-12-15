@@ -115,11 +115,49 @@ e sem biblioteca extra. A conta é ligada com uma **senha de app** do Google.
 
 ## Conector Stremio (filmes e séries)
 
-Ferramenta interna (`assistente/stremio.py`), ligada sozinha quando existe a pasta auxiliar
-`D:\stremio-web` (ou a indicada em `%LOCALAPPDATA%\Nyx\stremio.json`, chave `folder`).
+Ferramenta interna (`assistente/stremio.py`), ligada sozinha quando o app do Stremio está
+instalado no PC (`%LOCALAPPDATA%\Programs\Stremio\stremio-runtime.exe`).
 
-- Controla o app do Stremio no PC pela porta de depuração 9336 (preferido) ou o Stremio Web
-  no Edge pela 9335 (`abrir-stremio.bat`). Nunca fecha nenhum dos dois.
+### Requisitos e primeira configuração
+
+1. **Painel do Nyx > Conectores > Stremio**, aba **Stremio e addons**. Se o Stremio não estiver
+   instalado, clique em **Instalar o Stremio**: a Nyx lê o link do instalador oficial em
+   [stremio.com/downloads](https://www.stremio.com/downloads) (só aceita `https://dl.strem.io/`),
+   baixa para `%TEMP%\Nyx\stremio-setup`, confere a assinatura digital (Authenticode válida, de
+   *Smart Code OOD*, a empresa do Stremio) e só abre o instalador depois do seu **Sim**. Se a
+   assinatura não conferir, o arquivo é apagado. O Stremio não vem dentro do instalador da Nyx.
+2. Clique em **Entrar na conta do Stremio**: abre o Stremio Web no perfil do Edge da Nyx, já na
+   tela de login. Entre com a sua conta (ou crie uma) e clique em **Atualizar**. Se o Edge pedir
+   permissão para acessar outros apps do aparelho, permita: é o servidor de vídeo do Stremio
+   (porta 11470). O painel mostra só "conta conectada" ou "sem conta": não lê o e-mail nem a
+   chave da conta.
+3. **Addons recomendados:** os que já vêm no Stremio (Cinemeta, YouTube, WatchHub, Public Domain
+   Movies, OpenSubtitles v3, Local Files) aparecem só como lista. Os outros têm o botão
+   **Instalar**, que abre a página pública oficial do addon (Torrentio:
+   `https://torrentio.strem.fun/configure`; FrostStream: `https://froststream.cc/`, que pede conta
+   no site). Depois de entrar na conta, os instalados aparecem como "instalado". A lista fica em
+   `assistente\stremio_addons.json` (fácil de editar: `id`, `name`, `builtin`, `link`,
+   `manifest`, `note`). Só vale link público `https://` ou `stremio://`; nunca ponha ali o link
+   de instalação do seu perfil, que pode levar chave de debrid.
+4. Para o celular, aba **Celular** (veja abaixo).
+
+### Pasta de trabalho
+
+- Usuário novo: `%LOCALAPPDATA%\Nyx\stremio\`, criada no primeiro uso, com `edge-profile\`
+  (perfil do Edge da Nyx, sem sincronização e sem extensões) e `phone\` (`config.json` com o
+  código de acesso gerado na primeira vez, `current.json` com o título atual e `poster.jpg`). O
+  código da página do celular é versionado em `assistente\stremio_phone\` (`server.py` e
+  ícones).
+- Compatibilidade: se existir `D:\stremio-web` (pasta auxiliar antiga) ou a chave `folder` em
+  `%LOCALAPPDATA%\Nyx\stremio.json`, a Nyx continua usando essa pasta do jeito antigo
+  (`perfil\`, `celular\servidor.py`, `celular\atual.json`). Ordem: `folder` (se existir),
+  `D:\stremio-web`, pasta da Nyx.
+
+### Como funciona
+
+- Controla o app do Stremio no PC pela porta de depuração 9336 (preferido, quando configurada)
+  ou o Stremio Web no Edge pela 9335, com o perfil da pasta de trabalho. Nunca fecha nenhum
+  dos dois.
 - "Quero assistir X" já é a ordem de tocar. Com título, áudio (dublado ou original), legenda
   e, em série, temporada e episódio, a ação `assistir` faz tudo sem perguntar: busca pelo nome
   em inglês, abre o título, lê as fontes direto dos links da página (seeds, tamanho, codec,
@@ -148,30 +186,33 @@ Ferramenta interna (`assistente/stremio.py`), ligada sozinha quando existe a pas
   foco: busca, fontes e escolha acontecem escondidas. Ela só aparece (maximizada e na frente) na
   hora de tocar no PC. Para o celular nada aparece: o vídeo vem direto do servidor 11470. Um
   Stremio que você já deixou aberto e visível não é escondido. O Edge sobe sem freio de segundo
-  plano (`--disable-background-timer-throttling` e afins). O `.bat` manual abre visível, como antes.
+  plano (`--disable-background-timer-throttling` e afins).
 - Confere se tocou: o vídeo do player precisa andar em até 35 s. Erro de decodificação, 0 peers
   em duas leituras seguidas ou tempo esgotado passam para a próxima fonte, até 3; então avisa.
-- Tudo que toca no PC (por `assistir` ou `tocar`) também vai para `celular\atual.json`, e o
+- Tudo que toca no PC (por `assistir` ou `tocar`) também vai para o título atual da página do
+  celular (`phone\current.json`, ou `celular\atual.json` na pasta antiga), e o
   servidor do celular é ligado se estiver desligado. A janela do QR code só abre com a ação
   celular.
-- **Celular:** o celular precisa estar no mesmo Wi-Fi do PC. A ação celular grava
-  `celular\atual.json` (vídeo e legenda pelo IP do PC na rede de casa, detectado na hora:
+- **Celular:** o celular precisa estar no mesmo Wi-Fi do PC. A ação celular grava o título
+  atual (vídeo e legenda pelo IP do PC na rede de casa, detectado na hora:
   adaptador com rota padrão e menor métrica, ignorando Tailscale, Hyper-V, WSL e VPN; dá para
-  fixar com a chave `phone_ip` em `stremio.json`), liga `celular\servidor.py` (porta 8787) se estiver desligado e abre a janela
-  Stremio do painel com o QR code. A saída do servidor é descartada, porque ele imprime o
-  código de acesso.
+  fixar com a chave `phone_ip` em `stremio.json`), liga o servidor da página (porta 8787;
+  `assistente\stremio_phone\server.py --data <pasta>\phone`, ou `celular\servidor.py` na pasta
+  antiga) se estiver desligado e abre a janela Stremio do painel na aba Celular, com o QR code.
+  A saída do servidor é descartada (o servidor antigo imprime o código de acesso; o novo não).
 - **Página do celular:** só mostra o que está escolhido (pôster, série, temporada, episódio e nome
   do episódio, ou o filme), com o botão Assistir (player na própria página, legenda em WebVTT
   ligada por padrão; se o formato não tocar, tenta o HLS do servidor do Stremio e depois oferece
   o VLC) e Falar com a Nyx (abre o Outro ponto de entrada em `https://<IP local>:8766/`). O
-  `atual.json` ganhou `tipo`, `serie`/`filme`, `temporada`, `episodio`, `nome_episodio`,
+  arquivo do título atual tem `tipo`, `serie`/`filme`, `temporada`, `episodio`, `nome_episodio`,
   `legenda_idioma` e `poster` (o pôster é baixado para a pasta da página), mantendo `titulo`,
   `video` e `legenda`.
 - A página do celular tem também **Chat com a Nyx**, que abre o chat por texto pelo Outro ponto
   de entrada (`https://<IP local>:8766/chat`).
-- **Painel do Nyx > Conectores > Stremio** (`--tela stremio`): estado do Stremio, do servidor de vídeo
-  (11470) e da página do celular, QR code e o passo a passo para fixar a página na tela
-  inicial do celular.
+- **Painel do Nyx > Conectores > Stremio** (`--tela stremio`; `--tela stremio-phone` abre direto na
+  aba Celular): aba **Stremio e addons** (instalado e versão, conta, aberto ou fechado, addons
+  recomendados) e aba **Celular** (servidor de vídeo 11470, página do celular, QR code e o passo
+  a passo para fixar a página na tela inicial do celular).
 
 ## Adicione os conectores que quiser
 

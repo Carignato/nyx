@@ -6,7 +6,7 @@ microfone → nyx.py (chamado, offline)
                     ├ ps        PowerShell persistente      terminal.py
                     ├ nav       Chrome por CDP (9333)       browser.py
                     ├ steam     links steam://              steam.py
-                    ├ stremio   Stremio por CDP (9336/9335)  stremio.py (se houver D:\stremio-web)
+                    ├ stremio   Stremio por CDP (9336/9335)  stremio.py (se o Stremio estiver instalado)
                     ├ web       Obscura e Firecrawl         web.py
                     ├ celular   adb pela rede               phone.py
                     ├ mensagens WhatsApp/Teams/Facebook web  messages.py → messengers/

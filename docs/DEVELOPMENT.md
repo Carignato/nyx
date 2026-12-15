@@ -41,7 +41,7 @@ assistente\venv\Scripts\python.exe tests\test_persona.py     # sem rede; montage
 assistente\venv\Scripts\python.exe tests\try_persona.py [--antes]  # conversas de exemplo por texto (gasta tokens)
 assistente\venv\Scripts\python.exe tests\test_gmail.py         # sem rede; com NYX_GMAIL lê a caixa de entrada
 assistente\venv\Scripts\python.exe tests\test_terminal.py     # sem rede
-assistente\venv\Scripts\python.exe tests\test_stremio.py      # sem rede; "live" busca no Stremio aberto, sem tocar
+assistente\venv\Scripts\python.exe tests\test_stremio.py      # sem rede (fontes, pasta de trabalho, página do celular numa porta de teste); "links" confere os manifests e o link do instalador; "live" busca no Stremio aberto, sem tocar
 assistente\venv\Scripts\python.exe tests\test_chat.py         # chat sem Claude: senha, bloqueio, confirmação, pare
 assistente\venv\Scripts\python.exe tests\test_web.py          # usa rede, Obscura e Firecrawl
 assistente\venv\Scripts\python.exe tests\test_phone.py      # precisa do celular conectado

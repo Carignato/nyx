@@ -1,4 +1,6 @@
-"""Tests the Stremio tool. With no argument: offline (decoding and filtering of sources).
+"""Tests the Stremio tool. With no argument: offline (decoding and filtering of sources, the
+working folder in a temporary place, the setup helpers and the phone page on a test port).
+"links" checks the public addon manifests and the official installer link (network).
 "live" searches "The Hunger Games" in the open Stremio and lists sources: never plays
 anything, and puts the page back where it was."""
 import asyncio
@@ -13,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "assistente"))
 sys.stdout.reconfigure(encoding="utf-8")
 
 import stremio  # noqa: E402
+import stremio_setup  # noqa: E402
 
 
 def href(stream):
@@ -244,6 +247,174 @@ def offline():
     return falhas
 
 
+def pastas():
+    """Working folder: the Nyx's own folder for a new user, the older D:\\stremio-web layout
+    kept as it is, and "folder" in stremio.json. All in a temporary folder."""
+    import shutil
+    import tempfile
+    falhas = 0
+
+    def confere(nome, obtido, esperado):
+        nonlocal falhas
+        ok = obtido == esperado
+        falhas += not ok
+        print(("OK  " if ok else "FALHOU ") + nome + ("" if ok else f": {obtido!r} != {esperado!r}"))
+
+    base = Path(tempfile.mkdtemp(prefix="nyx-stremio-"))
+    guardado = stremio.CONFIG, stremio.PADRAO, stremio.PROPRIA
+    try:
+        stremio.CONFIG = base / "Nyx" / "stremio.json"
+        stremio.PADRAO = base / "stremio-web"
+        stremio.PROPRIA = base / "Nyx" / "stremio"
+        confere("usuário novo: sem pasta ainda", stremio.pasta(), None)
+        raiz = stremio.pasta(criar=True)
+        confere("cria a pasta da Nyx", (raiz, (raiz / "phone").is_dir()), (stremio.PROPRIA, True))
+        confere("layout novo", (stremio.antiga(raiz), stremio.perfil_do_edge(raiz).name,
+                                stremio.arquivo_atual(raiz).name), (False, "edge-profile", "current.json"))
+        codigo = stremio.codigo_do_celular(raiz)
+        gravado = json.loads((raiz / "phone" / "config.json").read_text(encoding="utf-8"))
+        confere("código gerado na primeira vez", (len(codigo) >= 12, gravado), (True, {"code": codigo}))
+        confere("código não muda", stremio.codigo_do_celular(raiz), codigo)
+        comando = stremio.comando_do_celular(raiz)
+        confere("servidor versionado", (Path(comando[0]) == stremio.PAGINA / "server.py",
+                                        comando[1:]), (True, ["--data", str(raiz / "phone")]))
+        confere("página do celular existe no repo", all((stremio.PAGINA / n).is_file() for n in (
+            "server.py", "icon-192.png", "icon-512.png", "apple-touch-icon.png")), True)
+
+        antiga = stremio.PADRAO
+        (antiga / "celular").mkdir(parents=True)
+        (antiga / "perfil").mkdir()
+        (antiga / "celular" / "config.json").write_text('{"codigo": "abc123"}', encoding="utf-8")
+        confere("D:\\stremio-web continua valendo", stremio.pasta(), antiga)
+        confere("layout antigo intacto", (stremio.antiga(antiga), stremio.perfil_do_edge(antiga).name,
+                                          stremio.arquivo_atual(antiga).relative_to(antiga).as_posix()),
+                (True, "perfil", "celular/atual.json"))
+        confere("código antigo preservado", stremio.codigo_do_celular(antiga), "abc123")
+        confere("servidor antigo", stremio.comando_do_celular(antiga),
+                [str(antiga / "celular" / "servidor.py")])
+
+        outra = base / "outra"
+        outra.mkdir()
+        stremio.CONFIG.write_text(json.dumps({"folder": str(outra)}), encoding="utf-8")
+        confere("stremio.json manda", stremio.pasta(), outra)
+        stremio.CONFIG.write_text(json.dumps({"folder": str(base / "sumiu")}), encoding="utf-8")
+        confere("pasta do stremio.json sumiu: volta para a antiga", stremio.pasta(), antiga)
+    finally:
+        stremio.CONFIG, stremio.PADRAO, stremio.PROPRIA = guardado
+        shutil.rmtree(base, ignore_errors=True)
+
+    html = ('<a href="https://dl.strem.io/stremio-shell-ng/v5.0.9/StremioSetup-v5.0.9_x64.exe">'
+            '<a href="https://dl.strem.io/stremio-shell-ng/v5.0.24/StremioSetup-v5.0.24_x64.exe">'
+            '<a href="https://dl.strem.io/stremio-shell-ng/v5.0.24/StremioSetup-v5.0.24_arm64.exe">'
+            '<a href="https://evil.example/stremio-shell-ng/v9.0.0/StremioSetup-v9.0.0_x64.exe">')
+    confere("link mais novo do site oficial", stremio_setup.escolher_link(html, "x64"),
+            "https://dl.strem.io/stremio-shell-ng/v5.0.24/StremioSetup-v5.0.24_x64.exe")
+    confere("só dl.strem.io", [stremio_setup.link_confiavel(u) for u in (
+        "https://dl.strem.io/stremio-shell-ng/v5.0.24/StremioSetup-v5.0.24_x64.exe",
+        "http://dl.strem.io/stremio-shell-ng/v5.0.24/StremioSetup-v5.0.24_x64.exe",
+        "https://dl.strem.io.evil.com/stremio-shell-ng/v5.0.24/StremioSetup-v5.0.24_x64.exe")],
+        [True, False, False])
+    confere("assinatura da Smart Code", [stremio_setup.assinatura_oficial(*a) for a in (
+        ("Valid", "CN=Smart Code OOD, O=Smart Code OOD, S=Sofia (stolitsa), C=BG"),
+        ("HashMismatch", "CN=Smart Code OOD, O=Smart Code OOD"),
+        ("Valid", "CN=Smart Code OOD Ltd, O=Other"), ("NotSigned", ""))],
+        [True, False, False, False])
+    try:
+        stremio_setup.rodar_instalador(r"C:\Windows\notepad.exe")
+        confere("recusa outro arquivo", "rodou", "recusou")
+    except RuntimeError:
+        confere("recusa outro arquivo", "recusou", "recusou")
+
+    lista = stremio_setup.recomendados()
+    nomes = [a["name"] for a in lista]
+    confere("lista de addons", nomes, ["Cinemeta", "YouTube", "WatchHub", "Public Domain Movies",
+                                       "OpenSubtitles v3", "Local Files", "Torrentio", "FrostStream"])
+    confere("terceiros têm link https público", [a["link"].startswith("https://")
+                                                 for a in lista if not a["builtin"]], [True, True])
+    bruto = stremio_setup.LISTA.read_text(encoding="utf-8")
+    confere("sem link pessoal na lista", [x for x in ("usr_", "realdebrid", "debrid=", "apikey",
+                                                      "%7C", "|") if x in bruto.lower()], [])
+    falso = base.with_name(base.name + "-lista.json")
+    falso.write_text(json.dumps({"addons": [{"name": "X", "link": "javascript:alert(1)"},
+                                            {"name": "Y", "link": "file:///c:/x"}]}), encoding="utf-8")
+    confere("link perigoso vira vazio", [a["link"] for a in stremio_setup.recomendados(falso)],
+            ["", ""])
+    falso.unlink()
+    falhas += pagina_do_celular()
+    print("\n" + ("Tudo certo (pastas)." if not falhas else f"{falhas} falha(s) (pastas)."))
+    return falhas
+
+
+def pagina_do_celular():
+    """Runs stremio_phone/server.py on a test port with a temporary data folder."""
+    import shutil
+    import socket
+    import subprocess
+    import tempfile
+    import time
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+    falhas = 0
+    dados = Path(tempfile.mkdtemp(prefix="nyx-phone-"))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        porta = s.getsockname()[1]
+    processo = subprocess.Popen([sys.executable, str(stremio.PAGINA / "server.py"), "--data",
+                                 str(dados), "--port", str(porta)], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+
+    def pegar(caminho, cookie=""):
+        pedido = Request(f"http://127.0.0.1:{porta}{caminho}", headers={"Cookie": cookie})
+        try:
+            with urlopen(pedido, timeout=10) as r:
+                return r.status, r.read().decode("utf-8", "replace"), r.headers.get("Set-Cookie", "")
+        except HTTPError as erro:
+            return erro.code, "", ""
+
+    def confere(nome, obtido, esperado):
+        nonlocal falhas
+        ok = obtido == esperado
+        falhas += not ok
+        print(("OK  " if ok else "FALHOU ") + nome + ("" if ok else f": {obtido!r} != {esperado!r}"))
+
+    codigo = ""
+    try:
+        for _ in range(80):
+            if stremio.escutando(porta):
+                break
+            time.sleep(0.25)
+        codigo = json.loads((dados / "config.json").read_text(encoding="utf-8"))["code"]
+        status, corpo, _ = pegar("/")
+        confere("sem cookie: pede o código", (status, "Entrar" in corpo), (200, True))
+        confere("código errado", pegar("/entrar?code=errado")[0], 403)
+        confere("código com acento não derruba", pegar("/entrar?code=%C3%A7")[0], 403)
+        status, corpo, cookie = pegar(f"/entrar?code={codigo}")
+        confere("código certo dá cookie", (status, "HttpOnly" in cookie), (200, True))
+        confere("manifest público", pegar("/manifest.json")[0], 200)
+        confere("ícone público", pegar("/icon-192.png")[0], 200)
+        confere("pôster só com cookie", pegar("/poster.jpg")[0], 403)
+        (dados / "current.json").write_text(json.dumps(
+            {"titulo": "Teste", "filme": "Filme Teste", "video": "http://127.0.0.1:11470/x/0"}),
+            encoding="utf-8")
+        status, corpo, _ = pegar("/", cookie.split(";")[0])
+        confere("mostra o título atual", (status, "Filme Teste" in corpo), (200, True))
+    finally:
+        processo.kill()
+        saida = processo.communicate(timeout=10)[0].decode("utf-8", "replace")
+        confere("não imprime o código", bool(codigo) and codigo in saida, False)
+        shutil.rmtree(dados, ignore_errors=True)
+    return falhas
+
+
+def links():
+    """Network: the public manifests answer with the right ids; the installer link is official."""
+    problemas = stremio_setup.conferir_links()
+    print("manifests:", "todos OK" if not problemas else problemas)
+    url, versao = stremio_setup.link_oficial()
+    print("instalador:", url, versao, "OK" if stremio_setup.link_confiavel(url) else "FORA DO SITE")
+    return bool(problemas) or not stremio_setup.link_confiavel(url)
+
+
 async def _falha(falsa, fonte):
     falsa.tentadas.append(fonte["indice"])
     return False, "erro ao decodificar"
@@ -263,13 +434,16 @@ async def ao_vivo():
         print(await s.listar_fontes("dublado", "pt"))
         print(await s.listar_fontes("original", ""))
     finally:
-        await pagina.evaluate("h => { location.hash = h; }", antes.split("#", 1)[1])
-        print("Página devolvida para", antes.split("#", 1)[1][:60])
+        rota = antes.split("#", 1)[1] if "#" in antes else "/"
+        await pagina.evaluate("h => { location.hash = h; }", rota)
+        print("Página devolvida para", rota[:60])
         await s.desligar()
 
 
 if __name__ == "__main__":
     if "live" in sys.argv[1:]:
         asyncio.run(ao_vivo())
+    elif "links" in sys.argv[1:]:
+        sys.exit(1 if links() else 0)
     else:
-        sys.exit(1 if offline() else 0)
+        sys.exit(1 if offline() + pastas() else 0)

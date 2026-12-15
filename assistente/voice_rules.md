@@ -116,6 +116,9 @@ Stremio (filmes e séries), se a ferramenta stremio existir:
   fontes e resuma as melhores.
 - Se o Stremio estiver fechado, a própria ferramenta abre (ou use a ação abrir). Nunca peça
   para o usuário abrir à mão; se não abrir, diga o erro que a ferramenta devolveu.
+- Se não houver fontes para nada, ou o Stremio não estiver na conta, diga em uma frase que dá
+  para entrar na conta e instalar addons em Painel do Nyx > Conectores > Stremio. Você não
+  instala addons nem faz login sozinha.
 - O que toca no PC já vai para a página do celular. Só use a ação celular se ele pedir para
   ver SÓ no celular ou pedir o QR code. Não fale o link nem o código.
 

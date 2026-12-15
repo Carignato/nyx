@@ -1,15 +1,20 @@
 """Controls Stremio (desktop app or Stremio Web) over the Chrome DevTools port.
 
-Absorbs the stremio-web helper (D:\\stremio-web): same routes, selectors and rules.
-The desktop app (WebView2, port 9336) is preferred; Stremio Web in Edge (port 9335,
-opened by abrir-stremio.bat) is the fallback. Never closes either of them.
+Needs the Stremio desktop app installed (its streaming server, port 11470). The desktop app's
+page (WebView2, port 9336) is preferred; Stremio Web in Edge (port 9335, own Edge profile) is
+the fallback. Never closes either of them.
+
+Working folder (see pasta()): "folder" in %LOCALAPPDATA%\\Nyx\\stremio.json, else the older
+D:\\stremio-web helper (layout "perfil" + "celular"), else the Nyx's own folder
+%LOCALAPPDATA%\\Nyx\\stremio (layout "edge-profile" + "phone", page code in stremio_phone/).
 
 Sources are read from the links on the page: each "#/player/..." link carries the stream
 (zlib + base64 JSON with infoHash, fileIdx and the Torrentio description), so seeds, size,
 codec and audio language come from there, not from screenshots.
 
-Phone mode writes <folder>\\celular\\atual.json (title, video, subtitle) for the small page
-served by celular\\servidor.py (port 8787) on the home network (same Wi-Fi as the PC).
+Phone mode writes the current title (title, video, subtitle) for the small page served on
+port 8787 on the home network (same Wi-Fi as the PC): <folder>\\phone\\current.json for
+stremio_phone/server.py, or <folder>\\celular\\atual.json for the older celular\\servidor.py.
 """
 import asyncio
 import base64
@@ -35,7 +40,10 @@ SUBS = "https://opensubtitles-v3.strem.io/subtitles/{tipo}/{id}.json"
 META = "https://v3-cinemeta.strem.io/meta/{tipo}/{id}.json"
 FONTE = 'a[class*="label-container"]'
 CONFIG = Path(os.environ.get("LOCALAPPDATA", "")) / "Nyx" / "stremio.json"
-PADRAO = Path(r"D:\stremio-web")
+# Older helper folder (kept working as it is). Tests point NYX_STREMIO_OLD_FOLDER elsewhere.
+PADRAO = Path(os.environ.get("NYX_STREMIO_OLD_FOLDER") or r"D:\stremio-web")
+PROPRIA = Path(os.environ.get("LOCALAPPDATA", "")) / "Nyx" / "stremio"
+PAGINA = Path(__file__).resolve().parent / "stremio_phone"     # phone page code (versioned)
 
 # Spoken subtitle language -> OpenSubtitles code (first one found wins).
 IDIOMAS = {
@@ -93,13 +101,62 @@ ESQUEMA = {
 
 # ---------- settings and local services ----------
 
-def pasta():
-    """Folder of the stremio-web helper, or None when it is not on this PC."""
+def pasta(criar=False):
+    """Working folder: "folder" in stremio.json, else D:\\stremio-web (older setups), else the
+    Nyx's own folder. None when there is none yet; criar=True creates the Nyx's own folder."""
     try:
         escolhida = Path(json.loads(CONFIG.read_text(encoding="utf-8"))["folder"])
+        if escolhida.is_dir():
+            return escolhida
     except (OSError, ValueError, KeyError, TypeError):
-        escolhida = PADRAO
-    return escolhida if escolhida.is_dir() else None
+        pass
+    if PADRAO.is_dir():
+        return PADRAO
+    if criar:
+        (PROPRIA / "phone").mkdir(parents=True, exist_ok=True)
+    return PROPRIA if PROPRIA.is_dir() else None
+
+
+def antiga(raiz):
+    """Older helper layout (D:\\stremio-web): Portuguese folder names, its own servidor.py."""
+    return (raiz / "celular").is_dir() or (raiz / "perfil").is_dir()
+
+
+def perfil_do_edge(raiz):
+    return raiz / ("perfil" if antiga(raiz) else "edge-profile")
+
+
+def pasta_do_celular(raiz):
+    return raiz / ("celular" if antiga(raiz) else "phone")
+
+
+def arquivo_atual(raiz):
+    """What the phone page plays (same JSON in both layouts)."""
+    return pasta_do_celular(raiz) / ("atual.json" if antiga(raiz) else "current.json")
+
+
+def codigo_do_celular(raiz):
+    """Access code of the phone page, created on the first use (never spoken or logged)."""
+    import secrets
+    chave = "codigo" if antiga(raiz) else "code"
+    arquivo = pasta_do_celular(raiz) / "config.json"
+    try:
+        codigo = json.loads(arquivo.read_text(encoding="utf-8")).get(chave)
+        if codigo:
+            return str(codigo)
+    except (OSError, ValueError, AttributeError):
+        pass
+    codigo = secrets.token_urlsafe(6 if antiga(raiz) else 9)
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    arquivo.write_text(json.dumps({chave: codigo}), encoding="utf-8")
+    return codigo
+
+
+def comando_do_celular(raiz):
+    """Arguments that start the phone page server for this folder."""
+    if antiga(raiz):
+        return [str(raiz / "celular" / "servidor.py")]
+    return [str(PAGINA / "server.py"), "--data", str(pasta_do_celular(raiz))]
 
 
 def escutando(porta, host="127.0.0.1"):
@@ -180,17 +237,20 @@ def python_de_console():
 
 
 def ligar_servidor_celular(raiz):
-    """Starts celular/servidor.py hidden if port 8787 is closed. Output is discarded:
-    the server prints the access code, which must not land in any log."""
+    """Starts the phone page server hidden if port 8787 is closed. Output is discarded:
+    the older servidor.py prints the access code, which must not land in any log."""
     if escutando(PORTA_CELULAR):
         return "já estava ligado"
-    script = raiz / "celular" / "servidor.py"
+    argumentos = comando_do_celular(raiz)
+    script = Path(argumentos[0])
     if not script.is_file():
         raise RuntimeError(f"não achei {script}")
+    if not antiga(raiz):
+        codigo_do_celular(raiz)              # created here, so the panel can draw the QR code
     flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS
     for extra in (subprocess.CREATE_BREAKAWAY_FROM_JOB, 0):   # outlive the caller's job if allowed
         try:
-            subprocess.Popen([str(python_de_console()), str(script)], cwd=str(script.parent),
+            subprocess.Popen([str(python_de_console()), *argumentos], cwd=str(script.parent),
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, creationflags=flags | extra)
             break
@@ -205,6 +265,30 @@ def ligar_servidor_celular(raiz):
 
 
 RUNTIME = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Stremio" / "stremio-runtime.exe"
+
+
+def versao_instalada():
+    """Version of the installed Stremio desktop app ("5.0.29"), or "" when not installed."""
+    import ctypes
+    for nome in ("stremio-shell-ng.exe", "stremio.exe", "stremio-runtime.exe"):
+        exe = RUNTIME.parent / nome
+        if not exe.is_file():
+            continue
+        try:
+            versao = ctypes.windll.version
+            tamanho = versao.GetFileVersionInfoSizeW(str(exe), None)
+            dados = ctypes.create_string_buffer(tamanho)
+            if not tamanho or not versao.GetFileVersionInfoW(str(exe), 0, tamanho, dados):
+                continue
+            ponteiro, comprimento = ctypes.c_void_p(), ctypes.c_uint()
+            if not versao.VerQueryValueW(dados, "\\", ctypes.byref(ponteiro), ctypes.byref(comprimento)):
+                continue
+            campos = ctypes.cast(ponteiro, ctypes.POINTER(ctypes.c_uint32 * 13)).contents
+            alto, baixo = campos[4], campos[5]          # dwProductVersionMS / LS
+            return f"{alto >> 16}.{alto & 0xFFFF}.{baixo >> 16}"
+        except (OSError, AttributeError, ValueError):
+            continue
+    return ""
 LOG = Path(__file__).resolve().parent / "stremio.log"
 
 
@@ -245,8 +329,8 @@ LUGAR = (80, 60)               # where a hidden window comes back (main monitor)
 
 
 def abrir_stremio(raiz, espera=20, escondido=False):
-    """Same as abrir-stremio.bat, without cmd: the streaming server (11470) and Stremio Web in
-    Edge (9335). Waits for the ports and returns what happened; raises when one did not start.
+    """The streaming server (11470) and Stremio Web in Edge (9335) with the folder's own Edge
+    profile (same as the older abrir-stremio.bat). Waits for the ports and returns what happened; raises when one did not start.
     escondido: the window starts off the screen, without taking the focus (the Nyx minimizes it
     once connected and shows it only to play on the PC)."""
     feito, falhas = [], []
@@ -257,9 +341,12 @@ def abrir_stremio(raiz, espera=20, escondido=False):
         (feito if _esperar(PORTA_STREAM, espera) else falhas).append("servidor de vídeo")
     if not (escutando(PORTA_APP) or escutando(PORTA_WEB)):
         posicao = [f"--window-position={FORA_DA_TELA},{FORA_DA_TELA}"] if escondido else []
-        _lancar([str(achar_edge()), f"--user-data-dir={raiz / 'perfil'}",
+        # The Nyx's own profile stays clean: no Edge sync, so no synced extensions opening
+        # their own tabs (the older D:\\stremio-web profile keeps its original flags).
+        limpo = [] if antiga(raiz) else ["--disable-sync", "--disable-extensions"]
+        _lancar([str(achar_edge()), f"--user-data-dir={perfil_do_edge(raiz)}",
                  f"--remote-debugging-port={PORTA_WEB}", "--no-first-run",
-                 "--no-default-browser-check", *SEM_FREIO, *posicao,
+                 "--no-default-browser-check", *limpo, *SEM_FREIO, *posicao,
                  "--app=https://web.stremio.com"],
                 raiz, subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
         (feito if _esperar(PORTA_WEB, espera) else falhas).append("Stremio Web")
@@ -325,20 +412,21 @@ def registrar(acao, texto):
 
 def link_do_celular(raiz):
     """Login link with the access code (only for the QR window; never spoken or logged)."""
-    config = json.loads((raiz / "celular" / "config.json").read_text(encoding="utf-8"))
+    codigo = codigo_do_celular(raiz)
     ip = ip_da_rede_local()
-    return f"http://{ip}:{PORTA_CELULAR}/entrar?code={config['codigo']}"
+    return f"http://{ip}:{PORTA_CELULAR}/entrar?code={codigo}"
 
 
 def situacao():
     """Status for the panel: no secrets."""
     raiz = pasta()
-    estado = {"folder": str(raiz) if raiz else "", "app": escutando(PORTA_APP),
+    estado = {"folder": str(raiz) if raiz else "", "installed": RUNTIME.is_file(),
+              "version": versao_instalada(), "app": escutando(PORTA_APP),
               "web": escutando(PORTA_WEB), "server": escutando(PORTA_STREAM),
               "phone": escutando(PORTA_CELULAR), "current": ""}
     if raiz:
         try:
-            atual = json.loads((raiz / "celular" / "atual.json").read_text(encoding="utf-8"))
+            atual = json.loads(arquivo_atual(raiz).read_text(encoding="utf-8"))
             estado["current"] = str(atual.get("titulo", ""))
         except (OSError, ValueError):
             pass
@@ -691,7 +779,7 @@ class Stremio:
         porta = PORTA_APP if escutando(PORTA_APP) else PORTA_WEB if escutando(PORTA_WEB) else None
         abriu = not porta
         if abriu:                        # closed: open it now, hidden, instead of asking the user
-            await asyncio.to_thread(abrir_stremio, pasta(), 20, True)
+            await asyncio.to_thread(abrir_stremio, pasta(criar=True), 20, True)
             porta = PORTA_WEB
             await asyncio.sleep(3)           # Stremio Web loads its page after the port opens
         from playwright.async_api import async_playwright
@@ -1091,8 +1179,8 @@ class Stremio:
         return await self._preparar_celular(fonte, titulo, legenda, abrir_qr=True)
 
     async def _preparar_celular(self, fonte, titulo, legenda, abrir_qr):
-        """Writes celular/atual.json for this source and makes sure the phone server is up."""
-        raiz = pasta()
+        """Writes the phone page's current title and makes sure the phone server is up."""
+        raiz = pasta(criar=True)
         ip = await asyncio.to_thread(ip_da_rede_local)
         base = f"http://{ip}:{PORTA_STREAM}"
         dados = {"titulo": titulo or fonte["nome"], "video": video_do_celular(fonte, base),
@@ -1123,14 +1211,14 @@ class Stremio:
                 dados.update(extra)
                 if not titulo:
                     dados["titulo"] = extra.get("serie") or extra.get("filme") or dados["titulo"]
-                arquivo = raiz / "celular" / "poster.jpg"
+                arquivo = pasta_do_celular(raiz) / "poster.jpg"
                 if await asyncio.to_thread(baixar_poster, poster, arquivo):
                     dados["poster"] = "poster.jpg"
                 elif arquivo.exists():
                     arquivo.unlink()
             except Exception as erro:            # the screen still works with the title only
                 aviso += f" Sem detalhes do título: {erro}."
-        destino = raiz / "celular" / "atual.json"
+        destino = arquivo_atual(raiz)
         destino.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
         servidor = await asyncio.to_thread(ligar_servidor_celular, raiz)
         if not abrir_qr:
@@ -1145,7 +1233,7 @@ class Stremio:
 
     async def executar(self, acao, alvo="", tipo="movie", temporada=None, episodio=None,
                        audio="qualquer", legenda="", titulo="", forcar=False):
-        raiz = pasta()
+        raiz = pasta(criar=True)
         if acao == "assistir":
             return await self.assistir(alvo, tipo, temporada, episodio, audio, legenda)
         if acao == "status":
@@ -1241,9 +1329,10 @@ def abrir_janela_qr():
     """Opens the Stremio window of the Nyx panel (status and QR code)."""
     painel = Path(__file__).resolve().parent.parent / "Nyx-Panel.exe"
     if painel.is_file():
-        subprocess.Popen([str(painel), "--tela", "stremio"],
+        subprocess.Popen([str(painel), "--tela", "stremio-phone"],
                          creationflags=subprocess.DETACHED_PROCESS)
 
 
 def disponivel():
-    return pasta() is not None
+    """The tool is on when Stremio is installed or an older helper folder exists."""
+    return RUNTIME.is_file() or pasta() is not None

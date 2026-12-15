@@ -327,6 +327,7 @@ static class Telas
             case "call": return new CallForm(root);
             case "call-qr": return new CallQrForm(root);
             case "stremio": return new StremioForm(root);
+            case "stremio-phone": return new StremioForm(root, true);
             default: return null;
         }
     }
@@ -1795,39 +1796,77 @@ class CallQrForm : NyxDialog
 
 // ---------- Stremio: films and series by voice (assistente/stremio.py) ----------
 
-// Status of Stremio and of the phone page, the QR code that opens the page on the phone and
-// the steps to pin it to the home screen. The Nyx opens this window in phone mode.
+// Two views. "Stremio e addons": is the desktop app installed (if not, downloads the official
+// installer, checks its signature and runs it only after the user says yes), is the user signed
+// in (Stremio Web in the Nyx's own Edge profile) and the recommended addons
+// (assistente\stremio_addons.json). "Celular": the phone page, its QR code and the steps to pin
+// it to the home screen. The Nyx opens this window on the phone view (--tela stremio-phone).
 class StremioForm : NyxDialog
 {
-    readonly Label appLine, serverLine, phoneLine, currentLine, qrNote;
+    readonly Label installLine, accountLine, openLine, serverLine, phoneLine, currentLine, qrNote,
+                   builtinLine;
+    readonly Button mainTab, phoneTab, installOrOpen;
+    readonly Panel mainView, phoneView, addonRows;
     readonly PictureBox picture;
     readonly Timer timer;
-    bool asking, haveQr;
+    readonly List<Dictionary<string, object>> addons = new List<Dictionary<string, object>>();
+    readonly HashSet<string> installedAddons = new HashSet<string>();
+    bool asking, haveQr, installed, showingPhone, accountChecked;
 
-    public StremioForm(string root)
+    public StremioForm(string root) : this(root, false) { }
+
+    public StremioForm(string root, bool phoneFirst)
         : base(root, "Stremio da Nyx", "Stremio",
                "Peça por voz: \"veja se tem o filme Jogos Vorazes\". Para assistir no celular, "
                + "diga \"quero ver no celular\".")
     {
-        var card = new Panel { Bounds = new Rectangle(0, 88, 575, 116), BackColor = Theme.Panel };
-        appLine = Theme.Label("●  Conferindo...", 12, 8, 550, 24, Theme.Muted);
-        serverLine = Theme.Label("", 12, 32, 550, 24, Theme.Muted);
-        phoneLine = Theme.Label("", 12, 56, 550, 24, Theme.Muted);
-        currentLine = Theme.Label("", 12, 82, 550, 24, Theme.Muted);
-        card.Controls.AddRange(new Control[] { appLine, serverLine, phoneLine, currentLine });
-        Page.Controls.Add(card);
+        mainTab = Theme.Button("Stremio e addons", 0, 90, 170);
+        mainTab.Click += delegate { ShowView(false); };
+        phoneTab = Theme.Button("Celular", 178, 90, 120);
+        phoneTab.Click += delegate { ShowView(true); };
+        Page.Controls.AddRange(new Control[] { mainTab, phoneTab });
 
-        var refresh = Lockable(Theme.Button("Atualizar", 0, 212, 110));
+        // ----- Stremio e addons -----
+        mainView = new Panel { Bounds = new Rectangle(0, 132, 590, 348) };
+        var card = new Panel { Bounds = new Rectangle(0, 0, 575, 84), BackColor = Theme.Panel };
+        installLine = Theme.Label("●  Conferindo...", 12, 6, 550, 24, Theme.Muted);
+        accountLine = Theme.Label("", 12, 30, 550, 24, Theme.Muted);
+        openLine = Theme.Label("", 12, 54, 550, 24, Theme.Muted);
+        card.Controls.AddRange(new Control[] { installLine, accountLine, openLine });
+
+        var refresh = Lockable(Theme.Button("Atualizar", 0, 92, 110));
         refresh.Click += delegate { Check(); };
-        var open = Lockable(Theme.Button("Abrir o Stremio", 118, 212, 160));
-        open.Click += delegate { Run("stremio-open", "Abrindo o Stremio..."); };
-        var phone = Lockable(Theme.Button("Ligar a página do celular", 286, 212, 230));
-        phone.Click += delegate { Run("stremio-phone", "Ligando a página do celular..."); };
-        Page.Controls.AddRange(new Control[] { refresh, open, phone });
+        installOrOpen = Lockable(Theme.Button("Abrir o Stremio", 118, 92, 170));
+        installOrOpen.Click += delegate
+        {
+            if (installed) Run("stremio-open", "Abrindo o Stremio...");
+            else Install();
+        };
+        var login = Lockable(Theme.Button("Entrar na conta do Stremio", 296, 92, 230));
+        login.Click += delegate { Login(); };
 
-        picture = new PictureBox { Bounds = new Rectangle(0, 254, 210, 210), BackColor = Color.White,
+        var addonsTitle = Theme.Label("Addons recomendados", 0, 138, 300, 24, Theme.Accent);
+        addonsTitle.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
+        builtinLine = Theme.Label("", 0, 162, 575, 40, Theme.Muted);
+        addonRows = new Panel { Bounds = new Rectangle(0, 204, 590, 96), AutoScroll = true };
+        var addonNote = Theme.Label(
+            "Os links abrem a página oficial de cada addon; o Stremio pede a confirmação. "
+            + "Addons de terceiros não são da Nyx nem do Stremio.", 0, 304, 575, 40, Theme.Muted);
+        mainView.Controls.AddRange(new Control[] { card, refresh, installOrOpen, login,
+                                                   addonsTitle, builtinLine, addonRows, addonNote });
+
+        // ----- Celular -----
+        phoneView = new Panel { Bounds = new Rectangle(0, 132, 590, 348), Visible = false };
+        var phoneCard = new Panel { Bounds = new Rectangle(0, 0, 575, 80), BackColor = Theme.Panel };
+        serverLine = Theme.Label("", 12, 6, 550, 24, Theme.Muted);
+        phoneLine = Theme.Label("", 12, 28, 550, 24, Theme.Muted);
+        currentLine = Theme.Label("", 12, 52, 550, 24, Theme.Muted);
+        phoneCard.Controls.AddRange(new Control[] { serverLine, phoneLine, currentLine });
+        var phone = Lockable(Theme.Button("Ligar a página do celular", 0, 88, 230));
+        phone.Click += delegate { Run("stremio-phone", "Ligando a página do celular..."); };
+        picture = new PictureBox { Bounds = new Rectangle(0, 132, 210, 210), BackColor = Color.White,
                                    SizeMode = PictureBoxSizeMode.CenterImage, Visible = false };
-        qrNote = Theme.Label("", 0, 254, 210, 210, Theme.Muted);
+        qrNote = Theme.Label("", 0, 132, 210, 210, Theme.Muted);
         var steps = Theme.Label(
             "No celular (só na primeira vez):\r\n"
             + "1. Conecte o celular no mesmo Wi-Fi do PC.\r\n"
@@ -1838,14 +1877,29 @@ class StremioForm : NyxDialog
             + "Se o IP do PC mudar, leia o QR code de novo e refaça o atalho.\r\n"
             + "O vídeo só toca com o Stremio do PC aberto. O QR code é a chave de acesso: "
             + "não compartilhe nem fotografe.",
-            222, 254, 353, 216, Theme.Text);
-        Page.Controls.AddRange(new Control[] { picture, qrNote, steps });
+            222, 132, 353, 216, Theme.Text);
+        phoneView.Controls.AddRange(new Control[] { phoneCard, phone, picture, qrNote, steps });
+        Page.Controls.AddRange(new Control[] { mainView, phoneView });
 
         timer = new Timer { Interval = 5000 };
         timer.Tick += delegate { if (!asking) Check(); };
-        Shown += delegate { Check(); timer.Start(); };
+        Shown += delegate { ShowView(phoneFirst); LoadAddons(); Check(); timer.Start(); };
         FormClosed += delegate { timer.Dispose(); };
         Finish();
+    }
+
+    void ShowView(bool phone)
+    {
+        showingPhone = phone;
+        mainView.Visible = !phone;
+        phoneView.Visible = phone;
+        foreach (var tab in new[] { mainTab, phoneTab })
+        {
+            bool on = (tab == phoneTab) == phone;
+            tab.BackColor = on ? Theme.Accent : Theme.Panel;
+            tab.ForeColor = on ? Theme.Background : Theme.Text;
+        }
+        if (phone && !haveQr && !asking) Check();
     }
 
     static void Mark(Label label, bool on, string yes, string no)
@@ -1856,19 +1910,31 @@ class StremioForm : NyxDialog
     async void Check()
     {
         asking = true;
-        // The QR code is drawn once; later checks only ask for the status (finding the IP is slow).
-        var answer = await Api.Call(Root, haveQr ? new[] { "stremio-status", "brief" }
-                                                 : new[] { "stremio-status" }, null);
-        asking = false;
+        // The QR code is drawn once, and only on the phone view (finding the IP is slow).
+        var answer = await Api.Call(Root, haveQr || !showingPhone ? new[] { "stremio-status", "brief" }
+                                                                 : new[] { "stremio-status" }, null);
         if (IsDisposed) return;
         if (Api.Failed(answer))
         {
-            Say(appLine, "✗  " + Api.Text(answer, "erro"), Theme.Error);
+            asking = false;
+            Say(installLine, "✗  " + Api.Text(answer, "erro"), Theme.Error);
             return;
         }
+        installed = Api.Flag(answer, "installed");
+        var version = Api.Text(answer, "version");
+        Mark(installLine, installed, "Stremio instalado no PC" + (version.Length > 0 ? " (versão "
+                                                                + version + ")" : ""),
+             "Stremio não instalado: clique em Instalar o Stremio");
+        installOrOpen.Text = installed ? "Abrir o Stremio" : "Instalar o Stremio";
+        installOrOpen.BackColor = installed ? Theme.Panel : Theme.Accent;
+        installOrOpen.ForeColor = installed ? Theme.Text : Theme.Background;
         bool app = Api.Flag(answer, "app"), web = Api.Flag(answer, "web");
-        Mark(appLine, app || web, app ? "Stremio aberto (app do PC)" : "Stremio Web aberto (Edge)",
-             "Stremio fechado: clique em Abrir o Stremio");
+        if (installed)
+            Say(openLine, (app || web ? "✓  " : "•  ") + (app ? "Stremio aberto (app do PC)"
+                          : web ? "Stremio Web aberto (perfil da Nyx no Edge)"
+                          : "Stremio fechado (a Nyx abre sozinha quando precisa)"),
+                app || web ? Theme.Success : Theme.Muted);
+        else Say(openLine, "", Theme.Muted);
         Mark(serverLine, Api.Flag(answer, "server"), "Servidor de vídeo ligado (porta 11470)",
              "Servidor de vídeo desligado: abra o Stremio");
         Mark(phoneLine, Api.Flag(answer, "phone"), "Página do celular ligada (porta 8787)",
@@ -1876,11 +1942,16 @@ class StremioForm : NyxDialog
         var current = Api.Text(answer, "current");
         Say(currentLine, current.Length > 0 ? "No celular agora: " + current
                                             : "Nada escolhido para o celular ainda.", Theme.Muted);
+        if (installed && (app || web)) await CheckAccount();
+        else if (installed)
+            Say(accountLine, "•  Conta: abra o Stremio para conferir", Theme.Muted);
+        else Say(accountLine, "", Theme.Muted);
+        asking = false;
+        if (IsDisposed || haveQr || !showingPhone) return;
         var rows = new List<string>();
         object value;
         if (answer.TryGetValue("qr", out value) && value is IEnumerable)
             foreach (var row in (IEnumerable)value) rows.Add((string)row);
-        if (haveQr) return;
         if (rows.Count > 0)
         {
             haveQr = true;
@@ -1892,15 +1963,126 @@ class StremioForm : NyxDialog
         {
             picture.Visible = false;
             qrNote.Visible = true;
-            Say(qrNote, "Sem QR code: falta o config.json da página do celular. Ligue a página "
-                        + "uma vez.", Theme.Muted);
+            Say(qrNote, installed ? "Sem QR code ainda: clique em Ligar a página do celular."
+                                  : "Instale o Stremio primeiro (aba Stremio e addons).", Theme.Muted);
         }
+    }
+
+    // Signed in or not, and which addons are installed: ids only, never the e-mail or keys.
+    async Task CheckAccount()
+    {
+        var answer = await Api.Call(Root, new[] { "stremio-account" }, null);
+        if (IsDisposed || Api.Failed(answer)) return;
+        object value;
+        if (answer.TryGetValue("logged", out value) && value is bool)
+            Mark(accountLine, (bool)value, "Conta do Stremio conectada",
+                 "Sem conta: clique em Entrar na conta do Stremio");
+        else Say(accountLine, "•  Conta: não deu para conferir agora", Theme.Muted);
+        installedAddons.Clear();
+        if (answer.TryGetValue("addons", out value) && value is IEnumerable)
+            foreach (var id in (IEnumerable)value) installedAddons.Add(id.ToString());
+        accountChecked = true;
+        DrawAddons();
+    }
+
+    async void LoadAddons()
+    {
+        var answer = await Api.Call(Root, new[] { "stremio-addons" }, null);
+        if (IsDisposed) return;
+        object value;
+        if (Api.Failed(answer) || !answer.TryGetValue("addons", out value) || !(value is IEnumerable))
+        {
+            Say(builtinLine, "Não consegui ler a lista de addons (stremio_addons.json).", Theme.Error);
+            return;
+        }
+        addons.Clear();
+        foreach (var item in (IEnumerable)value)
+        {
+            var addon = item as Dictionary<string, object>;
+            if (addon != null) addons.Add(addon);
+        }
+        DrawAddons();
+    }
+
+    void DrawAddons()
+    {
+        var builtin = new List<string>();
+        addonRows.Controls.Clear();
+        int y = 0;
+        foreach (var addon in addons)
+        {
+            var name = Api.Text(addon, "name");
+            var id = Api.Text(addon, "id");
+            if (Api.Flag(addon, "builtin")) { builtin.Add(name); continue; }
+            var title = Theme.Label(name, 0, y + 8, 130, 24, Theme.Text);
+            title.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            var note = Theme.Label(Api.Text(addon, "note"), 132, y, 322, 38, Theme.Muted);
+            note.Font = new Font("Segoe UI", 9f);
+            note.TextAlign = ContentAlignment.MiddleLeft;
+            addonRows.Controls.AddRange(new Control[] { title, note });
+            if (installedAddons.Contains(id))
+                addonRows.Controls.Add(Theme.Label("✓  instalado", 462, y + 8, 110, 24, Theme.Success));
+            else
+            {
+                var link = Api.Text(addon, "link");
+                var button = Theme.Button("Instalar", 462, y + 2, 105);
+                button.Enabled = link.Length > 0;
+                button.Click += delegate { Telas.OpenUrl(link); };
+                addonRows.Controls.Add(button);
+            }
+            y += 42;
+        }
+        Say(builtinLine, builtin.Count == 0 ? "" : "Já vêm no Stremio: " + string.Join(", ", builtin)
+                         + "." + (accountChecked ? "" : " Os demais abrem a página de instalação."),
+            Theme.Muted);
+    }
+
+    async void Install()
+    {
+        SetBusy(true);
+        Say(installLine, "Baixando o instalador oficial do Stremio (cerca de 70 MB)...", Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "stremio-install", "download" }, null);
+        if (IsDisposed) return;
+        if (Api.Failed(answer))
+        {
+            SetBusy(false);
+            Alert(Api.Text(answer, "erro"), true);
+            Check();
+            return;
+        }
+        var file = Api.Text(answer, "file");
+        var question = "Baixei o instalador oficial do Stremio " + Api.Text(answer, "version")
+            + " (" + Api.Text(answer, "size_mb") + " MB) do site stremio.com.\r\n"
+            + "A assinatura digital confere: " + Api.Text(answer, "signer") + ".\r\n\r\n"
+            + "Abrir o instalador agora?";
+        if (MessageBox.Show(this, question, Text, MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Question) == DialogResult.Yes)
+        {
+            Say(installLine, "Abrindo o instalador do Stremio...", Theme.Accent);
+            answer = await Api.Call(Root, new[] { "stremio-install", "run", file }, null);
+            if (IsDisposed) return;
+            if (Api.Failed(answer)) Alert(Api.Text(answer, "erro"), true);
+            else Alert(Api.Text(answer, "message") + " Depois clique em Atualizar.", false);
+        }
+        SetBusy(false);
+        Check();
+    }
+
+    async void Login()
+    {
+        SetBusy(true);
+        Say(accountLine, "Abrindo o Stremio para você entrar...", Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "stremio-login" }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) Alert(Api.Text(answer, "erro"), true);
+        else Say(accountLine, "•  " + Api.Text(answer, "message"), Theme.Accent);
     }
 
     async void Run(string command, string message)
     {
         SetBusy(true);
-        Say(appLine, message, Theme.Accent);
+        Say(showingPhone ? phoneLine : openLine, message, Theme.Accent);
         var answer = await Api.Call(Root, new[] { command }, null);
         if (IsDisposed) return;
         SetBusy(false);

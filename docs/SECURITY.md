@@ -102,6 +102,20 @@ ordens de terceiros: confira o que for repetido antes de dizer "confirmo".
 Cada conector é um programa rodando com o seu usuário. Instale só os de origem confiável,
 fixe a versão e use `"confirmar": true` nos que enviam, compram ou alteram dados.
 
+## Stremio
+
+- O instalador do Stremio só é baixado de `https://dl.strem.io/` (link lido em
+  stremio.com/downloads) e só abre se a assinatura Authenticode for válida e de *Smart Code
+  OOD*; o painel pergunta antes. Arquivo com assinatura que não confere é apagado.
+- O status da conta lê do Stremio Web só se há conta e os ids dos addons: nunca o e-mail, a
+  chave da conta nem os links dos addons (podem levar chave de debrid).
+- `assistente\stremio_addons.json` só aceita links públicos `https://` ou `stremio://`. Nunca
+  ponha ali o link de instalação do seu perfil.
+- A página do celular (porta 8787) só abre com o código de acesso (cookie HttpOnly). O código
+  fica em `%LOCALAPPDATA%\Nyx\stremio\phone\config.json`; o QR code é a chave: não compartilhe.
+  Para trocar o código, apague esse arquivo e reinicie a página.
+- Addons de terceiros não são da Nyx nem do Stremio: instale só os que você confia.
+
 ## Rede
 
 - A API do Firecrawl não tem autenticação e deve escutar só em `127.0.0.1`.

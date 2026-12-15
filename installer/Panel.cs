@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Painel do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyVersion("1.9.1.0")]
 
 static class PanelProgram
 {
@@ -458,7 +458,11 @@ class ControlPanel : Form
         var answer = await Api.Call(root, new[] { "stremio-status", "brief" }, null);
         if (IsDisposed) return;
         var label = tiles["stremio"].State;
-        if (Api.Failed(answer)) { Say(label, "•  não instalado", Theme.Muted); return; }
+        if (Api.Failed(answer) || !Api.Flag(answer, "installed"))
+        {
+            Say(label, "•  não instalado", Theme.Muted);
+            return;
+        }
         bool open = Api.Flag(answer, "app") || Api.Flag(answer, "web");
         Say(label, open ? "✓ aberto" : "•  fechado", open ? Theme.Success : Theme.Muted);
     }

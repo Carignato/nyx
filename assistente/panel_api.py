@@ -311,11 +311,9 @@ def cmd_stremio_status(brief=False):
     so only the Stremio window asks for it; the link itself is never returned)."""
     import stremio
     estado = stremio.situacao()
-    raiz = stremio.pasta()
-    if not raiz:
-        raise ErroConector("Não achei a pasta do Stremio (D:\\stremio-web).")
-    if brief:                             # main panel: status only, no QR code
+    if brief or not estado["installed"]:  # main panel: status only, no QR code
         return estado
+    raiz = stremio.pasta(criar=True)
     try:
         import segno
         link = stremio.link_do_celular(raiz)
@@ -326,20 +324,60 @@ def cmd_stremio_status(brief=False):
     return estado
 
 
+def _stremio_instalado():
+    import stremio
+    if not stremio.RUNTIME.is_file():
+        raise ErroConector("O Stremio não está instalado. Clique em Instalar o Stremio.")
+    return stremio.pasta(criar=True)
+
+
 def cmd_stremio_open():
     import stremio
-    raiz = stremio.pasta()
-    if not raiz:
-        raise ErroConector("Não achei a pasta do Stremio.")
-    return {"message": stremio.abrir_stremio(raiz)}
+    return {"message": stremio.abrir_stremio(_stremio_instalado())}
 
 
 def cmd_stremio_phone():
     import stremio
-    raiz = stremio.pasta()
-    if not raiz:
-        raise ErroConector("Não achei a pasta do Stremio.")
-    return {"message": stremio.ligar_servidor_celular(raiz)}
+    return {"message": stremio.ligar_servidor_celular(_stremio_instalado())}
+
+
+def cmd_stremio_install(etapa, arquivo=""):
+    """download: fetches and checks the official installer; run: starts it (the panel asks
+    the user first)."""
+    import stremio_setup
+    try:
+        if etapa == "download":
+            return stremio_setup.baixar_instalador()
+        if etapa == "run":
+            return stremio_setup.rodar_instalador(arquivo)
+    except OSError as erro:
+        raise ErroConector(f"Não consegui baixar o Stremio: {erro}")
+    except RuntimeError as erro:
+        raise ErroConector(str(erro))
+    raise ErroConector("Etapa desconhecida.")
+
+
+def cmd_stremio_account():
+    """Signed in or not and the installed addon ids. Never the e-mail, the key or links."""
+    import stremio_setup
+    try:
+        return stremio_setup.conta()
+    except Exception as erro:             # Stremio closing or busy: just "unknown"
+        return {"open": True, "logged": None, "addons": [], "problem": type(erro).__name__}
+
+
+def cmd_stremio_login():
+    import stremio_setup
+    _stremio_instalado()
+    try:
+        return stremio_setup.entrar()
+    except RuntimeError as erro:
+        raise ErroConector(str(erro))
+
+
+def cmd_stremio_addons():
+    import stremio_setup
+    return {"addons": stremio_setup.recomendados()}
 
 
 COM_ENTRADA = ("gmail-salvar", "senha-definir", "conectores-adicionar", "config-gravar",
@@ -402,6 +440,14 @@ def main():
             r = cmd_stremio_open()
         elif comando == "stremio-phone":
             r = cmd_stremio_phone()
+        elif comando == "stremio-install":
+            r = cmd_stremio_install(*argumentos[1:3])
+        elif comando == "stremio-account":
+            r = cmd_stremio_account()
+        elif comando == "stremio-login":
+            r = cmd_stremio_login()
+        elif comando == "stremio-addons":
+            r = cmd_stremio_addons()
         elif comando == "permissoes-ler":
             r = cmd_permissoes_ler()
         elif comando == "permissoes-proprias":
