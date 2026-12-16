@@ -171,7 +171,7 @@ def check_setup():
 
     found = call_server.setup_status()
     check("status: home network fields only", sorted(found), sorted(
-        ["lan_addresses", "lan_private", "firewall", "program", "port", "listening",
+        ["lan_addresses", "lan_private", "firewall", "program", "port", "media_port", "media_firewall", "listening",
          "password", "running"]))
     result = call_server.turn_on()
     check("no password: stays off", (result["on"], server_up[0]), (False, False))

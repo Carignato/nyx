@@ -327,7 +327,11 @@ static class Telas
             case "call": return new CallForm(root);
             case "call-qr": return new CallQrForm(root);
             case "stremio": return new StremioForm(root);
-            case "stremio-phone": return new StremioForm(root, true);
+            case "stremio-phone": return new DevicesForm(root, true);
+            case "home": return new HomeForm(root);
+            case "devices": return new DevicesForm(root, false);
+            case "devices-pair": return new DevicesForm(root, true);
+            case "devices-help": return new DevicesForm(root, "help");
             default: return null;
         }
     }
@@ -1436,7 +1440,7 @@ static class CallFirewall
 {
     const string Group = "Nyx call";
 
-    public static bool Allow(string program, int port)
+    public static bool Allow(string program, int port, int mediaPort)
     {
         var quoted = "'" + program.Replace("'", "''") + "'";
         var common = " -Group '" + Group + "' -Direction Inbound -Action Allow -Program $p"
@@ -1445,7 +1449,9 @@ static class CallFirewall
             "$ErrorActionPreference = 'Stop'\n"
             + "$p = " + quoted + "\n"
             + "Get-NetFirewallRule -Group '" + Group + "' -ErrorAction SilentlyContinue | Remove-NetFirewallRule\n"
-            + "New-NetFirewallRule -DisplayName 'Nyx call (TCP)' -Protocol TCP -LocalPort " + port + common + " | Out-Null\n"
+            // port: the call and the phone page (HTTPS); mediaPort: video for TVs and VLC (HTTP).
+            + "New-NetFirewallRule -DisplayName 'Nyx call (TCP)' -Protocol TCP -LocalPort " + port
+            + (mediaPort > 0 ? "," + mediaPort : "") + common + " | Out-Null\n"
             + "New-NetFirewallRule -DisplayName 'Nyx call (UDP)' -Protocol UDP" + common + " | Out-Null\n"
             // A "Cancel" on an old Windows warning leaves a block rule, which would win.
             + "Get-NetFirewallApplicationFilter -Program $p -ErrorAction SilentlyContinue | Get-NetFirewallRule"
@@ -1490,7 +1496,7 @@ class CallForm : NyxDialog
     readonly CheckBox autostart;
     readonly Timer timer;
     string program = "";
-    int port;
+    int port, mediaPort;
     bool busy, running, published, firewallOn, loading;
 
     public CallForm(string root)
@@ -1596,6 +1602,7 @@ class CallForm : NyxDialog
         firewallOn = Api.Flag(answer, "firewall");
         program = Api.Text(answer, "program");
         int.TryParse(Api.Text(answer, "port"), out port);
+        int.TryParse(Api.Text(answer, "media_port"), out mediaPort);
         running = Api.Flag(answer, "running");
 
         Mark(password, hasPassword, hasPassword ? "criada: a Nyx pede ao começar a conversa"
@@ -1604,8 +1611,13 @@ class CallForm : NyxDialog
         else if (secure.Count == 0)
             Mark(network, false, "o Windows a trata como Pública: em casa, mude para Privada");
         else Mark(network, true, "Privada, este PC é " + secure[0]);
-        Mark(firewall, firewallOn, firewallOn ? "liberado só para redes Privadas e a sub-rede local"
-                                              : "pede permissão de administrador (uma vez)");
+        bool mediaOn = Api.Flag(answer, "media_firewall");
+        if (firewallOn && !mediaOn)
+            Mark(firewall, false, "falta a porta de vídeo para TVs (" + Api.Text(answer, "media_port")
+                                  + "): clique em Liberar de novo");
+        else
+            Mark(firewall, firewallOn, firewallOn ? "liberado só para redes Privadas e a sub-rede local"
+                                                  : "pede permissão de administrador (uma vez)");
 
         loading = true;
         autostart.Checked = Telas.CallStartsWithWindows();
@@ -1686,14 +1698,15 @@ class CallForm : NyxDialog
     async void AllowFirewall()
     {
         if (!File.Exists(program) || port <= 0) return;
-        if (MessageBox.Show(this, "O Windows vai pedir permissão de administrador para liberar a "
-                + "porta " + port + " (e o áudio) para o Python da Nyx, só em redes Privadas e só "
+        if (MessageBox.Show(this, "O Windows vai pedir permissão de administrador para liberar as "
+                + "portas " + port + " e " + mediaPort + " (conversa, página do celular e vídeo para "
+                + "TVs) e o áudio para o Python da Nyx, só em redes Privadas e só "
                 + "para aparelhos da mesma sub-rede. Regras antigas de bloqueio desse Python são "
                 + "desativadas. Continuar?", Text, MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         Keep("Esperando a permissão do Windows...", Theme.Accent);
-        var allowed = await Task.Run(() => CallFirewall.Allow(program, port));
+        var allowed = await Task.Run(() => CallFirewall.Allow(program, port, mediaPort));
         if (IsDisposed) return;
         if (allowed) Keep(running ? "Firewall liberado. A entrada abre em até 20 segundos."
                                   : "Firewall liberado.", Theme.Success);
@@ -1799,30 +1812,29 @@ class CallQrForm : NyxDialog
 // Two views. "Stremio e addons": is the desktop app installed (if not, downloads the official
 // installer, checks its signature and runs it only after the user says yes), is the user signed
 // in (Stremio Web in the Nyx's own Edge profile) and the recommended addons
-// (assistente\stremio_addons.json). "Celular": the phone page, its QR code and the steps to pin
-// it to the home screen. The Nyx opens this window on the phone view (--tela stremio-phone).
+// (assistente\stremio_addons.json). "Transmitir": status of the video server and of the hub, and
+// the button to the devices window (DevicesForm), where TVs are found and phones are paired.
 class StremioForm : NyxDialog
 {
-    readonly Label installLine, accountLine, openLine, serverLine, phoneLine, currentLine, qrNote,
+    readonly Label installLine, accountLine, openLine, serverLine, phoneLine, currentLine,
                    builtinLine;
     readonly Button mainTab, phoneTab, installOrOpen;
     readonly Panel mainView, phoneView, addonRows;
-    readonly PictureBox picture;
     readonly Timer timer;
     readonly List<Dictionary<string, object>> addons = new List<Dictionary<string, object>>();
     readonly HashSet<string> installedAddons = new HashSet<string>();
-    bool asking, haveQr, installed, showingPhone, accountChecked;
+    bool asking, installed, showingPhone, accountChecked;
 
     public StremioForm(string root) : this(root, false) { }
 
     public StremioForm(string root, bool phoneFirst)
         : base(root, "Stremio da Nyx", "Stremio",
-               "Peça por voz: \"veja se tem o filme Jogos Vorazes\". Para assistir no celular, "
-               + "diga \"quero ver no celular\".")
+               "Peça por voz: \"veja se tem o filme Jogos Vorazes\". Para ver em outro aparelho, "
+               + "diga \"transmitir para a TV\" ou \"transmitir para o celular do João\".")
     {
         mainTab = Theme.Button("Stremio e addons", 0, 90, 170);
         mainTab.Click += delegate { ShowView(false); };
-        phoneTab = Theme.Button("Celular", 178, 90, 120);
+        phoneTab = Theme.Button("Transmitir", 178, 90, 120);
         phoneTab.Click += delegate { ShowView(true); };
         Page.Controls.AddRange(new Control[] { mainTab, phoneTab });
 
@@ -1855,30 +1867,28 @@ class StremioForm : NyxDialog
         mainView.Controls.AddRange(new Control[] { card, refresh, installOrOpen, login,
                                                    addonsTitle, builtinLine, addonRows, addonNote });
 
-        // ----- Celular -----
+        // ----- Transmitir -----
         phoneView = new Panel { Bounds = new Rectangle(0, 132, 590, 348), Visible = false };
         var phoneCard = new Panel { Bounds = new Rectangle(0, 0, 575, 80), BackColor = Theme.Panel };
         serverLine = Theme.Label("", 12, 6, 550, 24, Theme.Muted);
         phoneLine = Theme.Label("", 12, 28, 550, 24, Theme.Muted);
         currentLine = Theme.Label("", 12, 52, 550, 24, Theme.Muted);
         phoneCard.Controls.AddRange(new Control[] { serverLine, phoneLine, currentLine });
-        var phone = Lockable(Theme.Button("Ligar a página do celular", 0, 88, 230));
-        phone.Click += delegate { Run("stremio-phone", "Ligando a página do celular..."); };
-        picture = new PictureBox { Bounds = new Rectangle(0, 132, 210, 210), BackColor = Color.White,
-                                   SizeMode = PictureBoxSizeMode.CenterImage, Visible = false };
-        qrNote = Theme.Label("", 0, 132, 210, 210, Theme.Muted);
+        var open = Theme.PrimaryButton("Dispositivos e como conectar", 0, 92, 270);
+        open.Click += delegate { OpenDevices(false); };
+        var pair = Theme.Button("Parear celular", 278, 92, 160);
+        pair.Click += delegate { OpenDevices(true); };
         var steps = Theme.Label(
-            "No celular (só na primeira vez):\r\n"
-            + "1. Conecte o celular no mesmo Wi-Fi do PC.\r\n"
-            + "2. Leia o QR code com a câmera e abra no Chrome.\r\n"
-            + "3. No Chrome: ⋮ > Adicionar à tela inicial.\r\n"
-            + "4. Configurações > Apps: Chrome sem restrição de bateria.\r\n"
-            + "5. Tenha o VLC instalado: o botão \"Abrir no VLC\" usa ele.\r\n\r\n"
-            + "Se o IP do PC mudar, leia o QR code de novo e refaça o atalho.\r\n"
-            + "O vídeo só toca com o Stremio do PC aberto. O QR code é a chave de acesso: "
-            + "não compartilhe nem fotografe.",
-            222, 132, 353, 216, Theme.Text);
-        phoneView.Controls.AddRange(new Control[] { phoneCard, phone, picture, qrNote, steps });
+            "A Nyx manda o filme que está tocando no PC para:\r\n"
+            + "•  TV com Chromecast ou Google TV\r\n"
+            + "•  TV com DLNA (Samsung, LG, Sony, Philips, TCL e outras)\r\n"
+            + "•  celular Android ou iPhone, com a página da Nyx aberta no navegador\r\n\r\n"
+            + "Em Dispositivos: clique em Procurar dispositivos na rede (TVs) ou em Parear celular. "
+            + "Lá também tem o passo a passo de cada tipo de aparelho.\r\n\r\n"
+            + "Depois é só pedir: \"transmitir para a TV da sala\", \"transmitir para o celular "
+            + "do João\", \"pausa a transmissão\".",
+            0, 138, 575, 200, Theme.Text);
+        phoneView.Controls.AddRange(new Control[] { phoneCard, open, pair, steps });
         Page.Controls.AddRange(new Control[] { mainView, phoneView });
 
         timer = new Timer { Interval = 5000 };
@@ -1899,7 +1909,14 @@ class StremioForm : NyxDialog
             tab.BackColor = on ? Theme.Accent : Theme.Panel;
             tab.ForeColor = on ? Theme.Background : Theme.Text;
         }
-        if (phone && !haveQr && !asking) Check();
+        if (phone && !asking) Check();
+    }
+
+    void OpenDevices(bool pair)
+    {
+        timer.Stop();
+        using (var window = new DevicesForm(Root, pair)) window.ShowDialog(this);
+        timer.Start();
     }
 
     static void Mark(Label label, bool on, string yes, string no)
@@ -1910,9 +1927,7 @@ class StremioForm : NyxDialog
     async void Check()
     {
         asking = true;
-        // The QR code is drawn once, and only on the phone view (finding the IP is slow).
-        var answer = await Api.Call(Root, haveQr || !showingPhone ? new[] { "stremio-status", "brief" }
-                                                                 : new[] { "stremio-status" }, null);
+        var answer = await Api.Call(Root, new[] { "stremio-status" }, null);
         if (IsDisposed) return;
         if (Api.Failed(answer))
         {
@@ -1937,35 +1952,16 @@ class StremioForm : NyxDialog
         else Say(openLine, "", Theme.Muted);
         Mark(serverLine, Api.Flag(answer, "server"), "Servidor de vídeo ligado (porta 11470)",
              "Servidor de vídeo desligado: abra o Stremio");
-        Mark(phoneLine, Api.Flag(answer, "phone"), "Página do celular ligada (porta 8787)",
-             "Página do celular desligada");
+        Mark(phoneLine, Api.Flag(answer, "hub"), "Ponto de entrada ligado (celulares e link protegido)",
+             "Ponto de entrada desligado (liga sozinho ao parear um celular)");
         var current = Api.Text(answer, "current");
-        Say(currentLine, current.Length > 0 ? "No celular agora: " + current
-                                            : "Nada escolhido para o celular ainda.", Theme.Muted);
+        Say(currentLine, current.Length > 0 ? "Pronto para transmitir: " + current
+                                            : "Nada tocando para transmitir ainda.", Theme.Muted);
         if (installed && (app || web)) await CheckAccount();
         else if (installed)
             Say(accountLine, "•  Conta: abra o Stremio para conferir", Theme.Muted);
         else Say(accountLine, "", Theme.Muted);
         asking = false;
-        if (IsDisposed || haveQr || !showingPhone) return;
-        var rows = new List<string>();
-        object value;
-        if (answer.TryGetValue("qr", out value) && value is IEnumerable)
-            foreach (var row in (IEnumerable)value) rows.Add((string)row);
-        if (rows.Count > 0)
-        {
-            haveQr = true;
-            if (picture.Image == null) picture.Image = QrForm.Draw(rows.ToArray(), picture.Width);
-            picture.Visible = true;
-            qrNote.Visible = false;
-        }
-        else
-        {
-            picture.Visible = false;
-            qrNote.Visible = true;
-            Say(qrNote, installed ? "Sem QR code ainda: clique em Ligar a página do celular."
-                                  : "Instale o Stremio primeiro (aba Stremio e addons).", Theme.Muted);
-        }
     }
 
     // Signed in or not, and which addons are installed: ids only, never the e-mail or keys.
@@ -2088,6 +2084,797 @@ class StremioForm : NyxDialog
         SetBusy(false);
         if (Api.Failed(answer)) Alert(Api.Text(answer, "erro"), true);
         Check();
+    }
+}
+
+// ---------- Home Assistant: smart home by voice (assistente\home_assistant.py) ----------
+
+class HomeForm : NyxDialog
+{
+    class Dev
+    {
+        public string Id, Domain, Names, State;
+        public bool Enabled, Sensitive;
+        public List<string> Services = new List<string>();
+    }
+
+    const string SetupHelp =
+        "COMO CONECTAR O HOME ASSISTANT (HA)\r\n\r\n"
+        + "O HA é um programa que fica ligado na sua casa e conversa com luzes, tomadas, TV, "
+        + "ar-condicionado, portões. A Nyx não o substitui: ela usa o HA para ligar e desligar as "
+        + "coisas por voz. Por isso você precisa de um HA funcionando na sua rede.\r\n\r\n"
+        + "1.  Ainda não tem HA? Instale em um mini PC, uma máquina virtual ou no Docker "
+        + "(home-assistant.io/installation). Vale uma tarde. Já tem? Pule para o passo 2.\r\n"
+        + "2.  Abra o HA no navegador: normalmente http://homeassistant.local:8123 ou o endereço "
+        + "do aparelho com :8123 no fim.\r\n"
+        + "3.  Crie o token: clique no seu nome (canto inferior esquerdo) > aba \"Segurança\" > "
+        + "role até \"Tokens de acesso de longa duração\" > \"Criar token\". Dê o nome \"Nyx\" e "
+        + "COPIE o texto grande que aparece (ele só aparece uma vez).\r\n"
+        + "4.  Aqui nesta janela: clique em \"Procurar na rede\" (ou digite o endereço), cole o "
+        + "token no campo e clique em \"Conectar\". O token fica guardado criptografado, só no seu "
+        + "usuário do Windows.\r\n"
+        + "5.  Volte à aba Dispositivos e clique em \"Sincronizar com o Home Assistant\". Marque "
+        + "os dispositivos que a Nyx pode usar, escreva o nome que você fala (\"luz da sala\") e "
+        + "marque \"Sensível\" nos que pedem confirmação por voz (portão, fechadura, alarme). "
+        + "Clique em Salvar.\r\n"
+        + "6.  Chame a Nyx de novo e diga: \"liga a luz da sala\".\r\n\r\n"
+        + "TV SAMSUNG: no HA, vá em Configurações > Dispositivos e serviços. A TV costuma aparecer "
+        + "em \"Descobertos\" (Samsung Smart TV); clique em Configurar. A TV mostra um aviso pedindo "
+        + "permissão: escolha PERMITIR com o controle remoto. Para ligar a TV pela Nyx, ative na TV "
+        + "\"Ligar com celular\" (Configurações > Geral > Rede > Configurações de especialista); "
+        + "o HA liga por Wake-on-LAN e desliga pelo comando de rede. Depois sincronize aqui.\r\n\r\n"
+        + "SEGURANÇA: o endereço http é só dentro da sua casa; o token viaja pela sua rede local. "
+        + "Não abra o HA para a internet só por causa da Nyx. Nada de fechaduras, alarmes e "
+        + "portões roda sem você dizer \"confirmo\" (ajuste em Permissões > Casa inteligente "
+        + "sensível).\r\n\r\n"
+        + "NÃO FUNCIONA?  \"Não consegui falar com o Home Assistant\": ele está desligado ou em "
+        + "outra rede. \"Recusou o token\": crie outro token e conecte de novo. Dispositivo novo "
+        + "no HA não aparece: clique em Sincronizar.";
+
+    readonly Button listTab, setupTab, sync, apply, turnOn, turnOff, toggle, save, connect, find,
+                    disconnect;
+    readonly Panel listView, setupView, helpText;
+    readonly ListView list;
+    readonly TextBox search, nameBox, urlBox, tokenBox;
+    readonly CheckBox sensitiveBox;
+    readonly Label listLine, setupLine, hint;
+    readonly List<Dev> devices = new List<Dev>();
+    bool filling, connected;
+
+    public HomeForm(string root)
+        : base(root, "Casa inteligente (Home Assistant)", "Casa inteligente",
+               "Controle luzes, TV e outros aparelhos pelo Home Assistant. Peça: \"liga a luz da "
+               + "sala\" ou \"desliga a TV e apaga as luzes\".")
+    {
+        listTab = Theme.Button("Dispositivos", 0, 90, 140);
+        listTab.Click += delegate { ShowView("list"); };
+        setupTab = Theme.Button("Como conectar", 148, 90, 160);
+        setupTab.Click += delegate { ShowView("setup"); };
+        Page.Controls.AddRange(new Control[] { listTab, setupTab });
+
+        // ----- Dispositivos -----
+        listView = new Panel { Bounds = new Rectangle(0, 132, 590, 348) };
+        hint = Theme.Label("Buscar:", 0, 8, 58, 20, Theme.Muted);
+        search = Theme.Input(60, 4, 155);
+        search.TextChanged += delegate { Fill(); };
+        sync = Lockable(Theme.PrimaryButton("Sincronizar com o Home Assistant", 225, 0, 260));
+        sync.Click += delegate { Sync(); };
+        list = new ListView
+        {
+            Bounds = new Rectangle(0, 38, 575, 168), View = View.Details, FullRowSelect = true,
+            MultiSelect = false, HideSelection = false, CheckBoxes = true, BackColor = Theme.Panel,
+            ForeColor = Theme.Text, BorderStyle = BorderStyle.None,
+            HeaderStyle = ColumnHeaderStyle.Nonclickable, Font = new Font("Segoe UI", 9.5f)
+        };
+        list.Columns.Add("Nome falado", 190);
+        list.Columns.Add("Aparelho", 150);
+        list.Columns.Add("Agora", 100);
+        list.Columns.Add("Sensível", 110);
+        list.OwnerDraw = true;
+        list.DrawItem += delegate(object sender, DrawListViewItemEventArgs e) { e.DrawDefault = true; };
+        list.DrawSubItem += delegate(object sender, DrawListViewSubItemEventArgs e) { e.DrawDefault = true; };
+        list.DrawColumnHeader += delegate(object sender, DrawListViewColumnHeaderEventArgs e)
+        {
+            using (var back = new SolidBrush(Theme.Background)) e.Graphics.FillRectangle(back, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, e.Header.Text, new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                                  new Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 4, e.Bounds.Height),
+                                  Theme.Accent, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+        };
+        list.ItemChecked += delegate(object sender, ItemCheckedEventArgs e)
+        {
+            if (filling) return;
+            var dev = e.Item.Tag as Dev;
+            if (dev != null) dev.Enabled = e.Item.Checked;
+        };
+        list.SelectedIndexChanged += delegate { Selected(); };
+        nameBox = Theme.Input(0, 214, 300);
+        sensitiveBox = Theme.Check("Sensível (pede \"confirmo\")", 308, 213, 190);
+        apply = Theme.Button("Aplicar", 500, 209, 75);
+        apply.Click += delegate { Apply(); };
+        turnOn = Lockable(Theme.Button("Ligar / Abrir", 0, 246, 140));
+        turnOn.Click += delegate { Act(new[] { "turn_on", "open_cover", "unlock", "open", "start", "press", "trigger" }); };
+        turnOff = Lockable(Theme.Button("Desligar / Fechar", 148, 246, 160));
+        turnOff.Click += delegate { Act(new[] { "turn_off", "close_cover", "lock", "return_to_base" }); };
+        toggle = Lockable(Theme.Button("Alternar", 316, 246, 110));
+        toggle.Click += delegate { Act(new[] { "toggle" }); };
+        save = Lockable(Theme.PrimaryButton("Salvar", 435, 246, 140));
+        save.Click += delegate { Save(); };
+        listLine = Theme.Label("Conferindo...", 0, 290, 575, 58, Theme.Muted);
+        listView.Controls.AddRange(new Control[] { search, hint, sync, list, nameBox, sensitiveBox,
+            apply, turnOn, turnOff, toggle, save, listLine });
+
+        // ----- Como conectar -----
+        setupView = new Panel { Bounds = new Rectangle(0, 132, 590, 348), Visible = false };
+        helpText = new Panel { Bounds = new Rectangle(0, 0, 590, 188), AutoScroll = true,
+                               BackColor = Theme.Panel };
+        helpText.Controls.Add(new Label { Location = new Point(10, 8), AutoSize = true,
+            MaximumSize = new Size(548, 0), ForeColor = Theme.Text, Text = SetupHelp,
+            Font = new Font("Segoe UI", 9.5f), BackColor = Theme.Panel });
+        urlBox = Theme.Input(72, 198, 200);
+        find = Lockable(Theme.Button("Procurar na rede", 282, 194, 158));
+        find.Click += delegate { Find(); };
+        tokenBox = Theme.Input(72, 232, 368, true);
+        connect = Lockable(Theme.PrimaryButton("Conectar", 450, 232, 125));
+        connect.Click += delegate { Connect(); };
+        disconnect = Lockable(Theme.Button("Desconectar", 450, 194, 125));
+        disconnect.Click += delegate { Disconnect(); };
+        setupLine = Theme.Label("Exemplo de endereço: http://192.168.1.50:8123", 0, 268, 575, 74, Theme.Muted);
+        var urlHint = Theme.Label("Endereço:", 0, 202, 70, 20, Theme.Muted);
+        var tokenHint = Theme.Label("Token:", 0, 236, 70, 20, Theme.Muted);
+        setupView.Controls.AddRange(new Control[] { helpText, urlBox, find, disconnect, tokenBox,
+            connect, setupLine, urlHint, tokenHint });
+
+        Page.Controls.AddRange(new Control[] { listView, setupView });
+        ShowView("list");
+        Shown += delegate { Reload(); };
+        Finish();
+    }
+
+    void ShowView(string name)
+    {
+        listView.Visible = name == "list";
+        setupView.Visible = name == "setup";
+        listTab.BackColor = name == "list" ? Theme.Accent : Theme.Panel;
+        listTab.ForeColor = name == "list" ? Theme.Background : Theme.Text;
+        setupTab.BackColor = name == "setup" ? Theme.Accent : Theme.Panel;
+        setupTab.ForeColor = name == "setup" ? Theme.Background : Theme.Text;
+    }
+
+    static List<string> Strings(object value)
+    {
+        var result = new List<string>();
+        var items = value as IEnumerable;
+        if (items != null && !(value is string)) foreach (var item in items) result.Add(item.ToString());
+        return result;
+    }
+
+    // Replaces the model with what the Python side returned; keeps unsaved edits out on purpose.
+    void LoadList(Dictionary<string, object> answer)
+    {
+        devices.Clear();
+        var items = answer.ContainsKey("dispositivos") ? answer["dispositivos"] as IEnumerable : null;
+        if (items != null)
+            foreach (var raw in items)
+            {
+                var item = raw as Dictionary<string, object>;
+                if (item == null) continue;
+                var dev = new Dev { Id = Api.Text(item, "entity_id"), Domain = Api.Text(item, "domain"),
+                                    State = Api.Text(item, "state"),
+                                    Enabled = Api.Flag(item, "enabled"),
+                                    Sensitive = Api.Flag(item, "sensitive"),
+                                    Services = Strings(item.ContainsKey("services") ? item["services"] : null) };
+                dev.Names = string.Join(", ", Strings(item.ContainsKey("names") ? item["names"] : null).ToArray());
+                devices.Add(dev);
+            }
+        Fill();
+    }
+
+    static string StateText(string state)
+    {
+        switch (state)
+        {
+            case "on": return "● ligado";
+            case "off": return "○ desligado";
+            case "locked": return "trancado";
+            case "unlocked": return "destrancado";
+            case "open": return "aberto";
+            case "closed": return "fechado";
+            case "playing": return "tocando";
+            case "paused": return "pausado";
+            case "?": return "?";
+            case "unavailable": return "indisponível";
+            default: return state;
+        }
+    }
+
+    void Fill()
+    {
+        var chosen = list.SelectedItems.Count > 0 ? (list.SelectedItems[0].Tag as Dev) : null;
+        var text = search.Text.Trim().ToLowerInvariant();
+        filling = true;
+        list.BeginUpdate();
+        list.Items.Clear();
+        foreach (var dev in devices)
+        {
+            if (text.Length > 0 && dev.Names.ToLowerInvariant().IndexOf(text) < 0
+                && dev.Id.ToLowerInvariant().IndexOf(text) < 0) continue;
+            var item = new ListViewItem(new[] { dev.Names, dev.Id, StateText(dev.State),
+                                                dev.Sensitive ? "sim" : "" });
+            item.Tag = dev;
+            item.Checked = dev.Enabled;
+            item.ForeColor = dev.State == "on" ? Theme.Success : Theme.Text;
+            list.Items.Add(item);
+            if (dev == chosen) item.Selected = true;
+        }
+        list.EndUpdate();
+        filling = false;
+        Selected();
+    }
+
+    Dev Current()
+    {
+        return list.SelectedItems.Count > 0 ? list.SelectedItems[0].Tag as Dev : null;
+    }
+
+    void Selected()
+    {
+        var dev = Current();
+        nameBox.Enabled = sensitiveBox.Enabled = apply.Enabled = dev != null;
+        if (dev == null) { nameBox.Text = ""; sensitiveBox.Checked = false; return; }
+        nameBox.Text = dev.Names;
+        sensitiveBox.Checked = dev.Sensitive;
+    }
+
+    void Apply()
+    {
+        var dev = Current();
+        if (dev == null) return;
+        if (nameBox.Text.Trim().Length > 0) dev.Names = nameBox.Text.Trim();
+        dev.Sensitive = sensitiveBox.Checked;
+        Fill();
+        Say(listLine, "Alterado. Clique em Salvar para valer.", Theme.Muted);
+    }
+
+    async void Reload()
+    {
+        var status = await Api.Call(Root, new[] { "ha-status" }, null);
+        if (IsDisposed) return;
+        connected = !Api.Failed(status) && Api.Flag(status, "conectado");
+        if (!connected)
+        {
+            LoadList(new Dictionary<string, object>());
+            Say(listLine, "Home Assistant ainda não conectado. Abra a aba Como conectar: o passo a "
+                + "passo está lá, com o campo do endereço e do token.", Theme.Accent);
+            ShowView("setup");
+            urlBox.Text = "";
+            return;
+        }
+        urlBox.Text = Api.Text(status, "url");
+        var answer = await Api.Call(Root, new[] { "ha-dispositivos" }, null);
+        if (IsDisposed) return;
+        if (Api.Failed(answer)) { Say(listLine, "✗  " + Api.Text(answer, "erro"), Theme.Error); return; }
+        LoadList(answer);
+        int total = devices.Count, used = devices.FindAll(d => d.Enabled).Count;
+        if (!Api.Flag(status, "online"))
+            Say(listLine, "✗  " + Api.Text(status, "aviso") + " Mostrando a lista salva.", Theme.Error);
+        else if (total == 0)
+            Say(listLine, "Conectado ao " + Api.Text(status, "casa") + " (HA " + Api.Text(status, "versao")
+                + "). Clique em Sincronizar para trazer os dispositivos.", Theme.Success);
+        else
+            Say(listLine, "✓ Conectado. " + total + " dispositivos, " + used + " liberados para a Nyx. "
+                + "Marque a caixa para liberar, edite o nome falado e clique em Salvar.", Theme.Muted);
+    }
+
+    async void Sync()
+    {
+        SetBusy(true);
+        Say(listLine, "Buscando no Home Assistant...", Theme.Muted);
+        var answer = await Api.Call(Root, new[] { "ha-sincronizar" }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Say(listLine, "✗  " + Api.Text(answer, "erro"), Theme.Error); return; }
+        LoadList(answer);
+        Say(listLine, "✓ " + devices.Count + " dispositivos. Os novos vêm desmarcados: marque os que a "
+            + "Nyx pode usar, ajuste o nome falado e clique em Salvar.", Theme.Success);
+    }
+
+    async void Save()
+    {
+        var rows = new List<object>();
+        foreach (var dev in devices)
+            rows.Add(new Dictionary<string, object> {
+                { "entity_id", dev.Id }, { "names", dev.Names }, { "enabled", dev.Enabled },
+                { "sensitive", dev.Sensitive } });
+        SetBusy(true);
+        var answer = await Api.Call(Root, new[] { "ha-gravar" },
+                                    new Dictionary<string, object> { { "dispositivos", rows } });
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Say(listLine, "✗  " + Api.Text(answer, "erro"), Theme.Error); return; }
+        LoadList(answer);
+        Say(listLine, "✓ Salvo. Chame a Nyx de novo para valer.", Theme.Success);
+    }
+
+    async void Act(string[] services)
+    {
+        var dev = Current();
+        if (dev == null) { Say(listLine, "Selecione um dispositivo na lista.", Theme.Accent); return; }
+        string service = null;
+        foreach (var candidate in services) if (dev.Services.Contains(candidate)) { service = candidate; break; }
+        if (service == null)
+        {
+            Say(listLine, "Este aparelho não tem essa ação.", Theme.Accent);
+            return;
+        }
+        if (dev.Sensitive && MessageBox.Show(this, "\"" + dev.Names + "\" está marcado como sensível. "
+            + "Executar mesmo assim?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question)
+            != DialogResult.Yes) return;
+        SetBusy(true);
+        var answer = await Api.Call(Root, new[] { "ha-chamar", dev.Id, service }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Say(listLine, "✗  " + Api.Text(answer, "erro"), Theme.Error); return; }
+        dev.State = Api.Text(answer, "estado").Split(',')[0];
+        Fill();
+        Say(listLine, "✓ " + dev.Names + ": " + Api.Text(answer, "estado"), Theme.Success);
+    }
+
+    async void Find()
+    {
+        SetBusy(true);
+        Say(setupLine, "Procurando o Home Assistant na rede (uns 10 segundos)...", Theme.Muted);
+        var answer = await Api.Call(Root, new[] { "ha-procurar" }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        var found = Api.Failed(answer) ? new List<string>() : Strings(answer["achados"]);
+        if (Api.Failed(answer)) { Say(setupLine, "✗  " + Api.Text(answer, "erro"), Theme.Error); return; }
+        if (found.Count == 0)
+        {
+            Say(setupLine, "Não achei nenhum. Digite o endereço à mão (o IP do aparelho do HA, com "
+                + ":8123 no fim). Ele precisa estar ligado e na mesma rede.", Theme.Accent);
+            return;
+        }
+        urlBox.Text = found[0];
+        Say(setupLine, "✓ Achei: " + string.Join(" , ", found.ToArray()) + ". Agora cole o token e "
+            + "clique em Conectar.", Theme.Success);
+    }
+
+    async void Connect()
+    {
+        SetBusy(true);
+        Say(setupLine, "Testando o endereço e o token...", Theme.Muted);
+        var answer = await Api.Call(Root, new[] { "ha-salvar" }, new Dictionary<string, object> {
+            { "url", urlBox.Text }, { "token", tokenBox.Text } });
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Say(setupLine, "✗  " + Api.Text(answer, "erro"), Theme.Error); return; }
+        tokenBox.Text = "";
+        Say(setupLine, "✓ Conectado. Agora clique em Sincronizar na aba Dispositivos.", Theme.Success);
+        ShowView("list");
+        Reload();
+    }
+
+    async void Disconnect()
+    {
+        if (MessageBox.Show(this, "Esquecer o endereço e o token? Os nomes falados ficam guardados.",
+            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        var answer = await Api.Call(Root, new[] { "ha-desconectar" }, null);
+        if (IsDisposed) return;
+        if (Api.Failed(answer)) { Say(setupLine, "✗  " + Api.Text(answer, "erro"), Theme.Error); return; }
+        urlBox.Text = "";
+        Say(setupLine, "Desconectado. Para tirar o acesso de vez, apague o token no seu perfil do HA.",
+            Theme.Muted);
+    }
+}
+
+// ---------- devices to cast to (assistente\devices.py, hub in call_server.py) ----------
+
+// Three views. "Aparelhos": the saved list (name, kind, on now, last seen), search the network,
+// rename and remove. "Como conectar": step by step for each kind of device and what the Nyx says
+// when something fails. "Parear celular": QR code (holds the hub key, asked only here), the
+// short address to type and a 6-digit code. The Nyx opens it on "Parear celular" with
+// --tela devices-pair (also the old --tela stremio-phone); --tela devices-help opens the steps.
+class DevicesForm : NyxDialog
+{
+    readonly Button listTab, helpTab, pairTab, scan, rename, remove, newCode;
+    readonly Panel listView, helpView, pairView, helpText;
+    readonly ListView list;
+    readonly TextBox nameBox;
+    readonly Label listLine, hubLine, helpBody, pairInfo, pairNote;
+    readonly PictureBox picture;
+    readonly Timer timer;
+    readonly Dictionary<string, Button> helpButtons = new Dictionary<string, Button>();
+    bool asking, paired;
+    string view = "";
+
+    const string HelpChromecast =
+        "TV COM CHROMECAST OU GOOGLE TV\r\n\r\n"
+        + "1.  Ligue a TV (ou o Chromecast) e deixe na MESMA rede Wi-Fi do PC.\r\n"
+        + "2.  Na aba Aparelhos, clique em \"Procurar dispositivos na rede\".\r\n"
+        + "3.  Ela aparece como \"Chromecast / Google TV\". Se quiser, selecione e renomeie "
+        + "(por exemplo \"TV da Sala\"): é o nome que você vai falar.\r\n"
+        + "4.  Comece um filme pela Nyx e diga: \"transmitir para a TV da sala\".\r\n\r\n"
+        + "Não aparece? Confira se o PC e a TV estão no mesmo Wi-Fi (redes \"convidado\" "
+        + "costumam isolar os aparelhos) e se a TV não está em modo de espera profunda.\r\n\r\n"
+        + "Vídeo protegido: para a TV buscar o vídeo por link com senha (que vence em 6 horas), "
+        + "deixe ligado o ponto de entrada (Painel > Criar outro ponto de entrada) com o "
+        + "Firewall liberado. Sem ele, a Nyx usa o endereço direto do Stremio (porta 11470), que "
+        + "funciona mas não tem senha.";
+
+    const string HelpDlna =
+        "TV COM DLNA (SAMSUNG, LG, SONY, PHILIPS, TCL E OUTRAS)\r\n\r\n"
+        + "1.  Ligue a TV de verdade (não em espera) e conecte na MESMA rede do PC, por Wi-Fi ou "
+        + "cabo.\r\n"
+        + "2.  Nas configurações da TV, procure por \"DLNA\", \"Compartilhamento de mídia\", "
+        + "\"Media Renderer\" ou \"Acesso ao dispositivo\" e deixe ATIVADO. O nome muda de marca "
+        + "para marca; em muitas TVs já vem ligado.\r\n"
+        + "3.  Na aba Aparelhos, clique em \"Procurar dispositivos na rede\". Ela aparece como "
+        + "\"TV (DLNA)\". Renomeie se quiser (\"TV do Quarto\").\r\n"
+        + "4.  Se a TV perguntar se permite este PC, escolha PERMITIR.\r\n"
+        + "5.  Diga: \"transmitir para a TV do quarto\".\r\n\r\n"
+        + "Algumas TVs não tocam certos formatos (MKV, som 5.1). Se a tela ficar preta ou sem som, "
+        + "escolha outra fonte do filme ou use um Chromecast.\r\n\r\n"
+        + "Vídeo protegido: o mesmo da TV com Chromecast. Com o ponto de entrada ligado e o "
+        + "Firewall liberado, a TV recebe um link com senha que vence em 6 horas.";
+
+    const string HelpPhone =
+        "CELULAR (ANDROID OU IPHONE)\r\n\r\n"
+        + "Precisa ter a senha falada criada (Painel > Criar senha). O resto a Nyx liga sozinha.\r\n\r\n"
+        + "1.  Conecte o celular no MESMO Wi-Fi do PC.\r\n"
+        + "2.  Abra a aba \"Parear celular\" (aqui ao lado).\r\n"
+        + "3.  Leia o QR code com a câmera do celular. Ou digite no navegador o endereço curto que "
+        + "aparece lá e, na página, o código de 6 números.\r\n"
+        + "4.  O navegador vai avisar \"Sua conexão não é particular\" (ou \"não é segura\"). Isso "
+        + "aparece porque o certificado da página foi criado pelo SEU PC, e não por uma empresa "
+        + "da internet. Aqui é seguro continuar: a página só existe na rede da sua casa e o "
+        + "tráfego continua criptografado. Toque em \"Avançado\" e em \"Continuar\" (no iPhone: "
+        + "\"Mostrar detalhes\" e \"visitar este site\"). Se quiser conferir, a impressão digital "
+        + "aparece na aba Parear celular.\r\n"
+        + "5.  Dê um nome ao celular (por exemplo \"Celular do João\") e toque em Parear. Só "
+        + "precisa fazer isso uma vez.\r\n"
+        + "6.  DEIXE A PÁGINA ABERTA (pode apagar a tela). Com a página fechada, o celular aparece "
+        + "como desligado e não recebe. Dica: no Chrome, ⋮ > Adicionar à tela inicial; no "
+        + "iPhone, Compartilhar > Adicionar à Tela de Início.\r\n"
+        + "7.  Diga: \"transmitir para o celular do João\". O vídeo começa na página; se o "
+        + "navegador pedir, toque em \"Toque para assistir\".\r\n\r\n"
+        + "Dica do VLC: instale o app VLC no celular. Se um vídeo não tocar no navegador, toque em "
+        + "\"Abrir no VLC\": ele toca qualquer formato. O botão \"Converter\" pede ao PC uma versão "
+        + "que todo navegador toca (demora alguns segundos para começar).";
+
+    const string HelpProblems =
+        "QUANDO ALGO NÃO FUNCIONA (O QUE A NYX RESPONDE)\r\n\r\n"
+        + "\"Ainda não conheço nenhum aparelho\"\r\n"
+        + "    A lista está vazia. Clique em \"Procurar dispositivos na rede\" ou pareie um celular.\r\n\r\n"
+        + "\"Não achei <nome> na lista. Conheço: ...\"\r\n"
+        + "    O nome falado não bate com nenhum da lista. Renomeie o aparelho com um nome fácil "
+        + "de falar, ou procure de novo se for um aparelho novo.\r\n\r\n"
+        + "\"<TV> não respondeu\"\r\n"
+        + "    A TV está desligada, em espera ou em outra rede. Ligue e confira o Wi-Fi; se ela "
+        + "mudou de endereço, clique em Procurar de novo (a Nyx também procura sozinha).\r\n\r\n"
+        + "\"<celular> não está conectado\"\r\n"
+        + "    A página da Nyx está fechada no celular. Abra o atalho (ou o endereço da aba "
+        + "Parear celular) e deixe aberta.\r\n\r\n"
+        + "\"Tenho mais de um: ... Em qual?\"\r\n"
+        + "    Há dois aparelhos ligados do mesmo tipo. Responda o nome, ou renomeie para "
+        + "diferenciar (\"TV da Sala\", \"TV do Quarto\").\r\n\r\n"
+        + "\"... não aceitou o vídeo\"\r\n"
+        + "    A TV recebeu o pedido mas recusou. Tente de novo, outra fonte do filme, ou "
+        + "desligue e ligue a TV.\r\n\r\n"
+        + "Removeu um celular por engano? Pareie de novo: leva menos de um minuto.\r\n"
+        + "Trocou o link em \"Criar outro ponto de entrada > Gerar link novo\"? Todos os "
+        + "celulares precisam parear de novo e os links de vídeo antigos param na hora.";
+
+    public DevicesForm(string root) : this(root, "list") { }
+
+    public DevicesForm(string root, bool pairFirst) : this(root, pairFirst ? "pair" : "list") { }
+
+    // start: "list", "help" or "pair".
+    public DevicesForm(string root, string start)
+        : base(root, "Dispositivos para transmitir", "Dispositivos para transmitir",
+               "TVs e celulares que recebem o filme da Nyx. Peça: \"transmitir para a TV da sala\" "
+               + "ou \"transmitir para o celular do João\".")
+    {
+        listTab = Theme.Button("Aparelhos", 0, 90, 130);
+        listTab.Click += delegate { ShowView("list"); };
+        helpTab = Theme.Button("Como conectar", 138, 90, 150);
+        helpTab.Click += delegate { ShowView("help"); };
+        pairTab = Theme.Button("Parear celular", 296, 90, 150);
+        pairTab.Click += delegate { ShowView("pair"); };
+        Page.Controls.AddRange(new Control[] { listTab, helpTab, pairTab });
+
+        // ----- Aparelhos -----
+        listView = new Panel { Bounds = new Rectangle(0, 132, 590, 348) };
+        list = new ListView
+        {
+            Bounds = new Rectangle(0, 0, 575, 170), View = View.Details, FullRowSelect = true,
+            MultiSelect = false, HideSelection = false, BackColor = Theme.Panel, ForeColor = Theme.Text,
+            BorderStyle = BorderStyle.None, HeaderStyle = ColumnHeaderStyle.Nonclickable,
+            Font = new Font("Segoe UI", 10f)
+        };
+        list.Columns.Add("Nome", 170);
+        list.Columns.Add("Tipo", 165);
+        list.Columns.Add("Agora", 95);
+        list.Columns.Add("Visto por último", 145);
+        list.SelectedIndexChanged += delegate { Selected(); };
+        // Dark header: the native one stays white on this theme.
+        list.OwnerDraw = true;
+        list.DrawItem += delegate(object sender, DrawListViewItemEventArgs e) { e.DrawDefault = true; };
+        list.DrawSubItem += delegate(object sender, DrawListViewSubItemEventArgs e) { e.DrawDefault = true; };
+        list.DrawColumnHeader += delegate(object sender, DrawListViewColumnHeaderEventArgs e)
+        {
+            using (var back = new SolidBrush(Theme.Background)) e.Graphics.FillRectangle(back, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, e.Header.Text, new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                                  new Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 4, e.Bounds.Height),
+                                  Theme.Accent, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+        };
+        scan = Lockable(Theme.PrimaryButton("Procurar dispositivos na rede", 0, 178, 260));
+        scan.Click += delegate { Scan(); };
+        nameBox = Theme.Input(0, 222, 250);
+        rename = Lockable(Theme.Button("Renomear", 258, 218, 120));
+        rename.Click += delegate { Rename(); };
+        remove = Lockable(Theme.Button("Remover", 386, 218, 110));
+        remove.Click += delegate { Remove(); };
+        listLine = Theme.Label("Conferindo...", 0, 256, 575, 40, Theme.Muted);
+        hubLine = Theme.Label("", 0, 296, 575, 52, Theme.Muted);
+        hubLine.Font = new Font("Segoe UI", 9f);
+        listView.Controls.AddRange(new Control[] { list, scan, nameBox, rename, remove, listLine, hubLine });
+
+        // ----- Como conectar -----
+        helpView = new Panel { Bounds = new Rectangle(0, 132, 590, 348), Visible = false };
+        AddHelpButton("chromecast", "Chromecast / Google TV", 0, 0, 190, HelpChromecast);
+        AddHelpButton("dlna", "TV DLNA", 196, 0, 110, HelpDlna);
+        AddHelpButton("phone", "Celular", 312, 0, 100, HelpPhone);
+        AddHelpButton("problems", "Se não funcionar", 418, 0, 157, HelpProblems);
+        helpText = new Panel { Bounds = new Rectangle(0, 42, 590, 306), AutoScroll = true,
+                               BackColor = Theme.Panel };
+        helpBody = new Label { Location = new Point(10, 8), AutoSize = true,
+                               MaximumSize = new Size(548, 0), ForeColor = Theme.Text,
+                               Font = new Font("Segoe UI", 10f), BackColor = Theme.Panel };
+        helpText.Controls.Add(helpBody);
+        helpView.Controls.Add(helpText);
+
+        // ----- Parear celular -----
+        pairView = new Panel { Bounds = new Rectangle(0, 132, 590, 348), Visible = false };
+        picture = new PictureBox { Bounds = new Rectangle(0, 0, 220, 220), BackColor = Color.White,
+                                   SizeMode = PictureBoxSizeMode.CenterImage, Visible = false };
+        pairInfo = Theme.Label("Preparando o pareamento...", 232, 0, 343, 220, Theme.Text);
+        pairInfo.Font = new Font("Segoe UI", 10f);
+        newCode = Lockable(Theme.Button("Gerar código novo", 0, 228, 180));
+        newCode.Click += delegate { Pair(); };
+        var openCall = Theme.Button("Criar outro ponto de entrada", 188, 228, 250);
+        openCall.Click += delegate { timer.Stop(); Telas.Open(this, "call", Root); timer.Start(); };
+        pairNote = Theme.Label(
+            "Aviso de certificado no celular: aparece porque o certificado foi criado pelo seu PC, "
+            + "não por uma empresa da internet. Aqui é seguro continuar (a página só existe na rede "
+            + "da sua casa): toque em Avançado > Continuar; no iPhone, Mostrar detalhes > visitar "
+            + "este site. Depois dê um nome ao celular e deixe a página aberta.",
+            0, 266, 575, 82, Theme.Muted);
+        pairNote.Font = new Font("Segoe UI", 9f);
+        pairView.Controls.AddRange(new Control[] { picture, pairInfo, newCode, openCall, pairNote });
+
+        Page.Controls.AddRange(new Control[] { listView, helpView, pairView });
+        ShowHelp("chromecast");
+
+        timer = new Timer { Interval = 8000 };
+        timer.Tick += delegate { if (!asking && view == "list") Reload(false); };
+        Shown += delegate { ShowView(start); Reload(false); timer.Start(); };
+        FormClosed += delegate { timer.Dispose(); };
+        Finish();
+    }
+
+    void AddHelpButton(string key, string text, int x, int y, int width, string body)
+    {
+        var button = Theme.Button(text, x, y, width);
+        button.Tag = body;
+        button.Click += delegate { ShowHelp(key); };
+        helpButtons[key] = button;
+        helpView.Controls.Add(button);
+    }
+
+    void ShowHelp(string key)
+    {
+        foreach (var pair in helpButtons)
+        {
+            bool on = pair.Key == key;
+            pair.Value.BackColor = on ? Theme.Accent : Theme.Panel;
+            pair.Value.ForeColor = on ? Theme.Background : Theme.Text;
+        }
+        helpBody.Text = (string)helpButtons[key].Tag;
+        helpText.AutoScrollPosition = new Point(0, 0);
+    }
+
+    void ShowView(string name)
+    {
+        view = name;
+        listView.Visible = name == "list";
+        helpView.Visible = name == "help";
+        pairView.Visible = name == "pair";
+        foreach (var tab in new[] { listTab, helpTab, pairTab })
+        {
+            bool on = (tab == listTab && name == "list") || (tab == helpTab && name == "help")
+                      || (tab == pairTab && name == "pair");
+            tab.BackColor = on ? Theme.Accent : Theme.Panel;
+            tab.ForeColor = on ? Theme.Background : Theme.Text;
+        }
+        if (name == "pair" && !paired) Pair();
+    }
+
+    static string When(string iso)
+    {
+        DateTime moment;
+        if (string.IsNullOrEmpty(iso) || !DateTime.TryParse(iso, out moment)) return "nunca";
+        var span = DateTime.Now - moment;
+        if (span.TotalMinutes < 2) return "agora há pouco";
+        if (span.TotalHours < 1) return "há " + (int)span.TotalMinutes + " min";
+        if (moment.Date == DateTime.Today) return "hoje, " + moment.ToString("HH:mm");
+        if (moment.Date == DateTime.Today.AddDays(-1)) return "ontem, " + moment.ToString("HH:mm");
+        return moment.ToString("dd/MM HH:mm");
+    }
+
+    void Show(Dictionary<string, object> answer)
+    {
+        if (Api.Failed(answer))
+        {
+            Say(listLine, "✗  " + Api.Text(answer, "erro"), Theme.Error);
+            return;
+        }
+        var chosen = list.SelectedItems.Count > 0 ? (string)list.SelectedItems[0].Tag : "";
+        list.BeginUpdate();
+        list.Items.Clear();
+        int count = 0, on = 0;
+        object value;
+        if (answer.TryGetValue("devices", out value) && value is IEnumerable)
+            foreach (var entry in (IEnumerable)value)
+            {
+                var device = entry as Dictionary<string, object>;
+                if (device == null) continue;
+                bool online = Api.Flag(device, "online");
+                var item = new ListViewItem(new[] {
+                    Api.Text(device, "name"), Api.Text(device, "kind_label"),
+                    online ? "● ligado" : "○ desligado", online ? "agora" : When(Api.Text(device, "last_seen")) });
+                item.Tag = Api.Text(device, "id");
+                item.ForeColor = online ? Theme.Success : Theme.Muted;
+                list.Items.Add(item);
+                if ((string)item.Tag == chosen) item.Selected = true;
+                count++;
+                if (online) on++;
+            }
+        list.EndUpdate();
+        if (listLine.Tag == null)
+            Say(listLine, count == 0
+                ? "Nenhum aparelho ainda. Ligue a TV e clique em Procurar dispositivos na rede; para "
+                  + "um celular, use a aba Parear celular. Dúvidas: aba Como conectar."
+                : count + (count == 1 ? " aparelho, " : " aparelhos, ") + on
+                  + (on == 1 ? " ligado agora." : " ligados agora.")
+                  + " Selecione um para renomear ou remover.", Theme.Muted);
+        bool hub = Api.Flag(answer, "hub"), lan = Api.Flag(answer, "hub_lan");
+        if (!hub || !lan)
+            Say(hubLine, "•  Ponto de entrada desligado: celulares não recebem e as TVs usam o "
+                + "endereço direto do Stremio (porta 11470, sem senha). Ele liga sozinho ao parear um "
+                + "celular.", Theme.Muted);
+        else if (!Api.Flag(answer, "protected"))
+            Say(hubLine, "•  Celulares: ok. TVs: ainda pelo endereço direto do Stremio (sem senha). "
+                + "Para usar link protegido, abra Criar outro ponto de entrada e clique em Liberar "
+                + "no Firewall (libera a porta de vídeo).", Theme.Accent);
+        else
+            Say(hubLine, "✓  Vídeo para TVs e celulares por link protegido (assinado, vence em 6 "
+                + "horas).", Theme.Success);
+        Selected();
+    }
+
+    void Selected()
+    {
+        bool any = list.SelectedItems.Count > 0;
+        rename.Visible = remove.Visible = nameBox.Visible = any;
+        if (any && !nameBox.Focused) nameBox.Text = list.SelectedItems[0].Text;
+    }
+
+    async void Reload(bool keepMessage)
+    {
+        asking = true;
+        var answer = await Api.Call(Root, new[] { "devices-list" }, null);
+        asking = false;
+        if (IsDisposed) return;
+        if (!keepMessage) listLine.Tag = null;
+        Show(answer);
+    }
+
+    async void Scan()
+    {
+        timer.Stop();
+        SetBusy(true);
+        listLine.Tag = "keep";
+        Say(listLine, "Procurando TVs e Chromecasts na rede (uns 5 segundos)...", Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "devices-scan" }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        listLine.Tag = null;
+        Show(answer);
+        if (!Api.Failed(answer))
+        {
+            int found;
+            int.TryParse(Api.Text(answer, "found"), out found);
+            listLine.Tag = "keep";
+            Say(listLine, found == 0
+                ? "Não achei nenhuma TV agora. Confira se ela está ligada (não em espera) e no mesmo "
+                  + "Wi-Fi do PC; veja a aba Como conectar."
+                : "Achei " + found + (found == 1 ? " aparelho." : " aparelhos.")
+                  + (Api.Flag(answer, "chromecast_search") ? "" : " (Chromecast indisponível: falta o "
+                     + "pacote pychromecast; reinstale a Nyx.)"),
+                found == 0 ? Theme.Accent : Theme.Success);
+        }
+        timer.Start();
+    }
+
+    async void Rename()
+    {
+        if (list.SelectedItems.Count == 0) return;
+        var id = (string)list.SelectedItems[0].Tag;
+        SetBusy(true);
+        var input = new Dictionary<string, object> { { "id", id }, { "name", nameBox.Text.Trim() } };
+        var answer = await Api.Call(Root, new[] { "devices-rename" }, input);
+        if (IsDisposed) return;
+        SetBusy(false);
+        listLine.Tag = "keep";
+        if (Api.Failed(answer)) Say(listLine, "✗  " + Api.Text(answer, "erro"), Theme.Error);
+        else Say(listLine, "✓  Nome trocado. Agora diga \"transmitir para " + nameBox.Text.Trim()
+                           + "\".", Theme.Success);
+        Reload(true);
+    }
+
+    async void Remove()
+    {
+        if (list.SelectedItems.Count == 0) return;
+        var item = list.SelectedItems[0];
+        if (MessageBox.Show(this, "Remover \"" + item.Text + "\" da lista? Uma TV volta na próxima "
+                            + "procura; um celular precisa parear de novo.", Text,
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        SetBusy(true);
+        var answer = await Api.Call(Root, new[] { "devices-remove", (string)item.Tag }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        listLine.Tag = "keep";
+        if (Api.Failed(answer)) Say(listLine, "✗  " + Api.Text(answer, "erro"), Theme.Error);
+        else Say(listLine, "✓  Removido.", Theme.Success);
+        Reload(true);
+    }
+
+    async void Pair()
+    {
+        SetBusy(true);
+        picture.Visible = false;
+        Say(pairInfo, "Ligando o ponto de entrada e criando o código...", Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "devices-pair" }, null);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer))
+        {
+            Say(pairInfo, "✗  Não deu para parear agora:\r\n\r\n" + Api.Text(answer, "erro")
+                          + "\r\n\r\nResolva em \"Criar outro ponto de entrada\" (botão abaixo) e "
+                          + "clique em Gerar código novo.", Theme.Error);
+            return;
+        }
+        paired = true;
+        var rows = new List<string>();
+        object value;
+        if (answer.TryGetValue("qr", out value) && value is IEnumerable)
+            foreach (var row in (IEnumerable)value) rows.Add((string)row);
+        if (rows.Count > 0)
+        {
+            picture.Image = QrForm.Draw(rows.ToArray(), picture.Width);
+            picture.Visible = true;
+        }
+        var print = Api.Text(answer, "fingerprint");
+        Say(pairInfo, "LEIA O QR CODE com a câmera do celular.\r\n\r\n"
+            + "Ou digite no navegador do celular:\r\n" + Api.Text(answer, "short") + "\r\n"
+            + "e, na página, o código:  " + Api.Text(answer, "code") + "\r\n"
+            + "(vale " + Api.Text(answer, "minutes") + " minutos, uma vez)\r\n\r\n"
+            + "O celular precisa estar no mesmo Wi-Fi do PC. O QR code é uma chave: não "
+            + "fotografe nem compartilhe."
+            + (print.Length > 0 ? "\r\n\r\nImpressão digital começa com:\r\n" + print : ""),
+            Theme.Text);
+        Reload(false);
     }
 }
 

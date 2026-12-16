@@ -36,6 +36,8 @@ e souber a senha falada controla o PC por voz. Não compartilhe o link nem o QR 
 
 - A porta TCP 8766 (HTTPS) nos endereços privados do PC (10/8, 172.16/12, 192.168/16) e, durante a
   conversa, uma porta UDP de áudio no mesmo endereço.
+- A porta TCP 8768 (HTTP), nos mesmos endereços, só com links de vídeo assinados (veja
+  "Transmitir para TV e celular" abaixo). Qualquer outro caminho nela responde 404.
 - Só abre se o Windows tratar a rede como Privada e existir a regra do Firewall. A regra é criada
   pelo botão **Liberar** (com UAC), para o `pythonw.exe` da Nyx, perfil Privado e sub-rede local. A
   regra de áudio vale para qualquer porta UDP desse `pythonw.exe`, portanto outros programas em
@@ -102,6 +104,14 @@ ordens de terceiros: confira o que for repetido antes de dizer "confirmo".
 Cada conector é um programa rodando com o seu usuário. Instale só os de origem confiável,
 fixe a versão e use `"confirmar": true` nos que enviam, compram ou alteram dados.
 
+## Casa inteligente (Home Assistant)
+
+O token de acesso do HA fica criptografado com DPAPI em `home_assistant.json` e nunca é impresso
+nem enviado ao Claude. A Nyx só alcança os dispositivos que você liberou no painel e só chama os
+serviços da lista `SERVICES`; fechaduras, alarmes, portões e o que você marcou como sensível
+pedem "confirmo" (Permissões > Casa inteligente sensível). Em `http` o token trafega em texto na
+rede local: não exponha o HA na internet por causa da Nyx. Detalhes em `docs/HOME_ASSISTANT.md`.
+
 ## Stremio
 
 - O instalador do Stremio só é baixado de `https://dl.strem.io/` (link lido em
@@ -111,10 +121,43 @@ fixe a versão e use `"confirmar": true` nos que enviam, compram ou alteram dado
   chave da conta nem os links dos addons (podem levar chave de debrid).
 - `assistente\stremio_addons.json` só aceita links públicos `https://` ou `stremio://`. Nunca
   ponha ali o link de instalação do seu perfil.
-- A página do celular (porta 8787) só abre com o código de acesso (cookie HttpOnly). O código
-  fica em `<pasta de instalação>\stremio\phone\config.json`; o QR code é a chave: não compartilhe.
-  Para trocar o código, apague esse arquivo e reinicie a página.
+- A página antiga do celular (porta 8787) não toca mais nada nem guarda código: só aponta para a
+  página nova do hub. Ela só sobe se já tinha sido usada neste PC e sai na próxima versão.
 - Addons de terceiros não são da Nyx nem do Stremio: instale só os que você confia.
+
+## Transmitir para TV e celular
+
+O servidor de vídeo do Stremio (porta 11470) não tem autenticação: quem alcança a porta pede
+qualquer vídeo ou conversão a ele. Por isso a Nyx não entrega o endereço cru quando pode.
+
+- **Links assinados** (`assistente/media_link.py`): `/m/<vence>/<escopo>/<assinatura>/<caminho>`.
+  A assinatura é HMAC-SHA256 de vencimento + escopo, com uma chave derivada do token do ponto de
+  entrada. Vence em 6 horas (um link com prazo maior é recusado). O escopo é um vídeo ou uma
+  legenda exatos (caminho e consulta), ou a pasta de uma conversão HLS (`/hlsv2/nyx<id>/`); na
+  conversão, o `mediaURL` precisa ser o vídeo para o qual o id foi feito (CRC32 confere), então o
+  link não serve para o Stremio buscar outro endereço. `..` e `\` são recusados.
+- **Proxy no hub** (`assistente/cast_hub.py`): confere o link e repassa a 127.0.0.1:11470 com
+  Range, If-Range e HEAD; listas HLS são reescritas para continuar dentro da pasta assinada. O
+  celular usa a porta 8766 (HTTPS, mesma origem da página); Chromecast, TVs DLNA e o VLC não
+  aceitam o certificado do PC nem guardam cookie, então recebem o link na porta 8768 (HTTP). Na
+  8768 só existe `/m/`; Host precisa ser o endereço do PC e o aparelho precisa estar na sub-rede.
+  As respostas de vídeo levam `Access-Control-Allow-Origin: *` (o Chromecast pede assim); o
+  link é a credencial.
+- **Revogar:** **Gerar link novo** (Criar outro ponto de entrada) troca o token: todos os links de
+  vídeo e todos os celulares pareados param na hora.
+- **Sem o hub:** se o ponto de entrada estiver desligado ou a regra do Firewall não tiver a porta
+  8768, as TVs recebem `http://<IP local>:11470/...` como antes (a resposta da Nyx diz isso em
+  "SÓ SE PEDIREM" e o painel avisa). Celular navegador só funciona pelo hub.
+- **Celular pareado:** o pareamento aceita o token do QR code ou um código de 6 números criado
+  pelo painel (10 minutos, uso único, morre após 5 erros). O celular recebe um id e uma chave
+  derivada (HMAC do token com o id); a chave não é gravada no PC, e `devices.json` não tem
+  segredos. A página guarda id e chave no navegador e apaga o token do endereço. Remover o
+  celular na lista fecha a página dele e recusa as próximas conexões.
+- **Rotas locais** (`/cast/receivers`, `/cast/send`, `/cast/pair-code`, `/cast/drop`): só em
+  127.0.0.1, com o token como Bearer, sem Origin (nenhuma página) e sem X-Forwarded-For.
+- A página `/watch` não leva token, carrega `hls.js` do próprio hub (`assistente/vendor`,
+  Apache-2.0, sem CDN) e tem CSP restrita.
+- Descobrir aparelhos (SSDP e mDNS) só lê respostas da rede; nada é enviado a uma TV sem pedido.
 
 ## Rede
 

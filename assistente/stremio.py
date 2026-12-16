@@ -13,9 +13,11 @@ Sources are read from the links on the page: each "#/player/..." link carries th
 (zlib + base64 JSON with infoHash, fileIdx and the Torrentio description), so seeds, size,
 codec and audio language come from there, not from screenshots.
 
-Phone mode writes the current title (title, video, subtitle) for the small page served on
-port 8787 on the home network (same Wi-Fi as the PC): <folder>\\phone\\current.json for
-stremio_phone/server.py, or <folder>\\celular\\atual.json for the older celular\\servidor.py.
+What plays is written to <folder>\\phone\\current.json (<folder>\\celular\\atual.json in the
+older layout): title, video, subtitle. Casting ("transmitir") sends it to a device of the list
+in devices.py: a TV (cast.py, Chromecast or DLNA) or a paired phone page (the hub,
+call_server.py + cast_hub.py), through signed links (media_link.py). The old phone page on port
+8787 (stremio_phone/server.py) now only points phones to the hub page.
 """
 import asyncio
 import base64
@@ -36,7 +38,7 @@ from urllib.request import Request, urlopen
 PORTA_APP = 9336         # desktop app (WebView2 policy in HKLM)
 PORTA_WEB = 9335         # Stremio Web in Edge (abrir-stremio.bat)
 PORTA_STREAM = 11470     # Stremio streaming server
-PORTA_CELULAR = 8787     # celular/servidor.py
+PORTA_CELULAR = 8787     # old phone page: now only a pointer to the hub (stremio_phone/server.py)
 BASE = "https://web.stremio.com/"
 SUBS = "https://opensubtitles-v3.strem.io/subtitles/{tipo}/{id}.json"
 META = "https://v3-cinemeta.strem.io/meta/{tipo}/{id}.json"
@@ -63,7 +65,7 @@ DESCRICAO = """Controla o Stremio (filmes e séries) no PC. Ações:
 assistir: o caminho normal para "quero assistir X". alvo = título em INGLÊS (ou o id de buscar);
 tipo = movie ou series; em série, temporada e episodio; audio = dublado ou original;
 legenda = idioma (pt, en...) ou "nenhuma". Busca, escolhe a melhor fonte, toca no PC, tenta a
-próxima se a primeira falhar (até 3), põe a legenda e atualiza a página do celular. O pedido do
+próxima se a primeira falhar (até 3), põe a legenda e deixa pronto para transmitir. O pedido do
 usuário já é a autorização: não pergunte "posso tocar?".
 As respostas de assistir e tocar vêm em duas partes: "PARA FALAR:" é o que você diz (repita quase
 igual, curto); "SÓ SE PEDIREM:" traz qualidade, addon, seeds e falhas, que você NÃO fala, só usa
@@ -79,16 +81,26 @@ legenda = idioma (pt, en...) ou vazio. Devolve as melhores com número, qualidad
 tocar: alvo = número da fonte (quando o usuário escolher uma da lista).
 legenda: no player, alvo = idioma (pt, en...).
 tecla: no player, alvo = Space, f, ArrowRight, ArrowLeft, ArrowUp, ArrowDown, Escape.
-celular: alvo = número da fonte; titulo = nome a mostrar; legenda = idioma. Prepara a página
-do celular e abre no PC a janela com o QR code. Não toca nada no PC.
-voltar: volta à página anterior. Fora do player só se o usuário mandar: forcar = true."""
+celular: alvo = número da fonte; titulo = nome a mostrar; legenda = idioma; aparelho = nome do
+celular ("celular do João"; vazio = o celular pareado). Manda a fonte para um celular pareado
+sem tocar no PC. Se nenhum celular estiver pareado, abre no PC a tela para parear.
+voltar: volta à página anterior. Fora do player só se o usuário mandar: forcar = true.
+transmitir: SÓ quando o usuário pedir para ver em outro aparelho ("transmitir para a TV",
+"põe na TV da sala", "transmitir para o celular do João"). Manda o que está tocando no PC
+para um aparelho da lista (TV com Chromecast, TV DLNA ou celular pareado) e pausa o PC.
+alvo = o nome como o usuário disse ("TV", "TV do quarto", "celular do João"). Se houver dois
+parecidos, a resposta pergunta qual: repita a pergunta. Se nada estiver tocando, chame assistir
+antes e depois transmitir.
+transmissao: controla o que está no aparelho. alvo = pausar, continuar ou parar.
+dispositivos: lista os aparelhos conhecidos e quais estão ligados agora (não manda nada)."""
 
 ESQUEMA = {
     "type": "object",
     "properties": {
         "acao": {"type": "string", "enum": ["assistir", "status", "abrir", "buscar",
                                             "abrir_titulo", "fontes", "tocar", "legenda",
-                                            "tecla", "celular", "voltar"]},
+                                            "tecla", "celular", "voltar",
+                                            "transmitir", "transmissao", "dispositivos"]},
         "alvo": {"type": "string"},
         "tipo": {"type": "string", "enum": ["movie", "series"]},
         "temporada": {"type": "integer"},
@@ -96,6 +108,7 @@ ESQUEMA = {
         "audio": {"type": "string", "enum": ["dublado", "original", "qualquer"]},
         "legenda": {"type": "string"},
         "titulo": {"type": "string"},
+        "aparelho": {"type": "string"},
         "forcar": {"type": "boolean"},
     },
     "required": ["acao"],
@@ -152,28 +165,15 @@ def arquivo_atual(raiz):
     return pasta_do_celular(raiz) / ("atual.json" if antiga(raiz) else "current.json")
 
 
-def codigo_do_celular(raiz):
-    """Access code of the phone page, created on the first use (never spoken or logged)."""
-    import secrets
-    chave = "codigo" if antiga(raiz) else "code"
-    arquivo = pasta_do_celular(raiz) / "config.json"
-    try:
-        codigo = json.loads(arquivo.read_text(encoding="utf-8")).get(chave)
-        if codigo:
-            return str(codigo)
-    except (OSError, ValueError, AttributeError):
-        pass
-    codigo = secrets.token_urlsafe(6 if antiga(raiz) else 9)
-    arquivo.parent.mkdir(parents=True, exist_ok=True)
-    arquivo.write_text(json.dumps({chave: codigo}), encoding="utf-8")
-    return codigo
-
-
 def comando_do_celular(raiz):
-    """Arguments that start the phone page server for this folder."""
-    if antiga(raiz):
-        return [str(raiz / "celular" / "servidor.py")]
+    """Arguments that start the old phone address (port 8787), which now only points to the hub."""
     return [str(PAGINA / "server.py"), "--data", str(pasta_do_celular(raiz))]
+
+
+def usou_pagina_antiga(raiz):
+    """The old phone page was used here (its access code file exists): keep the old address
+    answering for one version, so the home screen shortcut shows where the page went."""
+    return (pasta_do_celular(raiz) / "config.json").is_file()
 
 
 def escutando(porta, host="127.0.0.1"):
@@ -267,16 +267,14 @@ def python_de_console():
 
 
 def ligar_servidor_celular(raiz):
-    """Starts the phone page server hidden if port 8787 is closed. Output is discarded:
-    the older servidor.py prints the access code, which must not land in any log."""
+    """Starts the old phone address (8787) hidden if it is closed: it only tells old shortcuts
+    to open the hub page. Output is discarded."""
     if escutando(PORTA_CELULAR):
         return "já estava ligado"
     argumentos = comando_do_celular(raiz)
     script = Path(argumentos[0])
     if not script.is_file():
         raise RuntimeError(f"não achei {script}")
-    if not antiga(raiz):
-        codigo_do_celular(raiz)              # created here, so the panel can draw the QR code
     flags = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS
     for extra in (subprocess.CREATE_BREAKAWAY_FROM_JOB, 0):   # outlive the caller's job if allowed
         try:
@@ -440,11 +438,12 @@ def registrar(acao, texto):
         pass
 
 
-def link_do_celular(raiz):
-    """Login link with the access code (only for the QR window; never spoken or logged)."""
-    codigo = codigo_do_celular(raiz)
-    ip = ip_da_rede_local()
-    return f"http://{ip}:{PORTA_CELULAR}/entrar?code={codigo}"
+def _porta_do_hub():
+    try:
+        import call_server
+        return call_server.PORT
+    except Exception:
+        return 8765
 
 
 def situacao():
@@ -453,7 +452,7 @@ def situacao():
     estado = {"folder": str(raiz) if raiz else "", "installed": RUNTIME.is_file(),
               "version": versao_instalada(), "app": escutando(PORTA_APP),
               "web": escutando(PORTA_WEB), "server": escutando(PORTA_STREAM),
-              "phone": escutando(PORTA_CELULAR), "current": ""}
+              "hub": escutando(_porta_do_hub()), "current": ""}
     if raiz:
         try:
             atual = json.loads(arquivo_atual(raiz).read_text(encoding="utf-8"))
@@ -778,6 +777,27 @@ def _frase_legenda(pedida, resultado):
     return f", mas não achei legenda em {nome}"
 
 
+MENU_LEGENDA = '[class*="subtitles-menu-container"]'
+
+
+async def _menu_legenda_aberto(pagina):
+    """True while the player's subtitle menu is on the screen."""
+    return await pagina.locator(MENU_LEGENDA).count() > 0
+
+
+async def _fechar_menu_legenda(pagina):
+    """Closes the subtitle menu: clicking an item leaves it open over the video. The "s" key
+    toggles it (Escape could leave full screen). Best effort, never raises."""
+    try:
+        for _ in range(2):
+            if not await _menu_legenda_aberto(pagina):
+                return
+            await pagina.keyboard.press("s")
+            await asyncio.sleep(0.6)
+    except Exception:
+        pass
+
+
 def _sem_legenda(idioma):
     return _simples(idioma or "") in ("", "nenhuma", "sem", "sem legenda", "nao", "none", "off")
 
@@ -786,6 +806,25 @@ def _simples(texto):
     import unicodedata
     texto = unicodedata.normalize("NFKD", str(texto).lower()).encode("ascii", "ignore").decode()
     return texto.strip()
+
+
+def resultados_da_busca(brutos):
+    """Picks the titles of the search page from the links read on it. Stremio keeps other
+    routes (the Board) mounted but hidden, so only visible links count, and movie links now
+    carry the video id (#/detail/movie/<id>/<id>) besides the plain #/detail/<tipo>/<id>."""
+    vistos, itens = set(), []
+    for b in brutos:
+        if not b.get("visivel", True):
+            continue
+        partes = (b.get("href") or "").strip("#/").split("/")
+        if len(partes) not in (3, 4) or partes[0] != "detail" or not partes[2]:
+            continue
+        chave = (partes[1], partes[2])
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        itens.append({"nome": b.get("nome", ""), "href": "#/detail/" + "/".join(chave)})
+    return itens
 
 
 # ---------- the page ----------
@@ -908,7 +947,8 @@ class Stremio:
         partes = ["app do PC aberto" if s["app"] else "Stremio Web aberto" if s["web"]
                   else "Stremio fechado",
                   "servidor de vídeo ligado" if s["server"] else "servidor de vídeo DESLIGADO",
-                  "página do celular ligada" if s["phone"] else "página do celular desligada"]
+                  "ponto de entrada (celulares) ligado" if s["hub"]
+                  else "ponto de entrada (celulares) desligado"]
         if s["app"] or s["web"]:
             try:
                 partes.append(await self.tela())
@@ -924,15 +964,22 @@ class Stremio:
             return "Diga o título."
         self.consulta = texto
         pagina = await self._rota("#/search?search=" + quote(texto), forcar)
-        palavras = [p for p in texto.lower().split() if len(p) > 1]
+        # a year ("It Ends with Us 2024") is never in the name shown
+        palavras = [p for p in texto.lower().split()
+                    if len(p) > 1 and not re.fullmatch(r"(19|20)\d\d", p)]
         achados = []
-        for _ in range(10):
-            itens = await pagina.evaluate("""() => { const seen = new Set();
-                return [...document.querySelectorAll('a[title][href*="/detail/"]')]
-                  .map(a => ({nome: a.title, href: a.getAttribute('href')}))
-                  .filter(x => x.href.split('/').length === 4 && !seen.has(x.href) && seen.add(x.href)); }""")
-            if itens:
-                achados = [i for i in itens if all(p in i["nome"].lower() for p in palavras)] or itens
+        for tentativa in range(10):
+            brutos = await pagina.evaluate("""() => {
+                const raiz = document.querySelector('[class*="search-container"]') || document;
+                return [...raiz.querySelectorAll('a[title][href*="/detail/"]')]
+                  .map(a => ({nome: a.title, href: a.getAttribute('href'),
+                              visivel: a.getClientRects().length > 0})); }""")
+            itens = resultados_da_busca(brutos)
+            achados = [i for i in itens if all(p in i["nome"].lower() for p in palavras)]
+            if achados:
+                break
+            if itens and tentativa >= 3:     # results of an older search may still be on screen
+                achados = itens
                 break
             await asyncio.sleep(1.5)
         if not achados:
@@ -1165,10 +1212,10 @@ class Stremio:
     async def _sincronizar(self, fonte):
         """Keeps the phone page on what plays on the PC. Never fails the playback."""
         try:
-            await self._preparar_celular(fonte, "", self.pedido_legenda, abrir_qr=False)
-            return "Página do celular atualizada."
+            await self._preparar_celular(fonte, "", self.pedido_legenda)
+            return "Pronto para transmitir."
         except Exception as erro:
-            return f"Não atualizei a página do celular: {erro}."
+            return f"Não preparei a transmissão: {erro}."
 
     async def legenda(self, idioma):
         pagina = await self._conectar()
@@ -1176,15 +1223,18 @@ class Stremio:
             return "Só funciona com o player aberto."
         codigos = IDIOMAS.get(_simples(idioma), [])
         nomes = [NOMES_LEGENDA[c] for c in codigos if c in NOMES_LEGENDA] or [idioma]
-        await pagina.keyboard.press("s")
-        await asyncio.sleep(1)
-        for nome in nomes:
-            item = pagina.get_by_text(nome, exact=True)
-            if await item.count():
-                await item.first.click(timeout=4000)
-                return f"Legenda {nome} escolhida."
-        await pagina.keyboard.press("Escape")
-        return f"Não achei legenda {nomes[0]} no menu do player."
+        if not await _menu_legenda_aberto(pagina):
+            await pagina.keyboard.press("s")
+            await asyncio.sleep(1)
+        try:
+            for nome in nomes:
+                item = pagina.get_by_text(nome, exact=True)
+                if await item.count():
+                    await item.first.click(timeout=4000)
+                    return f"Legenda {nome} escolhida."
+            return f"Não achei legenda {nomes[0]} no menu do player."
+        finally:
+            await _fechar_menu_legenda(pagina)
 
     async def tecla(self, tecla):
         pagina = await self._conectar()
@@ -1202,25 +1252,26 @@ class Stremio:
         await asyncio.sleep(2)
         return await self.tela()
 
-    async def celular(self, alvo, titulo="", legenda=""):
+    async def celular(self, alvo, titulo="", legenda="", aparelho=""):
         fonte = self._fonte(alvo)
         if fonte.get("externo"):
-            return "Essa fonte abre outro aplicativo ou site; não dá para pôr na página do celular."
-        return await self._preparar_celular(fonte, titulo, legenda, abrir_qr=True)
+            return "Essa fonte abre outro aplicativo ou site; não dá para mandar para o celular."
+        dados = await self._preparar_celular(fonte, titulo, legenda)
+        import devices
+        if not any(d["kind"] == "browser" for d in devices.load()["devices"]):
+            abrir_janela_qr()
+            return para_falar("Primeiro preciso parear o celular. Abri no PC a tela com o QR code: "
+                              "leia com o celular e dê um nome a ele. Depois peça de novo.",
+                              [f"preparado: {dados['titulo']}"])
+        return await self.transmitir(aparelho or "celular", pausar_pc=False)
 
-    async def _preparar_celular(self, fonte, titulo, legenda, abrir_qr):
-        """Writes the phone page's current title and makes sure the phone server is up."""
+    async def _preparar_celular(self, fonte, titulo, legenda):
+        """Writes the current title (current.json): what transmitir sends to a device."""
         raiz = pasta(criar=True)
         ip = await asyncio.to_thread(ip_da_rede_local)
         base = f"http://{ip}:{PORTA_STREAM}"
         dados = {"titulo": titulo or fonte["nome"], "video": video_do_celular(fonte, base),
                  "legenda": ""}
-        if fonte.get("direto"):
-            # Direct links may be in a format the phone browser cannot play: the Stremio
-            # server converts them (HLS), as it does for torrents.
-            dados["video_hls"] = (f"{base}/hlsv2/nyx{zlib.crc32(dados['video'].encode()):08x}/master.m3u8"
-                                  f"?mediaURL={quote(dados['video'], safe='')}"
-                                  "&videoCodecs=h264&audioCodecs=aac&maxAudioChannels=2")
         if _sem_legenda(legenda):
             legenda = ""
         aviso, codigo = "", None
@@ -1237,32 +1288,25 @@ class Stremio:
             try:
                 extra = await asyncio.to_thread(metadados, self.video[0], self.video[1],
                                                 self.video[2])
-                poster = extra.pop("poster_url", "")
+                extra.pop("poster_url", "")
                 dados.update(extra)
                 if not titulo:
                     dados["titulo"] = extra.get("serie") or extra.get("filme") or dados["titulo"]
-                arquivo = pasta_do_celular(raiz) / "poster.jpg"
-                if await asyncio.to_thread(baixar_poster, poster, arquivo):
-                    dados["poster"] = "poster.jpg"
-                elif arquivo.exists():
-                    arquivo.unlink()
             except Exception as erro:            # the screen still works with the title only
                 aviso += f" Sem detalhes do título: {erro}."
         destino = arquivo_atual(raiz)
         destino.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
-        servidor = await asyncio.to_thread(ligar_servidor_celular, raiz)
-        if not abrir_qr:
-            return dados
-        abrir_janela_qr()
-        partes = [f"Pronto: {dados['titulo']} na página do celular (servidor {servidor})."
-                  f"{aviso} Abri o QR code no PC."]
-        partes.append("O celular precisa estar no mesmo Wi-Fi do PC.")
-        if not escutando(PORTA_STREAM):
-            partes.append("O servidor de vídeo do Stremio está desligado: abra o Stremio no PC.")
-        return " ".join(partes)
+        if usou_pagina_antiga(raiz):
+            try:                                 # old shortcuts: show where the page went
+                await asyncio.to_thread(ligar_servidor_celular, raiz)
+            except Exception as erro:
+                registrar("celular", f"endereço antigo não subiu: {erro}")
+        if aviso:
+            dados["aviso"] = aviso.strip()
+        return dados
 
     async def executar(self, acao, alvo="", tipo="movie", temporada=None, episodio=None,
-                       audio="qualquer", legenda="", titulo="", forcar=False):
+                       audio="qualquer", legenda="", titulo="", forcar=False, aparelho=""):
         raiz = pasta(criar=True)
         if acao == "assistir":
             return await self.assistir(alvo, tipo, temporada, episodio, audio, legenda)
@@ -1283,10 +1327,174 @@ class Stremio:
         if acao == "tecla":
             return await self.tecla(alvo)
         if acao == "celular":
-            return await self.celular(alvo, titulo, legenda)
+            return await self.celular(alvo, titulo, legenda, aparelho)
         if acao == "voltar":
             return await self.voltar(forcar)
+        if acao == "transmitir":
+            return await self.transmitir(alvo)
+        if acao == "transmissao":
+            return await self.transmissao(alvo)
+        if acao == "dispositivos":
+            return await self.dispositivos()
         return "Ação desconhecida."
+
+    # ---------- casting to a device (devices.py, cast.py, the hub) ----------
+
+    async def _quem_esta_ligado(self, dados):
+        """{id: online}. Phones: the hub's open pages; TVs: a short probe."""
+        import call_server
+        import devices
+        resposta = await asyncio.to_thread(call_server.cast_request, "receivers")
+        celulares = (resposta or {}).get("online") or []
+        return await asyncio.to_thread(devices.check_online, dados, celulares)
+
+    async def _procurar(self, dados):
+        """Searches the network and adds new TVs to the list (a few seconds)."""
+        import devices
+        try:
+            ip = await asyncio.to_thread(ip_da_rede_local)
+        except Exception:
+            ip = None
+        achados = await asyncio.to_thread(devices.search, ip)
+        devices.merge(dados, achados)
+        return achados
+
+    async def dispositivos(self):
+        import devices
+        dados = devices.load()
+        if not dados["devices"]:
+            await self._procurar(dados)
+        ligados = await self._quem_esta_ligado(dados)
+        devices.save(dados)
+        if not dados["devices"]:
+            return para_falar(devices.message({"reason": "none"}, "", dados), _sem_chromecast())
+        partes = [d["name"] + ("" if ligados.get(d["id"]) else " (desligado)")
+                  for d in dados["devices"]]
+        return para_falar("Conheço: " + ", ".join(partes) + ".",
+                          [f"{d['name']}: {devices.KINDS.get(d['kind'], d['kind'])} "
+                           f"{d.get('model', '')}".strip() for d in dados["devices"]]
+                          + _sem_chromecast())
+
+    def _atual(self):
+        raiz = pasta()
+        try:
+            return json.loads(arquivo_atual(raiz).read_text(encoding="utf-8")) if raiz else {}
+        except (OSError, ValueError):
+            return {}
+
+    async def transmitir(self, alvo="", pausar_pc=True):
+        import devices
+        atual = self._atual()
+        if not atual.get("video"):
+            return para_falar("Não tem nada tocando para transmitir. O que quer assistir?")
+        if ":11470" in atual["video"] \
+                and not escutando(PORTA_STREAM):
+            return para_falar("O servidor de vídeo do Stremio está desligado. Abra o Stremio no PC.")
+        dados = devices.load()
+        ligados = await self._quem_esta_ligado(dados)
+        escolha = devices.resolve(dados, alvo, ligados)
+        tipos, _ = devices.wanted(alvo)
+        if escolha.get("reason") in ("none", "not_found", "offline") and tipos != {"browser"}:
+            await self._procurar(dados)          # a new TV, or one that changed address
+            ligados = await self._quem_esta_ligado(dados)
+            escolha = devices.resolve(dados, alvo, ligados)
+        devices.save(dados)
+        aparelho = escolha.get("device")
+        if not aparelho:
+            return para_falar(devices.message(escolha, alvo, dados))
+        try:
+            detalhes = await self._enviar(aparelho, atual)
+        except Exception as erro:
+            registrar("transmitir", f"{aparelho['kind']}: {erro}")
+            if aparelho["kind"] == "browser":
+                return para_falar(devices.offline_hint(aparelho), [str(erro)])
+            return para_falar(f"{aparelho['name']} não aceitou o vídeo. Veja se está ligada e no "
+                              "mesmo Wi-Fi; se continuar, procure novos dispositivos no painel.",
+                              [str(erro)])
+        dados["last"] = aparelho["id"]
+        devices.save(dados)
+        if pausar_pc:
+            try:                                  # the device plays now; the PC would play twice
+                pagina = await self._conectar()
+                if "#/player" in pagina.url:
+                    await pagina.evaluate("() => { const v = document.querySelector('video'); "
+                                          "if (v) v.pause(); }")
+            except Exception as erro:
+                registrar("transmitir", f"não pausei o PC: {erro}")
+        fala = f"Pronto, mandei para {aparelho['name']}."
+        if aparelho["kind"] == "browser":
+            fala += " Se não começar sozinho, toque em Tocar no celular."
+        return para_falar(fala, detalhes)
+
+    async def _enviar(self, aparelho, atual):
+        """Sends current.json to one device. Returns details for "SÓ SE PEDIREM"."""
+        import call_server
+        import cast
+        import media_link
+        hub = await asyncio.to_thread(call_server.server_status)
+        titulo = atual.get("titulo") or "Stremio"
+        if atual.get("temporada") and atual.get("episodio"):
+            titulo += f" T{atual['temporada']}E{atual['episodio']}"
+        if aparelho["kind"] == "browser":
+            if not hub:
+                raise RuntimeError("o ponto de entrada da Nyx (rede de casa) está desligado: "
+                                   "ligue em Painel > Criar outro ponto de entrada")
+            chave = media_link.key_from_token(await asyncio.to_thread(call_server.load_token))
+            links = media_link.links(chave, atual)
+            mime = await asyncio.to_thread(cast.tipo_do_video, atual["video"])
+            mensagem = {"type": "play", "title": titulo, "video": links["video"],
+                        "hls": links["hls"], "subtitle": links["subtitle_vtt"],
+                        "language": cast.IDIOMA_BCP47.get(atual.get("legenda_idioma"), "pt-BR"),
+                        "mime": mime, "media_port": call_server.MEDIA_PORT}
+            resposta = await asyncio.to_thread(call_server.cast_request, "send",
+                                               {"id": aparelho["id"], "message": mensagem})
+            if not resposta or not resposta.get("ok"):
+                raise RuntimeError("a página do celular está fechada")
+            return ["celular pelo hub, links assinados (6 h)"]
+        links, como = None, "link direto do Stremio (porta 11470, sem proteção)"
+        if hub and hub.get("lan"):
+            try:
+                ip = await asyncio.to_thread(ip_da_rede_local)
+            except Exception:
+                ip = hub["lan"][0]
+            ip = ip if ip in hub["lan"] else hub["lan"][0]
+            if await asyncio.to_thread(call_server.media_firewall_ready):
+                chave = media_link.key_from_token(await asyncio.to_thread(call_server.load_token))
+                links = media_link.links(chave, atual, f"http://{ip}:{call_server.MEDIA_PORT}")
+                como = "link assinado pelo hub (6 h)"
+        midia = await asyncio.to_thread(cast.midia_do_atual, atual, urlopen, links)
+        await asyncio.to_thread(cast.enviar, aparelho, midia)
+        detalhes = [f"{devices_label(aparelho)} {aparelho.get('model', '')}".strip(), como,
+                    "legenda junto" if midia.get("legenda") else "sem legenda"]
+        if not links:
+            detalhes.append("Se a TV não tocar: liberar a porta 11470 no Firewall do Windows, "
+                            "ou ligar o ponto de entrada e liberar o Firewall de novo no painel")
+        return detalhes
+
+    async def transmissao(self, acao):
+        import call_server
+        import cast
+        import devices
+        acao = _simples(acao)
+        acao = {"pausa": "pausar", "pause": "pausar", "play": "continuar", "volta": "continuar",
+                "retomar": "continuar", "stop": "parar", "para": "parar", "fechar": "parar",
+                "encerrar": "parar"}.get(acao, acao)
+        if acao not in ("pausar", "continuar", "parar"):
+            return "alvo = pausar, continuar ou parar."
+        dados = devices.load()
+        aparelho = devices.find(dados, dados.get("last") or "")
+        if not aparelho:
+            return "Não estou transmitindo nada."
+        if aparelho["kind"] == "browser":
+            resposta = await asyncio.to_thread(call_server.cast_request, "send", {
+                "id": aparelho["id"], "message": {"type": "control", "action": acao}})
+            if not resposta or not resposta.get("ok"):
+                return para_falar(devices.offline_hint(aparelho))
+            nome = aparelho["name"]
+        else:
+            nome = await asyncio.to_thread(cast.controlar, aparelho, acao)
+        return {"pausar": f"Pausado em {nome}.", "continuar": f"Continuando em {nome}.",
+                "parar": f"Parei a transmissão em {nome}."}[acao]
 
     async def desligar(self):
         """Drops the connection without closing Stremio."""
@@ -1319,6 +1527,16 @@ class Stremio:
                         "is_error": True}
 
         return create_sdk_mcp_server("stremio", tools=[stremio])
+
+
+def devices_label(aparelho):
+    import devices
+    return devices.KINDS.get(aparelho["kind"], aparelho["kind"])
+
+
+def _sem_chromecast():
+    import cast
+    return [] if cast.tem_chromecast() else ["Chromecast indisponível: falta o pacote pychromecast"]
 
 
 def video_do_celular(fonte, base):
@@ -1356,10 +1574,10 @@ def _stats(info_hash, _file_idx=None):
 
 
 def abrir_janela_qr():
-    """Opens the Stremio window of the Nyx panel (status and QR code)."""
+    """Opens the panel's device window on "Parear celular" (QR code and short code)."""
     painel = Path(__file__).resolve().parent.parent / "Nyx-Panel.exe"
     if painel.is_file():
-        subprocess.Popen([str(painel), "--tela", "stremio-phone"],
+        subprocess.Popen([str(painel), "--tela", "devices-pair"],
                          creationflags=subprocess.DETACHED_PROCESS)
 
 

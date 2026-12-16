@@ -215,8 +215,8 @@ def offline():
             self.legendas.append(idioma)
             return "Legenda English escolhida."
 
-        async def _preparar_celular(self, fonte, titulo, legenda, abrir_qr):
-            self.sincronizado.append((fonte["indice"], legenda, abrir_qr))
+        async def _preparar_celular(self, fonte, titulo, legenda):
+            self.sincronizado.append((fonte["indice"], legenda, False))
             return {}
 
     f = Falsa([("Moon Knight", "series", "tt10234724"), ("Moon Knight Extra", "series", "tt9")])
@@ -244,6 +244,29 @@ def offline():
             "Falta a temporada e o episódio.")
     confere("sem legenda", (stremio._sem_legenda("nenhuma"), stremio._sem_legenda("pt")),
             (True, False))
+    # Regression (15/12): the hidden Board stays in the page and movie links now carry the
+    # video id, so "It Ends with Us" came back as the Board's popular series.
+    brutos = [
+        {"nome": "It Ends with Us", "href": "#/detail/movie/tt10655524/tt10655524",
+         "visivel": False},
+        {"nome": "Pride and Prejudice", "href": "#/detail/series/tt36475261", "visivel": False},
+        {"nome": "It Ends with Us", "href": "#/detail/movie/tt10655524/tt10655524",
+         "visivel": True},
+        {"nome": "It Ends with Justice", "href": "#/detail/movie/tt47771066/tt47771066",
+         "visivel": True},
+        {"nome": "It Ends When You Flirt with the Flies", "href": "#/detail/series/tt33144512",
+         "visivel": True},
+        {"nome": "Moon Knight", "href": "#/detail/series/tt10234724/tt10234724%3A1%3A2",
+         "visivel": True},
+        {"nome": "Moon Knight", "href": "#/detail/series/tt10234724", "visivel": True},
+        {"nome": "See All", "href": "#/discover/x/movie/top", "visivel": True},
+    ]
+    confere("busca: só a página visível, filmes com id do vídeo",
+            [(i["nome"], i["href"]) for i in stremio.resultados_da_busca(brutos)],
+            [("It Ends with Us", "#/detail/movie/tt10655524"),
+             ("It Ends with Justice", "#/detail/movie/tt47771066"),
+             ("It Ends When You Flirt with the Flies", "#/detail/series/tt33144512"),
+             ("Moon Knight", "#/detail/series/tt10234724")])
     print("\n" + ("Tudo certo." if not falhas else f"{falhas} falha(s)."))
     return falhas
 
@@ -276,12 +299,11 @@ def pastas():
                         instalada / "assistente" / "stremio_phone")
         shutil.copy2(stremio.__file__, instalada / "assistente" / "stremio.py")
         conferir = ("import sys; sys.path.insert(0, sys.argv[1]); import stremio; "
-                    "sys.path.insert(0, sys.argv[1] + '/stremio_phone'); import server; "
-                    "print(stremio.PROPRIA); print(server.DATA)")
+                    "print(stremio.PROPRIA); print(stremio.PAGINA)")
         saida = subprocess.run([sys.executable, "-c", conferir, str(instalada / "assistente")],
                                capture_output=True, text=True, timeout=60)
         confere("instalação em outra pasta", saida.stdout.split("\n")[:2],
-                [str(instalada / "stremio"), str(instalada / "stremio" / "phone")])
+                [str(instalada / "stremio"), str(instalada / "assistente" / "stremio_phone")])
 
         python = stremio.python_de_console()
         confere("python base sem caminho fixo", (python.is_file(), python.name,
@@ -295,10 +317,7 @@ def pastas():
         confere("cria a pasta na instalação", (raiz, (raiz / "phone").is_dir()), (stremio.PROPRIA, True))
         confere("layout novo", (stremio.antiga(raiz), stremio.perfil_do_edge(raiz).name,
                                 stremio.arquivo_atual(raiz).name), (False, "edge-profile", "current.json"))
-        codigo = stremio.codigo_do_celular(raiz)
-        gravado = json.loads((raiz / "phone" / "config.json").read_text(encoding="utf-8"))
-        confere("código gerado na primeira vez", (len(codigo) >= 12, gravado), (True, {"code": codigo}))
-        confere("código não muda", stremio.codigo_do_celular(raiz), codigo)
+        confere("usuário novo não liga o endereço antigo", stremio.usou_pagina_antiga(raiz), False)
         comando = stremio.comando_do_celular(raiz)
         confere("servidor versionado", (Path(comando[0]) == stremio.PAGINA / "server.py",
                                         comando[1:]), (True, ["--data", str(raiz / "phone")]))
@@ -310,11 +329,11 @@ def pastas():
         (stremio.ANTERIOR / "phone").mkdir(parents=True)
         (stremio.ANTERIOR / "phone" / "config.json").write_text('{"code": "x1"}', encoding="utf-8")
         confere("pasta da 1.9.1 vai para a instalação", (stremio.pasta(), stremio.ANTERIOR.exists(),
-                stremio.codigo_do_celular(stremio.PROPRIA)), (stremio.PROPRIA, False, "x1"))
+                stremio.usou_pagina_antiga(stremio.PROPRIA)), (stremio.PROPRIA, False, True))
         (stremio.ANTERIOR / "phone").mkdir(parents=True)
         stremio.pasta()
-        confere("não sobrescreve", (stremio.codigo_do_celular(stremio.PROPRIA),
-                                    stremio.ANTERIOR.is_dir()), ("x1", True))
+        confere("não sobrescreve", ((stremio.PROPRIA / "phone" / "config.json").read_text(encoding="utf-8"),
+                                    stremio.ANTERIOR.is_dir()), ('{"code": "x1"}', True))
 
         antiga = base / "ajudante-antigo"
         (antiga / "celular").mkdir(parents=True)
@@ -326,9 +345,9 @@ def pastas():
         confere("layout antigo intacto", (stremio.antiga(antiga), stremio.perfil_do_edge(antiga).name,
                                           stremio.arquivo_atual(antiga).relative_to(antiga).as_posix()),
                 (True, "perfil", "celular/atual.json"))
-        confere("código antigo preservado", stremio.codigo_do_celular(antiga), "abc123")
-        confere("servidor antigo", stremio.comando_do_celular(antiga),
-                [str(antiga / "celular" / "servidor.py")])
+        confere("layout antigo usou a página antiga", stremio.usou_pagina_antiga(antiga), True)
+        confere("endereço antigo só aponta para o hub", stremio.comando_do_celular(antiga),
+                [str(stremio.PAGINA / "server.py"), "--data", str(antiga / "celular")])
 
         outra = base / "outra"
         outra.mkdir()
@@ -384,29 +403,21 @@ def pastas():
 
 
 def pagina_do_celular():
-    """Runs stremio_phone/server.py on a test port with a temporary data folder."""
-    import shutil
+    """The old phone address (stremio_phone/server.py) on a test port: only points to the hub."""
     import socket
-    import tempfile
     import time
-    from urllib.error import HTTPError
     from urllib.request import Request, urlopen
     falhas = 0
-    dados = Path(tempfile.mkdtemp(prefix="nyx-phone-"))
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         porta = s.getsockname()[1]
-    processo = subprocess.Popen([sys.executable, str(stremio.PAGINA / "server.py"), "--data",
-                                 str(dados), "--port", str(porta)], stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT)
+    processo = subprocess.Popen([sys.executable, str(stremio.PAGINA / "server.py"), "--port",
+                                 str(porta)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-    def pegar(caminho, cookie=""):
-        pedido = Request(f"http://127.0.0.1:{porta}{caminho}", headers={"Cookie": cookie})
-        try:
-            with urlopen(pedido, timeout=10) as r:
-                return r.status, r.read().decode("utf-8", "replace"), r.headers.get("Set-Cookie", "")
-        except HTTPError as erro:
-            return erro.code, "", ""
+    def pegar(caminho, host):
+        pedido = Request(f"http://127.0.0.1:{porta}{caminho}", headers={"Host": host})
+        with urlopen(pedido, timeout=10) as r:
+            return r.status, r.read().decode("utf-8", "replace")
 
     def confere(nome, obtido, esperado):
         nonlocal falhas
@@ -414,32 +425,20 @@ def pagina_do_celular():
         falhas += not ok
         print(("OK  " if ok else "FALHOU ") + nome + ("" if ok else f": {obtido!r} != {esperado!r}"))
 
-    codigo = ""
     try:
         for _ in range(80):
             if stremio.escutando(porta):
                 break
             time.sleep(0.25)
-        codigo = json.loads((dados / "config.json").read_text(encoding="utf-8"))["code"]
-        status, corpo, _ = pegar("/")
-        confere("sem cookie: pede o código", (status, "Entrar" in corpo), (200, True))
-        confere("código errado", pegar("/entrar?code=errado")[0], 403)
-        confere("código com acento não derruba", pegar("/entrar?code=%C3%A7")[0], 403)
-        status, corpo, cookie = pegar(f"/entrar?code={codigo}")
-        confere("código certo dá cookie", (status, "HttpOnly" in cookie), (200, True))
-        confere("manifest público", pegar("/manifest.json")[0], 200)
-        confere("ícone público", pegar("/icon-192.png")[0], 200)
-        confere("pôster só com cookie", pegar("/poster.jpg")[0], 403)
-        (dados / "current.json").write_text(json.dumps(
-            {"titulo": "Teste", "filme": "Filme Teste", "video": "http://127.0.0.1:11470/x/0"}),
-            encoding="utf-8")
-        status, corpo, _ = pegar("/", cookie.split(";")[0])
-        confere("mostra o título atual", (status, "Filme Teste" in corpo), (200, True))
+        status, corpo = pegar("/entrar?code=x", f"192.168.0.10:{porta}")
+        confere("endereço antigo aponta para o hub", (status, "https://192.168.0.10:8766/watch" in corpo),
+                (200, True))
+        status, corpo = pegar("/", "evil.example")
+        confere("Host estranho: sem link", (status, "href=" in corpo), (200, False))
+        confere("não serve vídeo nem pôster", "video" in pegar("/poster.jpg", "x")[1].lower(), False)
     finally:
         processo.kill()
-        saida = processo.communicate(timeout=10)[0].decode("utf-8", "replace")
-        confere("não imprime o código", bool(codigo) and codigo in saida, False)
-        shutil.rmtree(dados, ignore_errors=True)
+        processo.communicate(timeout=10)
     return falhas
 
 

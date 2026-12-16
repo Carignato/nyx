@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1420">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Nyx: transmitir para este celular</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0f1420; color: #e8ecf4; font: 16px/1.45 system-ui, sans-serif;
+         padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  main { max-width: 720px; margin: 0 auto; padding: 18px; }
+  h1 { font-size: 21px; margin: 6px 0 4px; }
+  p { margin: 8px 0; }
+  .muted { color: #9aa6bd; font-size: 14px; }
+  .card { background: #182033; border-radius: 12px; padding: 14px; margin: 14px 0; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input { width: 100%; padding: 12px; font-size: 17px; border-radius: 10px; border: 1px solid #34405c;
+          background: #0f1420; color: #e8ecf4; }
+  button, .button { display: inline-block; border: 0; border-radius: 10px; padding: 12px 16px;
+          font-size: 16px; font-weight: 600; background: #f39c33; color: #111; margin: 10px 8px 0 0;
+          text-decoration: none; cursor: pointer; }
+  button.plain, .button.plain { background: #26314a; color: #e8ecf4; }
+  .state { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: #6b7690; flex: none; }
+  .on .dot { background: #3ccf7a; } .off .dot { background: #e5534b; }
+  video { width: 100%; max-height: 70vh; background: #000; border-radius: 10px; margin-top: 10px; }
+  .error { color: #ff8a80; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Nyx: transmitir para este celular</h1>
+
+  <section id="pairing" hidden>
+    <p>Dê um nome a este celular. Depois, é só pedir para a Nyx: "transmitir para o
+      <b id="example">celular do João</b>".</p>
+    <form id="pairForm" class="card">
+      <label for="name">Nome deste celular</label>
+      <input id="name" maxlength="40" autocomplete="off" placeholder="Celular do João" required>
+      <div id="codeBox">
+        <label for="code">Código que aparece no painel da Nyx, no PC</label>
+        <input id="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"
+               placeholder="6 números">
+      </div>
+      <button type="submit">Parear este celular</button>
+      <p id="pairError" class="error" hidden></p>
+    </form>
+  </section>
+
+  <section id="ready" hidden>
+    <div class="card">
+      <div id="state" class="state"><span class="dot"></span><span id="stateText">Conectando...</span></div>
+      <p class="muted" id="stateHelp">Deixe esta página aberta (pode apagar a tela). Quando a Nyx
+        transmitir, o vídeo aparece aqui.</p>
+    </div>
+    <div id="player" hidden>
+      <h1 id="title"></h1>
+      <video id="video" controls playsinline preload="auto"></video>
+      <div>
+        <button id="tap" hidden>Toque para assistir</button>
+        <a id="vlc" class="button plain" href="#">Abrir no VLC</a>
+        <button id="useHls" class="plain">Não toca? Converter</button>
+      </div>
+      <p class="muted" id="playerNote">Se o vídeo não tocar ou ficar sem som, use "Abrir no VLC"
+        (toca qualquer formato) ou "Converter".</p>
+    </div>
+    <p id="talk" hidden><a class="button plain" href="/">Falar com a Nyx</a>
+      <a class="button plain" href="/chat">Chat com a Nyx</a></p>
+    <p><button id="forget" class="plain">Desparear este celular</button></p>
+  </section>
+</main>
+<script>
+"use strict";
+const STORE = "nyx-cast-device";
+const $ = (id) => document.getElementById(id);
+let device = null, socket = null, retry = 1000, current = null, hls = null, triedHls = false;
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { return null; }
+}
+
+function showPairing(message) {
+  localStorage.removeItem(STORE);
+  device = null;
+  $("ready").hidden = true;
+  $("pairing").hidden = false;
+  const token = location.hash.length > 20 ? location.hash.slice(1) : "";
+  $("codeBox").hidden = !!token;
+  $("code").required = !token;
+  if (message) { $("pairError").textContent = message; $("pairError").hidden = false; }
+}
+
+$("name").addEventListener("input", () => {
+  $("example").textContent = $("name").value.trim() || "celular do João";
+});
+
+$("pairForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("pairError").hidden = true;
+  const token = location.hash.length > 20 ? location.hash.slice(1) : "";
+  const body = { name: $("name").value.trim() };
+  if (token) body.token = token; else body.code = $("code").value.trim();
+  try {
+    const reply = await fetch("/watch/pair", { method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" } });
+    const data = await reply.json();
+    if (!reply.ok) {
+      const why = { code: "Código errado ou vencido. No PC, clique de novo em Parear celular e use o código novo.",
+                    token: "Este QR code é antigo. No PC, clique em Parear celular e leia o QR code novo.",
+                    name: "Escreva um nome para este celular." }[data.error];
+      throw new Error(why || "Não deu para parear (" + (data.error || reply.status) + ").");
+    }
+    device = { id: data.id, key: data.key, name: data.name };
+    localStorage.setItem(STORE, JSON.stringify(device));
+    history.replaceState(null, "", "/watch");          // the QR key leaves the address bar
+    start();
+  } catch (error) {
+    $("pairError").textContent = error.message;
+    $("pairError").hidden = false;
+  }
+});
+
+function setState(on, text, help) {
+  $("state").className = "state " + (on ? "on" : "off");
+  $("stateText").textContent = text;
+  if (help) $("stateHelp").textContent = help;
+}
+
+function connect() {
+  socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/watch/ws");
+  socket.onopen = () => socket.send(JSON.stringify({ type: "auth", id: device.id, key: device.key }));
+  socket.onmessage = (event) => {
+    let message = {};
+    try { message = JSON.parse(event.data); } catch (e) { return; }
+    if (message.type === "hello") {
+      retry = 1000;
+      device.name = message.name;
+      setState(true, "Pronto para receber: " + message.name,
+               "Deixe esta página aberta. Peça para a Nyx: \"transmitir para o " + message.name + "\".");
+    } else if (message.type === "denied" || message.type === "removed") {
+      socket.onclose = null;
+      showPairing("Este celular foi removido da lista da Nyx (ou o link foi trocado). Pareie de novo.");
+    } else if (message.type === "play") {
+      play(message);
+    } else if (message.type === "control") {
+      control(message.action);
+    }
+  };
+  socket.onclose = () => {
+    setState(false, "Sem conexão com o PC. Tentando de novo...",
+             "O PC precisa estar ligado, com a Nyx aberta, e este celular no mesmo Wi-Fi.");
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 30000);
+  };
+}
+
+function absolute(path) {
+  return /^https?:/.test(path) ? path : "http://" + location.hostname + ":" + current.media_port + path;
+}
+
+function vlcLink(url) {
+  const ua = navigator.userAgent;
+  if (/Android/i.test(ua)) {
+    const parts = url.split("://");
+    return "intent://" + parts[1] + "#Intent;scheme=" + parts[0] +
+           ";package=org.videolan.vlc;type=video/*;end";
+  }
+  if (/iPhone|iPad|iPod/i.test(ua)) return "vlc-x-callback://x-callback-url/stream?url=" + encodeURIComponent(url);
+  return "vlc://" + url;
+}
+
+function stopHls() { if (hls) { hls.destroy(); hls = null; } }
+
+function loadScript() {
+  return new Promise((done, fail) => {
+    if (window.Hls) return done();
+    const tag = document.createElement("script");
+    tag.src = "/watch/hls.js"; tag.onload = done; tag.onerror = fail;
+    document.head.appendChild(tag);
+  });
+}
+
+async function useHls() {
+  const video = $("video");
+  triedHls = true;
+  stopHls();
+  if (!current.hls) return;
+  $("playerNote").textContent = "Convertendo o vídeo no PC (pode levar alguns segundos)...";
+  if (video.canPlayType("application/vnd.apple.mpegurl")) {          // iPhone, Safari
+    video.src = current.hls;
+  } else {
+    try { await loadScript(); } catch (e) { return; }
+    if (!window.Hls || !Hls.isSupported()) return;
+    hls = new Hls({ maxBufferLength: 60 });
+    hls.loadSource(current.hls);
+    hls.attachMedia(video);
+  }
+  start_playing();
+}
+
+function start_playing() {
+  const video = $("video");
+  const attempt = video.play();
+  if (attempt && attempt.catch) attempt.then(() => { $("tap").hidden = true; })
+    .catch(() => { $("tap").hidden = false; });
+}
+
+function play(message) {
+  current = message;
+  triedHls = false;
+  stopHls();
+  const video = $("video");
+  $("player").hidden = false;
+  $("title").textContent = message.title || "Nyx";
+  $("playerNote").textContent = "Se o vídeo não tocar ou ficar sem som, use \"Abrir no VLC\" (toca qualquer formato) ou \"Converter\".";
+  for (const track of Array.from(video.querySelectorAll("track"))) track.remove();
+  if (message.subtitle) {
+    const track = document.createElement("track");
+    track.kind = "subtitles"; track.default = true; track.src = message.subtitle;
+    track.srclang = message.language || "pt"; track.label = "Legenda";
+    video.appendChild(track);
+  }
+  $("vlc").href = vlcLink(absolute(message.video));
+  const plays = /^video\/(mp4|webm)$/.test(message.mime || "") &&
+                !!video.canPlayType(message.mime);
+  if (!plays && message.hls) { useHls(); return; }
+  video.src = message.video;
+  start_playing();
+  if ("wakeLock" in navigator) navigator.wakeLock.request("screen").catch(() => {});
+}
+
+function control(action) {
+  const video = $("video");
+  if (action === "pausar") video.pause();
+  else if (action === "continuar") start_playing();
+  else if (action === "parar") {
+    stopHls(); video.pause(); video.removeAttribute("src"); video.load();
+    $("player").hidden = true;
+  }
+}
+
+$("video").addEventListener("error", () => { if (current && !triedHls) useHls(); });
+$("video").addEventListener("loadedmetadata", () => {
+  if (current && !triedHls && $("video").videoWidth === 0) useHls();     // sound only: codec not supported
+});
+$("tap").addEventListener("click", start_playing);
+$("useHls").addEventListener("click", () => { if (current) useHls(); });
+$("forget").addEventListener("click", () => {
+  if (!confirm("Desparear? Para receber de novo, será preciso parear outra vez.")) return;
+  if (socket) { socket.onclose = null; socket.close(); }
+  showPairing("");
+});
+
+function start() {
+  $("talk").hidden = !localStorage.getItem("nyxToken");   // only if this phone was paired for calls
+  $("pairing").hidden = true;
+  $("ready").hidden = false;
+  setState(false, "Conectando...", "");
+  connect();
+}
+
+device = load();
+if (device && device.id && device.key) start(); else showPairing("");
+</script>
+</body>
+</html>

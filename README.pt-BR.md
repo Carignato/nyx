@@ -22,8 +22,10 @@ comandos na sua máquina.
 - Escuta o chamado sem rede (Vosk) e transcreve a fala no próprio PC (Whisper).
 - Pede uma senha falada a cada chamada (opcional, recomendada).
 - Executa comandos no PowerShell e controla o Chrome e a Steam.
-- Opcional: procura filmes e séries no Stremio por voz e manda para o celular (veja
-  [Stremio](#stremio) abaixo).
+- Opcional: procura filmes e séries no Stremio por voz e transmite para a TV (Chromecast,
+  Google TV ou DLNA) ou para o navegador do celular (veja [Stremio](#stremio) abaixo).
+- Opcional: controla a casa inteligente pelo Home Assistant (luzes, TV, tomadas, portões);
+  fechaduras e alarmes pedem "confirmo" (veja [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md)).
 - Também conversa por texto, no PC ou no celular pela rede de casa, com a mesma senha e as
   mesmas regras.
 - Pede "confirmo" antes de excluir ou enviar.
@@ -76,7 +78,17 @@ Opcional. Requisitos: o app do Stremio para Windows e uma conta do Stremio. Abra
    testada (Torrentio, FrostStream). Cinemeta, YouTube, WatchHub, Public Domain Movies,
    OpenSubtitles v3 e Local Files já vêm no Stremio. A lista fica em
    `assistente/stremio_addons.json`.
-4. Aba **Celular**: QR code da página do celular (mesmo Wi-Fi do PC).
+4. Aba **Transmitir** > **Dispositivos e como conectar**: clique em **Procurar dispositivos na
+   rede** para TVs com Chromecast, Google TV ou DLNA (Samsung, LG, Sony...), ou em **Parear
+   celular** para um Android ou iPhone: leia o QR code (ou digite o endereço curto e o código de
+   6 números), aceite o aviso de certificado (o certificado é criado pelo seu próprio PC) e dê um
+   nome ao celular. A página precisa ficar aberta para receber. A janela traz o passo a passo de
+   cada tipo de aparelho.
+
+Depois diga "transmitir para a TV da sala" ou "transmitir para o celular do João". Com o Outro
+ponto de entrada ligado e o Firewall liberado, o vídeo vai por links assinados que vencem em 6
+horas, em vez da porta 11470 do Stremio, que não tem senha (veja
+[docs/SECURITY.md](docs/SECURITY.md)).
 
 A Nyx guarda os arquivos do Stremio na pasta `stremio` dentro da pasta de instalação
 (por padrão `%LOCALAPPDATA%\Programs\Nyx\stremio`). Detalhes em
@@ -145,3 +157,5 @@ O instalador baixa o modelo (cerca de 350 MB).
 `firecrawl/obscura.patch` modifica código do Firecrawl e segue a licença dele (AGPL-3.0).
 Obscura (Apache-2.0), scrcpy (Apache-2.0), os modelos Vosk e Whisper e os pacotes Python
 têm licenças próprias e não são redistribuídos aqui.
+`assistente/vendor/hls.light.min.js` é o hls.js 1.7.5 (Apache-2.0, licença em
+`assistente/vendor/hls.js-LICENSE.txt`), servido pela Nyx para a página do celular.

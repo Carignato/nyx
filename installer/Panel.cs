@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Painel do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.9.1.0")]
+[assembly: AssemblyVersion("1.9.2.0")]
 
 static class PanelProgram
 {
@@ -170,7 +170,7 @@ class ControlPanel : Form
 
         // The user finishes each step in another window; refresh when they come back.
         Activated += delegate { RefreshSoon(); RefreshPhone(); };
-        Shown += delegate { RefreshSoon(); RefreshPhone(); RefreshStremio(); };
+        Shown += delegate { RefreshSoon(); RefreshPhone(); RefreshStremio(); RefreshHome(); };
         var phoneTimer = new Timer { Interval = 15000 };
         phoneTimer.Tick += delegate { if (ActiveForm == this) RefreshPhone(); };
         phoneTimer.Start();
@@ -296,10 +296,13 @@ class ControlPanel : Form
                 "conferindo...", "celular", "A Nyx controla um Android pela rede (scrcpy). "
                 + "No celular: Opções do desenvolvedor > Depuração por Wi-Fi.");
         AddTile(page, "stremio", 1, 2, Icons.Brand("stremio", 44), "Stremio", "conferindo...",
-                "stremio", "Filmes e séries por voz, e o QR code da página do celular.");
+                "stremio", "Filmes e séries por voz, e transmitir para a TV ou o celular.");
         AddTile(page, "steam", 0, 3, Icons.Brand("steam", 44), "Steam", "pronta, nada a configurar",
                 null, "A Nyx abre jogos e telas da Steam por voz.");
-        AddTile(page, "extras", 1, 3, Icons.Brand("modelcontextprotocol", 44), "Outros conectores",
+        AddTile(page, "home", 1, 3, Icons.Glyph('\uE80F', 44, Color.FromArgb(3, 169, 244), Color.White),
+                "Casa inteligente", "conferindo...", "home",
+                "Home Assistant: luzes, TV, tomadas e portões por voz.");
+        AddTile(page, "extras", 0, 4, Icons.Brand("modelcontextprotocol", 44), "Outros conectores",
                 "servidores MCP extras", "conectores",
                 "Ligue qualquer servidor MCP. Vale na próxima vez que você chamar a Nyx.");
     }
@@ -465,6 +468,20 @@ class ControlPanel : Form
         }
         bool open = Api.Flag(answer, "app") || Api.Flag(answer, "web");
         Say(label, open ? "✓ aberto" : "•  fechado", open ? Theme.Success : Theme.Muted);
+    }
+
+    async void RefreshHome()
+    {
+        var answer = await Api.Call(root, new[] { "ha-status" }, null);
+        if (IsDisposed) return;
+        var label = tiles["home"].State;
+        if (Api.Failed(answer) || !Api.Flag(answer, "conectado"))
+        {
+            Say(label, "•  não conectado", Theme.Muted);
+            return;
+        }
+        if (!Api.Flag(answer, "online")) { Say(label, "✗  HA não responde", Theme.Error); return; }
+        Say(label, "✓ " + Api.Text(answer, "liberados") + " dispositivos liberados", Theme.Success);
     }
 
     static void Mark(Label label, bool done, string yes, string no)

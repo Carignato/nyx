@@ -17,6 +17,10 @@ here. It opens only on a network Windows calls Private and when the panel's fire
 No port forwarding, UPnP, STUN or TURN: nothing here is reachable from the internet.
 127.0.0.1:8765 is only for this PC (start, stop and status).
 
+The same server is the cast hub (cast_hub.py): phones paired as cast devices keep the page
+/watch open, and signed media links (media_link.py) reach the Stremio server through it, on
+this port and, for TVs and VLC, on the plain HTTP media port (MEDIA_PORT, 8768, /m/ only).
+
 The panel screen "Criar outro ponto de entrada" uses setup_status, turn_on, turn_off, pairing
 and revoke (through panel_api.py call-*).
 """
@@ -48,6 +52,7 @@ PAGE = FOLDER / "call.html"
 FACE_SCRIPT = FOLDER / "call_face.js"
 PORT = int(os.environ.get("NYX_CALL_PORT") or 8765)
 LAN_PORT = int(os.environ.get("NYX_CALL_LAN_PORT") or PORT + 1)
+MEDIA_PORT = int(os.environ.get("NYX_CALL_MEDIA_PORT") or LAN_PORT + 2)   # 8767 is the chat
 LOCAL = f"http://127.0.0.1:{PORT}"
 TOKEN_FILE = Path(os.environ.get("NYX_CALL_TOKEN")
                   or Path(os.environ["LOCALAPPDATA"]) / "Nyx" / "call_token.json")
@@ -146,16 +151,35 @@ def server_program():
     return str(Path(getattr(sys, "_base_executable", sys.executable)).with_name("pythonw.exe"))
 
 
-def firewall_ready():
-    """The panel's inbound rule exists, for this Python and this port. Reading needs no admin."""
+def firewall_text():
+    """The panel's inbound rule as netsh shows it ("" when missing). Reading needs no admin."""
     try:
         done = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule",
                                f"name={FIREWALL_RULE}", "verbose"], capture_output=True,
                               timeout=20, creationflags=HIDDEN)
         text = done.stdout.decode("oem", "replace").lower()
     except (OSError, LookupError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0 and server_program().lower() in text and str(LAN_PORT) in text
+        return ""
+    return text if done.returncode == 0 and server_program().lower() in text else ""
+
+
+def ports_allowed(text, *ports):
+    """The rule covers every port. netsh is translated ("LocalPort", "Porta local"...) and shows
+    "8766,8768" or a range like "8766-8768", so look for the numbers and ranges, not the label."""
+    numbers = {int(n) for n in re.findall(r"(?<![\d.])(\d{2,5})(?![\d.])", text or "")}
+    ranges = [(int(a), int(b)) for a, b in re.findall(r"(?<![\d.])(\d{2,5})-(\d{2,5})(?![\d.])",
+                                                      text or "")]
+    return bool(text) and all(p in numbers or any(a <= p <= b for a, b in ranges) for p in ports)
+
+
+def firewall_ready():
+    """The panel's inbound rule exists, for this Python and the call port."""
+    return ports_allowed(firewall_text(), LAN_PORT)
+
+
+def media_firewall_ready():
+    """The same rule also opens the media port (rules made before the cast hub did not)."""
+    return ports_allowed(firewall_text(), MEDIA_PORT)
 
 
 def lan_state():
@@ -446,6 +470,8 @@ class Server:
         self.spare = None                 # conversation preloaded, waiting for the next call
         self.stopping = asyncio.Event()
         self.background = set()
+        import cast_hub
+        self.cast = cast_hub.CastHub(self)
 
     def keep(self, coroutine):
         task = asyncio.ensure_future(coroutine)
@@ -619,14 +645,35 @@ class Server:
             if path != "/favicon.ico":
                 app.router.add_get(path, handler)
         app.router.add_route("*", "/chat/api/{name}", self.chat_api)
+        self.cast.add_routes(app)
+        return app
+
+    def media_application(self):
+        """Plain HTTP on the home network for TVs and VLC: signed media links and nothing else."""
+        from aiohttp import web
+
+        @web.middleware
+        async def guard(request, handler):
+            address, port = self.arrived_at(request)
+            subnet = self.lan.get(address)
+            try:
+                inside = subnet is not None and ipaddress.ip_address(request.remote) in subnet
+            except ValueError:
+                inside = False
+            if not inside or request.host not in (f"{address}:{port}", address):
+                return web.Response(status=403)
+            return await handler(request)
+
+        app = web.Application(client_max_size=4 * 1024, middlewares=[guard])
+        self.cast.add_media(app)
         return app
 
 
 class HomeNetwork:
     """Opens and closes the HTTPS port as the PC's addresses, network type and firewall change."""
 
-    def __init__(self, server, runner):
-        self.server, self.runner = server, runner
+    def __init__(self, server, runner, media_runner=None):
+        self.server, self.runner, self.media_runner = server, runner, media_runner
         self.sites, self.open, self.seen = [], {}, None
         self.checks = 0
 
@@ -661,6 +708,14 @@ class HomeNetwork:
             self.server.lan[address] = subnet
             self.open[address] = subnet
             logging.info("Listening on https://%s:%s", address, LAN_PORT)
+            if self.media_runner is None:
+                continue
+            media = web.TCPSite(self.media_runner, address, MEDIA_PORT)
+            try:
+                await media.start()
+                self.sites.append(media)
+            except OSError as error:
+                logging.warning("Could not listen on %s:%s: %s", address, MEDIA_PORT, error)
 
 
 async def run():
@@ -669,7 +724,9 @@ async def run():
     only_media_on(server.media)
     runner = web.AppRunner(server.application(), access_log=None)
     await runner.setup()
-    home = HomeNetwork(server, runner)
+    media_runner = web.AppRunner(server.media_application(), access_log=None)
+    await media_runner.setup()
+    home = HomeNetwork(server, runner, media_runner)
     await home.check()                    # before the local port: `start` waits for that one
     await web.TCPSite(runner, "127.0.0.1", PORT).start()
     logging.info("Listening on %s", LOCAL)
@@ -688,13 +745,17 @@ async def run():
         process = await server.spare
         process.stdin.close()
         await process.communicate()
+    await server.cast.close()
     await runner.cleanup()
+    await media_runner.cleanup()
 
 
 # --- commands --------------------------------------------------------------------------------
 
 def request(path, data=None, token=None):
     headers = {"Authorization": f"Bearer {token}"} if token else {}
+    if data:
+        headers["Content-Type"] = "application/json"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(urllib.request.Request(LOCAL + path, data=data, headers=headers),
@@ -702,6 +763,17 @@ def request(path, data=None, token=None):
             return json.load(reply)
     except (OSError, ValueError, urllib.error.URLError):
         return None
+
+
+def cast_request(name, data=None):
+    """Local cast control (cast_hub.py /cast/<name>); None when the hub is off."""
+    body = json.dumps(data).encode() if data is not None else None
+    return request(f"/cast/{name}", data=body, token=load_token())
+
+
+def cast_hub_code_minutes():
+    import cast_hub
+    return cast_hub.CODE_SECONDS // 60
 
 
 def server_status():
@@ -801,6 +873,8 @@ def setup_status():
         "firewall": home["firewall"],
         "program": server_program(),
         "port": LAN_PORT,
+        "media_port": MEDIA_PORT,
+        "media_firewall": media_firewall_ready(),
         "listening": (server or {}).get("lan") or [],
         "password": password.configurada(),
         "running": server is not None,

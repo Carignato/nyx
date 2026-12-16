@@ -10,6 +10,7 @@ conectores abaixo já vêm preparados. Todos são opcionais.
 | **Celular (scrcpy)** | Abrir apps, ler a tela, tocar e digitar no Android | PC e celular, pela rede local | Depuração por Wi-Fi |
 | **Mensagens** | Ler e mandar mensagens no WhatsApp, Teams e Facebook Messenger | No seu PC (Chrome sem janela) | Google Chrome e sua conta em cada serviço |
 | **Gmail** | Buscar, ler, enviar e responder e-mails | No seu PC, direto com o Gmail | Verificação em duas etapas e uma senha de app |
+| **Casa inteligente (Home Assistant)** | Ligar e desligar luzes, TV, tomadas, portões por voz | Seu Home Assistant, pela rede local | Um HA funcionando e um token (veja `docs/HOME_ASSISTANT.md`) |
 
 ## Conector Obscura
 
@@ -139,25 +140,27 @@ instalado no PC (`%LOCALAPPDATA%\Programs\Stremio\stremio-runtime.exe`).
    `assistente\stremio_addons.json` (fácil de editar: `id`, `name`, `builtin`, `link`,
    `manifest`, `note`). Só vale link público `https://` ou `stremio://`; nunca ponha ali o link
    de instalação do seu perfil, que pode levar chave de debrid.
-4. Para o celular, aba **Celular** (veja abaixo).
+4. Para ver em uma TV ou no celular, aba **Transmitir** > **Dispositivos e como conectar** (veja
+   "Transmitir para TV e celular" abaixo).
 
 ### Pasta de trabalho
 
 - Padrão: `<pasta de instalação da Nyx>\stremio\` (por exemplo
   `%LOCALAPPDATA%\Programs\Nyx\stremio\`), descoberta em tempo de execução a partir do próprio
   `assistente\stremio.py`, criada no primeiro uso, com `edge-profile\` (perfil do Edge da Nyx,
-  sem sincronização e sem extensões) e `phone\` (`config.json` com o código de acesso gerado na
-  primeira vez, `current.json` com o título atual e `poster.jpg`). O código da página do celular
-  é versionado em `assistente\stremio_phone\` (`server.py` e ícones). O instalador só
-  sobrescreve arquivos do programa; essa pasta continua lá nas atualizações.
+  sem sincronização e sem extensões) e `phone\` (`current.json` com o título atual, que é o que
+  a Nyx transmite). O instalador só sobrescreve arquivos do programa; essa pasta continua lá nas
+  atualizações.
 - Outra pasta: só se estiver configurada em `folder` no `%LOCALAPPDATA%\Nyx\stremio.json`, por
   exemplo `{"folder": "E:\\minha-pasta-do-stremio"}`. Se ela tiver o layout auxiliar antigo
   (`perfil\`, `celular\servidor.py`, `celular\atual.json`), a Nyx usa do jeito antigo. Se a
   pasta configurada não existir, volta para o padrão.
 - A versão 1.9.1 guardava em `%LOCALAPPDATA%\Nyx\stremio\`: no primeiro uso essa pasta é
   movida para o padrão (copiada, se o Edge estiver aberto), sem sobrescrever nada.
-- O servidor da página do celular roda com o Python base do venv (`home` do
-  `venv\pyvenv.cfg`, ou `sys.base_prefix`), nunca com um caminho fixo.
+- O endereço antigo da página do celular (porta 8787, `assistente\stremio_phone\server.py`)
+  só sobe se a página antiga já foi usada neste PC (`phone\config.json` existe) e agora só mostra
+  "A página do celular mudou", com o link para a página nova do hub. Fica por uma versão; roda
+  com o Python base do venv, nunca com um caminho fixo.
 
 ### Como funciona
 
@@ -167,7 +170,8 @@ instalado no PC (`%LOCALAPPDATA%\Programs\Stremio\stremio-runtime.exe`).
 - "Quero assistir X" já é a ordem de tocar. Com título, áudio (dublado ou original), legenda
   e, em série, temporada e episódio, a ação `assistir` faz tudo sem perguntar: busca pelo nome
   em inglês, abre o título, lê as fontes direto dos links da página (seeds, tamanho, codec,
-  áudio PT pelas bandeiras ou por "DUAL"), toca a melhor, põe a legenda e atualiza o celular.
+  áudio PT pelas bandeiras ou por "DUAL"), toca a melhor, põe a legenda e deixa pronto para
+  transmitir.
   Se faltar algo, a Nyx faz uma pergunta curta só com o que falta. "Veja se tem X" só informa.
 - **Sem detalhes técnicos na fala:** ao buscar e tocar a Nyx não fala qualidade, codec, tamanho,
   seeds nem addon. A resposta de `assistir` e `tocar` vem em duas partes: `PARA FALAR:` (frase
@@ -186,39 +190,91 @@ instalado no PC (`%LOCALAPPDATA%\Programs\Stremio\stremio-runtime.exe`).
   seeds; links que abrem outro app ou site (Netflix, YouTube) ficam de fora. Ordem: primeiro
   links diretos de debrid (começam na hora, sem seeds), depois torrents com seeds, por último os
   outros links diretos (sem como medir a saúde). Dentro de cada grupo: abaixo de 15 GB, x264,
-  1080p, mais seeds. No PC só toca o que a página mostrou; o resto vale para o celular, que também
-  aceita link direto (convertido em HLS pelo servidor 11470 quando o navegador não toca o formato).
+  1080p, mais seeds. No PC só toca o que a página mostrou; o resto vale para o celular (ação
+  `celular`), que também aceita link direto (convertido em HLS pelo servidor 11470 quando o
+  navegador não toca o formato).
 - Quando é a Nyx que abre o Stremio Web, a janela nasce fora da tela e minimizada, sem roubar o
   foco: busca, fontes e escolha acontecem escondidas. Ela só aparece (maximizada e na frente) na
-  hora de tocar no PC. Para o celular nada aparece: o vídeo vem direto do servidor 11470. Um
+  hora de tocar no PC. Para o celular nada aparece: o vídeo vai pelo hub. Um
   Stremio que você já deixou aberto e visível não é escondido. O Edge sobe sem freio de segundo
   plano (`--disable-background-timer-throttling` e afins).
 - Confere se tocou: o vídeo do player precisa andar em até 35 s. Erro de decodificação, 0 peers
   em duas leituras seguidas ou tempo esgotado passam para a próxima fonte, até 3; então avisa.
-- Tudo que toca no PC (por `assistir` ou `tocar`) também vai para o título atual da página do
-  celular (`phone\current.json`, ou `celular\atual.json` na pasta antiga), e o
-  servidor do celular é ligado se estiver desligado. A janela do QR code só abre com a ação
-  celular.
-- **Celular:** o celular precisa estar no mesmo Wi-Fi do PC. A ação celular grava o título
-  atual (vídeo e legenda pelo IP do PC na rede de casa, detectado na hora:
-  adaptador com rota padrão e menor métrica, ignorando Tailscale, Hyper-V, WSL e VPN; dá para
-  fixar com a chave `phone_ip` em `stremio.json`), liga o servidor da página (porta 8787;
-  `assistente\stremio_phone\server.py --data <pasta>\phone`, ou `celular\servidor.py` na pasta
-  antiga) se estiver desligado e abre a janela Stremio do painel na aba Celular, com o QR code.
-  A saída do servidor é descartada (o servidor antigo imprime o código de acesso; o novo não).
-- **Página do celular:** só mostra o que está escolhido (pôster, série, temporada, episódio e nome
-  do episódio, ou o filme), com o botão Assistir (player na própria página, legenda em WebVTT
-  ligada por padrão; se o formato não tocar, tenta o HLS do servidor do Stremio e depois oferece
-  o VLC) e Falar com a Nyx (abre o Outro ponto de entrada em `https://<IP local>:8766/`). O
-  arquivo do título atual tem `tipo`, `serie`/`filme`, `temporada`, `episodio`, `nome_episodio`,
-  `legenda_idioma` e `poster` (o pôster é baixado para a pasta da página), mantendo `titulo`,
-  `video` e `legenda`.
-- A página do celular tem também **Chat com a Nyx**, que abre o chat por texto pelo Outro ponto
-  de entrada (`https://<IP local>:8766/chat`).
-- **Painel do Nyx > Conectores > Stremio** (`--tela stremio`; `--tela stremio-phone` abre direto na
-  aba Celular): aba **Stremio e addons** (instalado e versão, conta, aberto ou fechado, addons
-  recomendados) e aba **Celular** (servidor de vídeo 11470, página do celular, QR code e o passo
-  a passo para fixar a página na tela inicial do celular).
+- Tudo que toca no PC (por `assistir` ou `tocar`) vira o título atual (`phone\current.json`, ou
+  `celular\atual.json` na pasta antiga): é o que "transmitir" manda. O IP do PC na rede de casa é
+  detectado na hora (adaptador com rota padrão e menor métrica, ignorando Tailscale, Hyper-V, WSL
+  e VPN; dá para fixar com a chave `phone_ip` em `stremio.json`).
+- **Painel do Nyx > Conectores > Stremio** (`--tela stremio`): aba **Stremio e addons**
+  (instalado e versão, conta, aberto ou fechado, addons recomendados) e aba **Transmitir**
+  (servidor de vídeo 11470, ponto de entrada, título pronto para transmitir e os botões
+  **Dispositivos e como conectar** e **Parear celular**).
+
+### Transmitir para TV e celular
+
+Diga "transmitir para a TV" (ou "põe na TV do quarto", "transmitir para o celular do João") com
+algo tocando no Stremio. A Nyx acha o aparelho pelo nome na lista, manda o vídeo e pausa o PC.
+Se nada estiver tocando, ela busca e toca primeiro. Ações da ferramenta stremio: `transmitir`,
+`transmissao` (pausar, continuar, parar), `dispositivos` e `celular` (só no celular, sem tocar no
+PC). Código: `devices.py` (lista e escolha), `cast.py` (TVs), `cast_hub.py` e `call_server.py`
+(hub), `media_link.py` (links assinados), `watch.html` (página do celular).
+
+**Lista de dispositivos** (`%LOCALAPPDATA%\Nyx\devices.json`, sem segredos): nome, tipo
+(Chromecast / Google TV, TV DLNA, Celular navegador), visto por último. A janela
+**Dispositivos para transmitir** (`--tela devices`; `devices-pair` abre em Parear celular,
+`devices-help` em Como conectar; o antigo `stremio-phone` abre em Parear celular) mostra o status
+"ligado agora" (TV: responde na rede em 2 s; celular: página aberta no hub), renomeia e remove.
+Uma nova procura nunca troca o nome que você deu.
+
+**Como conectar** (o mesmo passo a passo está na aba Como conectar da janela):
+
+- **TV com Chromecast ou Google TV:** ligada, na mesma rede Wi-Fi do PC. Clique em **Procurar
+  dispositivos na rede** (mDNS `_googlecast._tcp`, pelo `zeroconf` que vem com o
+  `pychromecast`). O vídeo vai convertido pelo servidor do Stremio (HLS, h264/aac), com a
+  legenda em WebVTT.
+- **TV com DLNA (Samsung, LG, Sony, Philips, TCL...):** ligada de verdade (não em espera), na
+  mesma rede, com o compartilhamento de mídia ativo ("DLNA", "Compartilhamento de mídia",
+  "Media Renderer" ou "Acesso ao dispositivo"; se a TV perguntar, permita o PC). Clique em
+  **Procurar**. Achada por SSDP (MediaRenderer) e controlada por SOAP (AVTransport). A TV recebe o
+  vídeo como veio da fonte: se ela não abrir um formato (HEVC, MKV em TVs antigas), peça outra
+  fonte.
+- **Celular sem nada instalado (Android ou iPhone):** precisa da senha falada (o hub só liga com
+  ela). Na aba **Parear celular** a Nyx liga o ponto de entrada e mostra o QR code, um endereço
+  curto (`https://<IP do PC>:8766/watch`) e um código de 6 números (vale 10 minutos, uma vez,
+  5 tentativas). O celular lê o QR ou digita o endereço e o código, aceita o aviso de certificado
+  (criado pelo próprio PC; seguro na rede de casa) e dá um nome ("Celular do João"). Pronto: ele
+  entra na lista. A página precisa ficar aberta para receber (pode apagar a tela); fechada, o
+  celular fica "desligado". O vídeo toca na própria página; formatos que o navegador não toca
+  passam pelo HLS do Stremio (hls.js servido pelo hub, sem CDN; iPhone usa o HLS nativo), e o
+  botão **Abrir no VLC** abre qualquer formato no app VLC.
+
+**Escolha pelo nome:** "TV", "televisão", "tela" e "Chromecast" dizem o tipo; "celular" e
+"telefone" também; o resto é comparado com o nome (sem acento, por começo de palavra). Entre
+vários, vale o único ligado; com dois ligados do mesmo tipo a Nyx pergunta "Em qual?". Não
+achou ou o aparelho não responde: a Nyx procura TVs na rede uma vez (alguns segundos) e, se
+ainda falhar, avisa e sugere o que fazer.
+
+**O que a Nyx responde quando não dá:**
+
+| Situação | Resposta (resumo) |
+|---|---|
+| lista vazia | "Ainda não conheço nenhum aparelho... clique em Procurar dispositivos na rede; para um celular, Parear celular." |
+| nome desconhecido | "Não achei X na lista. Conheço: ... Se for um aparelho novo, procure novos dispositivos no painel." |
+| TV desligada ou em outra rede | "X não respondeu. Veja se está ligada e no mesmo Wi-Fi do PC..." |
+| página do celular fechada | "X não está conectado. Abra a página da Nyx no celular... e deixe a página aberta." |
+| dois do mesmo tipo ligados | "Tenho mais de um: A e B. Em qual?" |
+| TV recusou o vídeo | "X não aceitou o vídeo... procure novos dispositivos no painel." |
+
+**Por onde o vídeo vai:** com o ponto de entrada ligado e o Firewall liberado (regra "Nyx call
+(TCP)" com as portas 8766 e 8768), TVs e VLC recebem um link assinado na porta 8768 (HTTP, só
+rede de casa) e o celular na própria página (HTTPS 8766); o hub confere a assinatura e repassa ao
+Stremio em 127.0.0.1:11470, com Range. Sem isso, as TVs usam o endereço direto
+`http://<IP local>:11470` (sem senha), e o Firewall precisa aceitar a 11470 em rede Privada. Uma
+regra antiga do Firewall (só 8766) aparece como "falta a porta de vídeo" em **Criar outro ponto
+de entrada**: clique em Liberar de novo. Veja `docs/SECURITY.md`.
+
+O `cast.json` antigo (TV padrão e última) é lido uma vez para criar a lista. A Nyx só transmite
+quando você pede (regra em `voice_rules.md`). Procurar só lista o que responde na rede; não manda
+nada para os aparelhos.
 
 ## Adicione os conectores que quiser
 

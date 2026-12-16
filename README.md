@@ -22,8 +22,10 @@ runs commands on your machine.
 - Listens for the wake phrase offline (Vosk) and transcribes speech on your own PC (Whisper).
 - Asks for a spoken password on every call (optional, recommended).
 - Runs PowerShell commands and controls Chrome and Steam.
-- Optional: finds films and series in Stremio by voice and sends them to your phone
-  (see [Stremio](#stremio) below).
+- Optional: finds films and series in Stremio by voice and casts them to a TV (Chromecast,
+  Google TV or DLNA) or to a phone's browser (see [Stremio](#stremio) below).
+- Optional: controls your smart home through Home Assistant (lights, TV, plugs, gates); locks
+  and alarms ask for "confirmo" (see [docs/HOME_ASSISTANT.md](docs/HOME_ASSISTANT.md), in Portuguese).
 - Text chat too, on the PC or on the phone over your home network, with the same password
   and rules.
 - Asks for "confirmo" ("I confirm") before deleting or sending.
@@ -79,7 +81,18 @@ Optional. Requirements: the Stremio desktop app for Windows and a Stremio accoun
    addons Nyx was tested with (Torrentio, FrostStream). Cinemeta, YouTube, WatchHub, Public
    Domain Movies, OpenSubtitles v3 and Local Files already come with Stremio. The list is in
    `assistente/stremio_addons.json`.
-4. **Celular** (Phone) tab: QR code for the phone page (same Wi-Fi as the PC).
+4. **Transmitir** (Cast) tab > **Dispositivos e como conectar** (Devices and how to connect):
+   click **Procurar dispositivos na rede** (Search the network) for TVs with Chromecast,
+   Google TV or DLNA (Samsung, LG, Sony...), or **Parear celular** (Pair phone) for an Android or
+   iPhone: scan the QR code (or type the short address and the 6-digit code), accept the
+   certificate warning (the certificate is made by your own PC) and give the phone a name. The
+   page must stay open to receive. The window has step-by-step instructions for each kind of
+   device.
+
+Then say, in Portuguese, "transmitir para a TV da sala" or "transmitir para o celular do João".
+With the other entry point on and its firewall rule allowed, video goes through signed links
+that expire in 6 hours instead of Stremio's unauthenticated port 11470 (see
+[docs/SECURITY.md](docs/SECURITY.md)).
 
 Nyx keeps its Stremio files in the `stremio` folder inside its install folder
 (by default `%LOCALAPPDATA%\Programs\Nyx\stremio`). Details in
@@ -151,3 +164,5 @@ These documents are in Portuguese.
 `firecrawl/obscura.patch` modifies Firecrawl code and follows its license (AGPL-3.0).
 Obscura (Apache-2.0), scrcpy (Apache-2.0), the Vosk and Whisper models and the Python
 packages have their own licenses and are not redistributed here.
+`assistente/vendor/hls.light.min.js` is hls.js 1.7.5 (Apache-2.0, license in
+`assistente/vendor/hls.js-LICENSE.txt`), served by Nyx to the phone page.

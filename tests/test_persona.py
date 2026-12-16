@@ -52,12 +52,25 @@ for fala, esperado in [("Nyx, o que você acha de colocar Kubernetes no meu serv
                        ("vou reescrever a carinha em Electron", "DISCUSSAO"),
                        ("abre o bloco de notas", "RAPIDO"),
                        ("corrige o bug do script", "DIFICIL"),
-                       ("me conta uma curiosidade", "NORMAL")]:
+                       ("me conta uma curiosidade", "CONVERSA"),
+                       ("hoje fui na academia e quase morri", "CONVERSA"),
+                       ("bom dia Nyx, dormi muito mal essa noite", "CONVERSA"),
+                       ("oi Nyx", "RAPIDO"),
+                       ("valeu", "NORMAL"),
+                       ("Nyx coloca Breaking Bad no Stremio", "NORMAL"),
+                       ("manda mensagem pra minha mãe dizendo que já vou", "NORMAL"),
+                       ("qual a previsão do tempo para amanhã", "NORMAL")]:
     confere(f"nível de '{fala}' = {esperado}", c.escolher_nivel(fala, "NORMAL") == esperado)
 confere("discussão continua sem palavra-chave",
         c.escolher_nivel("mas aí o banco fica onde?", "DISCUSSAO") == "DISCUSSAO")
 confere("ação curta sai da discussão", c.escolher_nivel("fecha o Chrome", "DISCUSSAO") == "RAPIDO")
 confere("modelo da discussão", c.NIVEIS["DISCUSSAO"] == ("sonnet", "medium"))
+# Free chat goes to Sonnet and continues there; a command inside it goes back to Haiku.
+confere("papo continua no Sonnet com resposta curta", c.escolher_nivel("sério?", "CONVERSA") == "CONVERSA")
+confere("comando sai do papo", c.escolher_nivel("aumenta o volume", "CONVERSA") == "NORMAL")
+confere("ação rápida sai do papo", c.escolher_nivel("abre o bloco de notas", "CONVERSA") == "RAPIDO")
+confere("modelo do papo", c.NIVEIS["CONVERSA"][0] == "sonnet")
+confere("comandos seguem no Haiku", c.NIVEIS["NORMAL"][0] == c.NIVEIS["RAPIDO"][0] == "haiku")
 
 # Varied phrases never repeat back to back.
 conv = c.Conversa.__new__(c.Conversa)

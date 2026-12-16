@@ -60,6 +60,7 @@ REASONS = {"excluir": "this will delete something",
            "conector": "this connector asks for confirmation",
            "mensagem": "this sends a message in your name",
            "email": "this sends an email in your name",
+           "casa": "this changes something in your home that you marked as sensitive",
            "programa": "this changes my own program"}
 
 

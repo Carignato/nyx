@@ -7,6 +7,8 @@ microfone → nyx.py (chamado, offline)
                     ├ nav       Chrome por CDP (9333)       browser.py
                     ├ steam     links steam://              steam.py
                     ├ stremio   Stremio por CDP (9336/9335)  stremio.py (se o Stremio estiver instalado)
+                    │            transmitir                 devices.py (lista, nome) → cast.py (DLNA, Chromecast)
+                    │                                       ou o hub (celular) → media_link.py (links assinados)
                     ├ web       Obscura e Firecrawl         web.py
                     ├ celular   adb pela rede               phone.py
                     ├ mensagens WhatsApp/Teams/Facebook web  messages.py → messengers/
@@ -63,7 +65,11 @@ programa.
 Modelo por fala (`escolher_nivel`): pedidos comuns vão ao Haiku; opinião, ideia, decisão e
 planejamento ("o que você acha", "vale a pena", "tô pensando em", "vou migrar...") vão ao
 Sonnet com esforço médio, e a discussão continua no Sonnet até um pedido rápido (abrir,
-fechar...). Código e depuração vão ao Sonnet com esforço alto.
+fechar...). Papo livre (frase com quatro palavras ou mais sem intenção de ferramenta, como
+"hoje fui na academia e quase morri") vai ao Sonnet com esforço baixo, para respostas mais
+conversadas sem atraso, e continua lá até aparecer um comando (`PEDE_ACAO`: abrir, mandar,
+tocar, Stremio, volume...), que volta ao Haiku. Código e depuração vão ao Sonnet com esforço alto.
+"Usa o Opus"/"modelo automático" continuam valendo por cima disso.
 
 Continuidade: a conversa inteira fica na mesma sessão do Claude. Quando o contexto passa de
 60 mil tokens, uma sessão leve (Haiku, sem ferramentas) resume as falas trocadas (assunto,
@@ -86,6 +92,15 @@ a saudação toca; com ele pronto, um envio leva de 0,2 a 1,2 segundo.
 
 Os seletores das páginas ficam no topo de `messengers/<serviço>.py`. Os sites mudam o HTML
 sem aviso; quando uma ação falhar, esse é o lugar de ajustar.
+
+## Casa inteligente
+
+`home_assistant.py` fala com a REST API do Home Assistant (endereço e token em
+`home_assistant.json`, token com DPAPI) e expõe a ferramenta MCP `home`, criada na conversa só
+quando o HA está conectado. O hook `autorizar` pergunta ao módulo se algum comando toca um
+dispositivo sensível (motivo `casa`) e aplica a linha da tabela de permissões. O painel
+(`HomeForm` em `Screens.cs`) usa os comandos `ha-*` de `panel_api.py`. Veja
+`docs/HOME_ASSISTANT.md`.
 
 ## Chat por texto
 
@@ -113,6 +128,27 @@ chat; o pedido de confirmação vira os botões Confirmo / Não (ou "confirmo" e
 - Histórico só na memória do processo, compartilhado entre PC e celular. Log em
   `assistente/chat.log`.
 
+## Transmitir (TV e celular)
+
+```
+stremio.py transmitir "TV da sala"
+  └ devices.py: lista (devices.json) + quem está ligado (TV responde? página do celular aberta?)
+      ├ TV  → cast.py: Chromecast (pychromecast pelo host) ou DLNA (SOAP AVTransport)
+      │        └ a TV busca http://<PC>:8768/m/<link assinado> → hub → 127.0.0.1:11470
+      └ celular → call_server.py /cast/send (127.0.0.1:8765, Bearer)
+               └ WebSocket da página /watch (https://<PC>:8766) → <video> https://<PC>:8766/m/...
+```
+
+- O hub é o `call_server.py` (Outro ponto de entrada). `cast_hub.py` acrescenta `/watch` (página
+  do celular, `watch.html`), `/watch/pair`, `/watch/ws`, `/m/...` (proxy com Range) e as rotas
+  locais `/cast/*`. Um segundo site HTTP na porta 8768 só tem `/m/`.
+- A procura (`devices.search`) junta SSDP (`cast.descobrir_dlna`) e mDNS
+  (`devices.search_chromecast`, zeroconf) em paralelo, ~3 s.
+- Celular: pareado uma vez (QR com o token ou código de 6 números), recebe id + chave derivada;
+  ligado = página aberta com o WebSocket. Formato que o navegador não toca vai por HLS (hls.js do
+  próprio hub; iPhone nativo) ou pelo botão Abrir no VLC.
+- O endereço antigo 8787 (`stremio_phone/server.py`) só aponta para a página nova, por uma versão.
+
 ## Firecrawl com Obscura
 
 ```
@@ -133,7 +169,9 @@ O Obscura divide a rede do `playwright-service`, então a porta CDP não é publ
 | `%LOCALAPPDATA%\Nyx\call_token.json` | chave de pareamento do outro ponto de entrada, criptografada (DPAPI) |
 | `%LOCALAPPDATA%\Nyx\call_cert.pem`, `call_key.pem`, `call_cert.json` | certificado HTTPS da rede de casa; a chave é cifrada |
 | `assistente/call.log`, `call_autostart.log` | servidor do outro ponto de entrada |
+| `%LOCALAPPDATA%\Nyx\devices.json` | aparelhos para transmitir (nome, tipo, visto por último; sem segredos) |
 | `%LOCALAPPDATA%\Nyx\chrome-profile` | perfil do navegador, com logins |
 | `%LOCALAPPDATA%\Nyx\connectors.json` | seus conectores, talvez com chaves |
 | `%LOCALAPPDATA%\Nyx\messengers\profiles` | sessões do WhatsApp, Teams e Facebook (são a credencial) |
+| `%LOCALAPPDATA%\Nyx\home_assistant.json` | endereço do Home Assistant, token (DPAPI) e seus dispositivos |
 | `%LOCALAPPDATA%\Nyx\gmail.json` | e-mail e senha de app do Gmail, criptografada (DPAPI) |

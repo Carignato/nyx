@@ -39,6 +39,8 @@ import config
 import english
 import game_mode
 import password
+import model_settings
+import home_assistant
 import steam
 from stremio import Stremio
 import stremio as stremio_tool
@@ -100,8 +102,10 @@ FIM_ENTREVISTA = config.com_tratamento(
 # Request level -> (model, effort). Opus costs more: only when the user asks.
 # The conversation opens at NORMAL: Haiku with medium effort. DISCUSSAO (opinions, ideas,
 # planning) goes to Sonnet for a real critical view, with medium effort so the voice starts soon.
+# CONVERSA (free chat, no tool intent) goes to Sonnet with low effort: a warmer, more developed
+# answer without the thinking delay. Commands stay on Haiku.
 NIVEIS = {"RAPIDO": ("haiku", "medium"), "NORMAL": ("haiku", "medium"),
-          "DISCUSSAO": ("sonnet", "medium"),
+          "CONVERSA": ("sonnet", "low"), "DISCUSSAO": ("sonnet", "medium"),
           "DIFICIL": ("sonnet", "high"), "MAXIMO": ("opus", "high")}
 PEDE_DISCUSSAO = re.compile(
     r"\b(o que (que )?(voce )?(acha|pensa|recomenda|sugere|faria)|voce acha|(na )?sua opiniao|"
@@ -118,22 +122,38 @@ PEDE_MAXIMO = re.compile(r"\b(opus|pense bem|pensa bem|com calma)\b")
 PEDE_DIFICIL = re.compile(r"\b(program(e|ar|acao)|codigo|script|bug|depur\w*|debug\w*|"
                           r"corrij\w*|conserta\w*|analis\w*|investig\w*|planej\w*|refator\w*|"
                           r"desenvolv\w*|implement\w*)\b")
-PEDE_RAPIDO = re.compile(r"^(oi|ola|bom dia|boa tarde|boa noite|quanto e|quanto sao|abr[aei]\w*|"
+PEDE_RAPIDO = re.compile(r"^(quanto e|quanto sao|abr[aei]\w*|"
                          r"paus[ae]\w*|cli(ca|que)\w*|fech[ae]\w*|volt[ae]\w*|entr[ae]\w*|"
                          r"pesquis[ae]\w*|toqu?[ae]\w*)\b|\bhaiku\b")
+# A bare greeting is quick; a greeting followed by a story ("bom dia, dormi mal...") is chat.
+PEDE_SAUDACAO = re.compile(r"^(oi|ola|e ai|bom dia|boa tarde|boa noite)\b")
+# Tool intent anywhere in the utterance: keeps commands on Haiku and short.
+PEDE_ACAO = re.compile(
+    r"\b(abr[aei]\w*|fech[ae]\w*|toc[ao]|toque|toca[rm]?|coloc[ae]\w*|bot[ae]|botar|pon(ha|he)|"
+    r"mand[ae]\w*|envi[ae]\w*|respond[ae]\w*|lig[au]e?|ligar|deslig\w*|pesquis\w*|procur[ae]\w*|"
+    r"busc[ae]\w*|pause|pausa[r]?|continu[ae] (o|a|no|na)|volume|aument\w*|diminu\w*|abaix\w*|"
+    r"cri[ae]|criar|apag\w*|exclu\w*|delet\w*|instal\w*|baix[ae]\w*|salv[ae]\w*|cancel\w*|"
+    r"agend\w*|transmit\w*|legenda\w*|minimiz\w*|maximiz\w*|copi[ae]\w*|"
+    r"mensage\w*|e ?mail\w*|gmail|whatsapp|zap|telegram|stremio|steam|chrome|navegador|pasta|"
+    r"arquivo\w*|site|pagina|tv|celular|lei?a|ler|rod[ae]|rodar|execut\w*|mostr[ae]\w*|"
+    # Quick lookups also stay short.
+    r"previsao|clima|temperatura|cotacao|dolar|placar|noticia\w*)\b")
 ESFORCOS = {"low": "baixo", "medium": "médio", "high": "alto", "xhigh": "extra alto",
             "max": "máximo"}
 # Order matters: "extra alto" must be tested before "alto".
 PALAVRAS_ESFORCO = (("xhigh", r"extra alto|muito alto|x ?high"), ("max", r"maximo|max"),
-                    ("high", r"alto|high"), ("medium", r"medio|medium|normal"),
-                    ("low", r"baixo|minimo|low|leve"), ("auto", r"automatico|auto|padrao"))
+                    ("high", r"alto|alta|high"),
+                    ("medium", r"medio|media|mediano|intermediario|moderado|medium|normal"),
+                    ("low", r"baixo|baixa|minimo|low|leve"),
+                    ("auto", r"automatico|auto|padrao"))
 # If the utterance has only these words, it is an adjustment command and does not go to Claude.
 SO_AJUSTE = set("""mude muda mudar troque troca trocar coloque coloca colocar bote bota use usa
     usar defina define deixe deixa ajuste ajusta altere altera aumente aumenta aumentar diminua
     diminui diminuir reduza reduz reduzir volte volta voltar o a de do da seu para pra no na em
     com um pouco mais menos nivel esforco modo agora ai por favor quero queria que voce
     pode poderia qual e esta atual extra muito alto high x xhigh maximo max medio medium normal
-    baixo minimo low leve automatico auto padrao""".split()) | set(config.NOMES)
+    baixo minimo low leve automatico auto padrao alta media mediano intermediario moderado
+    baixa versao""".split()) | set(config.NOMES)
 # How Whisper tends to write the model names spoken in Portuguese.
 APELIDOS = (
     ("haiku", re.compile(r"\b([hr]{0,2}a[iy] ?[ouiy]? ?[ck]u|[hr]?ai ?k[oa]i?|haico|"
@@ -215,7 +235,7 @@ CLIQUE_QUE_EXCLUI = re.compile(
     r"(?i)(get_by_\w+|locator|click)\([^\n]*?(exclu|apag|delet|remov|desinstal)")
 PROTEGIDOS = re.compile(
     r"(?i)nyx\.py|conversation\.py|voice_rules|persona[\\/]|password\.py|permissions\.py|legacy_names|set-password"
-    r"|connectors\.(py|json|cmd)|permissions\.json|call_(server|conversation)\.py|panel_api"
+    r"|connectors\.(py|json|cmd)|permissions\.json|call_(server|conversation)\.py|cast_hub\.py|media_link\.py|panel_api"
     r"|\\Nyx\\")
 DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
         "sábado", "domingo")
@@ -912,6 +932,7 @@ def descrever(ferramenta, dados, motivo, acao_falada=None, in_english=False):
               "conector": "este conector pede confirmação",
               "mensagem": "isto envia uma mensagem em seu nome",
               "email": "isto envia um e-mail em seu nome",
+              "casa": "isto mexe em algo da casa que você marcou como sensível",
               }.get(motivo, "isto mexe no meu próprio programa")
     def request(action):
         action = action.rstrip(". ")
@@ -966,7 +987,9 @@ def atividade_de(ferramenta, dados):
                  "mcp__steam__steam": "usando a Steam",
                  "mcp__web__web": "consultando a internet",
                  "mcp__celular__celular": "mexendo no celular",
+                 "mcp__ajuste__ajuste": "ajustando o modelo",
                  "mcp__stremio__stremio": "procurando no Stremio",
+                 "mcp__home__home": "mexendo na casa",
                  }.get(ferramenta, "usando uma ferramenta")
     return frase[:120].rstrip(". ")
 
@@ -1016,7 +1039,8 @@ def escolher_nivel(texto, anterior):
         return "DIFICIL"
     if PEDE_DISCUSSAO.search(pedido):
         return "DISCUSSAO"
-    if PEDE_RAPIDO.search(pedido):
+    palavras = [p for p in pedido.split() if p not in config.NOMES]
+    if PEDE_RAPIDO.search(pedido) or (PEDE_SAUDACAO.search(pedido) and len(palavras) <= 4):
         return "RAPIDO"
     # "Faz isso", "tente de novo": continues the hard task.
     if anterior in ("DIFICIL", "MAXIMO") and len(pedido.split()) <= 6:
@@ -1024,6 +1048,12 @@ def escolher_nivel(texto, anterior):
     # A discussion goes on without the keywords ("mas aí o banco fica onde?").
     if anterior == "DISCUSSAO":
         return anterior
+    if PEDE_ACAO.search(pedido):
+        return "NORMAL"
+    # Free chat: a few words without tool intent, or any reply inside an ongoing chat
+    # ("sério?", "e aí?"). Very short loose phrases ("valeu", "beleza") stay quick.
+    if len(palavras) >= 4 or (anterior == "CONVERSA" and palavras):
+        return "CONVERSA"
     return "NORMAL"
 
 
@@ -1034,11 +1064,16 @@ def nomes_de_modelo(pedido):
     return pedido
 
 
+def sem_numeros(palavras):
+    """Version numbers ("sonnet 5.5") do not make the utterance a different request."""
+    return {p for p in palavras if not p.isdigit()}
+
+
 def pedido_de_modelo(texto):
     """Returns (model, "auto", "qual" or None, whether the utterance is only this adjustment)."""
     pedido = nomes_de_modelo(normalizar(texto))
     palavras = set(pedido.split())
-    so_ajuste = palavras <= SO_AJUSTE | SO_MODELO
+    so_ajuste = sem_numeros(palavras) <= SO_AJUSTE | SO_MODELO
     for nome in MODELOS:
         if nome in palavras:
             return nome, so_ajuste
@@ -1056,7 +1091,7 @@ def pedido_de_esforco(texto, atual):
     palavras = pedido.split()
     if "esforco" not in palavras:
         return None, False
-    so_ajuste = set(palavras) <= SO_AJUSTE | SO_MODELO
+    so_ajuste = sem_numeros(palavras) <= SO_AJUSTE | SO_MODELO
     depois = pedido[pedido.index("esforco"):]
     # In sentences with a task, the level must come together with the word "esforço".
     onde = pedido if so_ajuste else depois[:30]
@@ -1136,6 +1171,7 @@ class Conversa:
         self.negado = False
         self.nivel = "NORMAL"
         self.aplicado = NIVEIS["NORMAL"]
+        self.cliente = None           # live SDK client, for the `ajuste` tool
         self.esforco_fixo = None      # chosen by voice; lasts until the end of the conversation
         self.modelo_fixo = None
         self.locais = []              # answers given without Claude, not yet reported to it
@@ -1244,6 +1280,40 @@ class Conversa:
             return "Esforço automático."
         return f"Esforço {ESFORCOS[esforco]}."
 
+    async def definir_ajuste(self, modelo, esforco):
+        """Called by the `ajuste` tool: sets model and/or effort now. Returns what changed."""
+        partes = []
+        if modelo == "current" or esforco == "current":
+            atual = self.aplicado
+            return (f"Modelo {MODELOS[self.modelo_fixo or atual[0]]}, esforço "
+                    f"{ESFORCOS[self.esforco_fixo or atual[1]]}.")
+        if modelo:
+            self.modelo_fixo = None if modelo == "auto" else modelo
+            partes.append("Modelo automático" if modelo == "auto"
+                          else f"Modelo {MODELOS[modelo]}")
+        if esforco:
+            self.esforco_fixo = None if esforco == "auto" else esforco
+            partes.append("Esforço automático" if esforco == "auto"
+                          else f"Esforço {ESFORCOS[esforco]}")
+        novo_modelo = self.modelo_fixo or self.aplicado[0]
+        novo_esforco = self.esforco_fixo or self.aplicado[1]
+        if self.cliente is not None and (novo_modelo, novo_esforco) != self.aplicado:
+            await self.aplicar(self.cliente, novo_modelo, novo_esforco)
+        return ", ".join(partes) + ". Vale já e continua até o fim da conversa."
+
+    async def aplicar(self, cliente, modelo, esforco):
+        try:
+            await cliente.set_model(modelo)
+            # The SDK does not expose the effort switch; uses the CLI control command.
+            await cliente._query._send_control_request(
+                {"subtype": "apply_flag_settings", "settings": {"effortLevel": esforco}})
+            self.aplicado = (modelo, esforco)
+            ajustes = await cliente._query._send_control_request({"subtype": "get_settings"})
+            logging.info("Em uso: %s", {k: ajustes.get("applied", {}).get(k)
+                                        for k in ("model", "effort")})
+        except Exception as erro:
+            logging.warning("Não troquei modelo ou esforço: %r", erro)
+
     async def ajustar(self, cliente, texto):
         """Switches model and effort as requested."""
         nivel = escolher_nivel(texto, self.nivel)
@@ -1264,17 +1334,7 @@ class Conversa:
                trocou=(modelo, esforco) != self.aplicado)
         if (modelo, esforco) == self.aplicado:
             return
-        try:
-            await cliente.set_model(modelo)
-            # The SDK does not expose the effort switch; uses the CLI control command.
-            await cliente._query._send_control_request(
-                {"subtype": "apply_flag_settings", "settings": {"effortLevel": esforco}})
-            self.aplicado = (modelo, esforco)
-            ajustes = await cliente._query._send_control_request({"subtype": "get_settings"})
-            logging.info("Em uso: %s", {k: ajustes.get("applied", {}).get(k)
-                                        for k in ("model", "effort")})
-        except Exception as erro:
-            logging.warning("Não troquei modelo ou esforço: %r", erro)
+        await self.aplicar(cliente, modelo, esforco)
 
     def abrir_janela(self, pergunta=False):
         """She just spoke: for a few seconds the answer needs no name."""
@@ -1369,6 +1429,10 @@ class Conversa:
             # Reading is free; sending repeats the recipient and text and waits for "confirmo".
             motivo = "mensagem" if dados.get("acao") == "enviar" else None
             acao_falada = descrever_envio(ferramenta, dados) if motivo else None
+        elif ferramenta == "mcp__home__home":
+            # Reading is free; sensitive devices (locks, alarms, gates) wait for "confirmo".
+            motivo = home_assistant.motivo(dados)
+            acao_falada = home_assistant.descrever(dados) if motivo else None
         elif ferramenta == "mcp__email__gmail":
             motivo = "email" if dados.get("action") in SENDING_ACTIONS else None
             if motivo:
@@ -1459,6 +1523,8 @@ class Conversa:
         mensagens = self.mensagens.servidor()
         if mensagens:
             extras["mensagens"] = mensagens
+        if home_assistant.configurado():
+            extras["home"] = home_assistant.servidor()
         email_server = self.email.server()
         if email_server:
             extras["email"] = email_server
@@ -1476,6 +1542,7 @@ class Conversa:
             strict_mcp_config=True,
             mcp_servers={"nav": self.navegador.servidor(), "ps": self.terminal.servidor(),
                          "steam": steam.servidor(), "web": web.servidor(),
+                         "ajuste": model_settings.servidor(self),
                          "celular": self.celular.servidor(), **extras},
             # Loads the tools at once: avoids an extra round trip before using them.
             env={"ENABLE_TOOL_SEARCH": "false",
@@ -1530,6 +1597,7 @@ class Conversa:
         parou = self.interruptor.disparou
         parou.clear()
         self.negado = False
+        self.cliente = cliente
         await self.ajustar(cliente, pergunta)
         marcar("enviado")
         await cliente.query(self.passar_fio() + com_data(pergunta, self.nota_de_voz(pergunta))

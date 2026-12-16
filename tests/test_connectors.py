@@ -45,8 +45,8 @@ async def principal():
     opcoes = conversa.opcoes()
     # "mensagens" and "email" only exist if the service is connected on this PC, and
     # "stremio" if its helper folder exists.
-    assert {"nav", "ps", "steam", "web", "celular", "teste", "remoto"} == (
-        set(opcoes.mcp_servers) - {"mensagens", "email", "stremio"})
+    assert {"nav", "ps", "steam", "web", "celular", "ajuste", "teste", "remoto"} == (
+        set(opcoes.mcp_servers) - {"mensagens", "email", "stremio", "home"})
     # A connector with "confirmar" asks before any use; without confirmation, it denies.
     ditas = []
     conversa.voz = type("Voz", (), {"falar": lambda s, t: ditas.append(t),

@@ -22,6 +22,7 @@ sys.path.insert(0, str(PASTA))
 import config  # noqa: E402
 import connectors  # noqa: E402
 import gmail  # noqa: E402
+import home_assistant  # noqa: E402
 import password  # noqa: E402
 from messengers import ErroConector, Navegador, criar_mensageiros, pasta_dados  # noqa: E402
 from messengers.lock import TravaPerfil  # noqa: E402
@@ -55,6 +56,8 @@ def _estado_gmail():
 def mensagem_amigavel(erro):
     texto = str(erro)
     baixo = texto.lower()
+    if isinstance(erro, home_assistant.ErroHA):
+        return texto
     if isinstance(erro, (gmail.GmailError, ErroConector)):
         if "não está conectado" in baixo:
             return "Este serviço ainda não está conectado. Clique em Conectar primeiro."
@@ -255,6 +258,56 @@ def cmd_phone_qr():
     return asyncio.run(phone.pair_by_qr(lambda rows: print("@" + ",".join(rows), flush=True)))
 
 
+# --- Home Assistant ----------------------------------------------------------------------------
+def cmd_ha_status():
+    """Connected? Never fails when HA is off: the panel shows the saved list anyway."""
+    if not home_assistant.configurado():
+        return {"conectado": False, "url": "", "dispositivos": 0, "liberados": 0}
+    lista = home_assistant.listar({})
+    r = {"conectado": True, "url": home_assistant._ler().get("url", ""),
+         "dispositivos": len(lista), "liberados": sum(d["enabled"] for d in lista)}
+    try:
+        url, token = home_assistant._credenciais()
+        r.update(home_assistant.verificar(url, token), online=True)
+    except home_assistant.ErroHA as erro:
+        r.update(online=False, aviso=str(erro))
+    return r
+
+
+def cmd_ha_salvar(dados):
+    return {"info": home_assistant.salvar_conexao(dados.get("url"), dados.get("token"))}
+
+
+def cmd_ha_procurar():
+    return {"achados": home_assistant.procurar()}
+
+
+def cmd_ha_sincronizar():
+    return {"dispositivos": home_assistant.sincronizar()}
+
+
+def cmd_ha_dispositivos():
+    return {"dispositivos": home_assistant.listar()}
+
+
+def cmd_ha_gravar(dados):
+    home_assistant.gravar_dispositivos(dados.get("dispositivos"))
+    return {"dispositivos": home_assistant.listar()}
+
+
+def cmd_ha_chamar(entidade, servico):
+    """Panel button: the user is clicking, so no spoken confirmation; the C# window asks first
+    for sensitive devices."""
+    if entidade not in home_assistant._ler().get("devices", {}):
+        raise home_assistant.ErroHA("Dispositivo desconhecido. Sincronize de novo.")
+    return {"estado": home_assistant.executar_um(entidade, servico)}
+
+
+def cmd_ha_desconectar():
+    home_assistant.desconectar()
+    return {}
+
+
 # --- permissions ------------------------------------------------------------------------------
 def cmd_permissoes_ler():
     import permissions
@@ -307,21 +360,9 @@ def cmd_call_revoke():
 
 
 def cmd_stremio_status(brief=False):
-    """Status of Stremio and the phone page, and the QR code (it holds the access code,
-    so only the Stremio window asks for it; the link itself is never returned)."""
+    """Status of Stremio (no secrets). "brief" is kept for older panels."""
     import stremio
-    estado = stremio.situacao()
-    if brief or not estado["installed"]:  # main panel: status only, no QR code
-        return estado
-    raiz = stremio.pasta(criar=True)
-    try:
-        import segno
-        link = stremio.link_do_celular(raiz)
-        estado["qr"] = ["".join("1" if ponto else "0" for ponto in linha)
-                        for linha in segno.make(link, error="l").matrix]
-    except (OSError, ValueError, KeyError):
-        estado["qr"] = []
-    return estado
+    return stremio.situacao()
 
 
 def _stremio_instalado():
@@ -336,9 +377,90 @@ def cmd_stremio_open():
     return {"message": stremio.abrir_stremio(_stremio_instalado())}
 
 
-def cmd_stremio_phone():
+# ---------- devices to cast to (devices.py, hub in call_server.py) ----------
+
+def _devices_answer(dados):
+    import call_server
+    import devices
+    hub = call_server.server_status()
+    celulares = ((call_server.cast_request("receivers") or {}).get("online") or []) if hub else []
+    online = devices.check_online(dados, celulares)
+    devices.save(dados)
+    return {"devices": devices.listing(dados, online), "hub": hub is not None,
+            "hub_lan": bool(hub and hub.get("lan")),
+            "protected": bool(hub) and call_server.media_firewall_ready()}
+
+
+def cmd_devices_list():
+    import devices
+    return _devices_answer(devices.load())
+
+
+def cmd_devices_scan():
+    import devices
     import stremio
-    return {"message": stremio.ligar_servidor_celular(_stremio_instalado())}
+    dados = devices.load()
+    try:
+        ip = stremio.ip_da_rede_local()
+    except Exception:
+        ip = None
+    achados = devices.search(ip)
+    devices.merge(dados, achados)
+    resposta = _devices_answer(dados)
+    resposta["found"] = len(achados)
+    import cast
+    resposta["chromecast_search"] = cast.tem_chromecast()
+    return resposta
+
+
+def cmd_devices_rename(entrada):
+    import devices
+    dados = devices.load()
+    try:
+        devices.rename(dados, str(entrada.get("id", "")), str(entrada.get("name", "")))
+    except (KeyError, ValueError) as erro:
+        raise ErroConector(str(erro).strip("'\""))
+    devices.save(dados)
+    return {}
+
+
+def cmd_devices_remove(device_id):
+    import call_server
+    import devices
+    dados = devices.load()
+    if not devices.remove(dados, device_id):
+        raise ErroConector("Esse aparelho já não estava na lista.")
+    devices.save(dados)
+    call_server.cast_request("drop", {"id": device_id})     # closes its page, if open
+    return {}
+
+
+def cmd_devices_pair():
+    """Pairing a phone: the QR code (it holds the hub's key, so only this window asks for
+    it), the short address to type and a 6-digit code valid for 10 minutes."""
+    import call_server
+    import segno
+    status = call_server.server_status()
+    if not status or not status.get("lan"):
+        ligado = call_server.turn_on()
+        if not ligado["on"]:
+            raise ErroConector(ligado["problem"] or "O ponto de entrada não ligou.")
+        status = call_server.server_status()
+    if not status or not status.get("lan"):
+        raise ErroConector("O ponto de entrada ligou, mas a rede de casa não abriu. "
+                           "Confira em Criar outro ponto de entrada.")
+    base = f"https://{status['lan'][0]}:{call_server.LAN_PORT}/watch"
+    codigo = call_server.cast_request("pair-code", {}) or {}
+    if not codigo.get("code") and call_server.restart_server():   # a hub from an older version
+        codigo = call_server.cast_request("pair-code", {}) or {}
+        status = call_server.server_status() or status
+    if not codigo.get("code"):
+        raise ErroConector("Não consegui criar o código. Desligue e ligue o ponto de entrada.")
+    link = f"{base}#{call_server.load_token()}"
+    return {"short": base, "code": codigo["code"], "minutes": call_server.cast_hub_code_minutes(),
+            "qr": ["".join("1" if ponto else "0" for ponto in linha)
+                   for linha in segno.make(link, error="l").matrix],
+            "fingerprint": call_server.fingerprint()[:29]}
 
 
 def cmd_stremio_install(etapa, arquivo=""):
@@ -381,7 +503,8 @@ def cmd_stremio_addons():
 
 
 COM_ENTRADA = ("gmail-salvar", "senha-definir", "conectores-adicionar", "config-gravar",
-               "permissoes-gravar", "permissoes-proprias", "phone-pair")
+               "permissoes-gravar", "permissoes-proprias", "phone-pair", "devices-rename",
+               "ha-salvar", "ha-gravar")
 
 
 def main():
@@ -438,8 +561,16 @@ def main():
             r = cmd_stremio_status(argumentos[1:] == ["brief"])
         elif comando == "stremio-open":
             r = cmd_stremio_open()
-        elif comando == "stremio-phone":
-            r = cmd_stremio_phone()
+        elif comando in ("devices-list", "stremio-phone"):   # old name, older panels
+            r = cmd_devices_list()
+        elif comando == "devices-scan":
+            r = cmd_devices_scan()
+        elif comando == "devices-rename":
+            r = cmd_devices_rename(entrada)
+        elif comando == "devices-remove":
+            r = cmd_devices_remove(argumentos[1])
+        elif comando == "devices-pair":
+            r = cmd_devices_pair()
         elif comando == "stremio-install":
             r = cmd_stremio_install(*argumentos[1:3])
         elif comando == "stremio-account":
@@ -448,6 +579,22 @@ def main():
             r = cmd_stremio_login()
         elif comando == "stremio-addons":
             r = cmd_stremio_addons()
+        elif comando == "ha-status":
+            r = cmd_ha_status()
+        elif comando == "ha-salvar":
+            r = cmd_ha_salvar(entrada)
+        elif comando == "ha-procurar":
+            r = cmd_ha_procurar()
+        elif comando == "ha-sincronizar":
+            r = cmd_ha_sincronizar()
+        elif comando == "ha-dispositivos":
+            r = cmd_ha_dispositivos()
+        elif comando == "ha-gravar":
+            r = cmd_ha_gravar(entrada)
+        elif comando == "ha-chamar":
+            r = cmd_ha_chamar(argumentos[1], argumentos[2])
+        elif comando == "ha-desconectar":
+            r = cmd_ha_desconectar()
         elif comando == "permissoes-ler":
             r = cmd_permissoes_ler()
         elif comando == "permissoes-proprias":
@@ -458,7 +605,7 @@ def main():
             raise ErroConector(f"Comando desconhecido: {comando}")
         saida = {"ok": True, **r}
     except Exception as erro:
-        if not isinstance(erro, (ErroConector, gmail.GmailError)):
+        if not isinstance(erro, (ErroConector, gmail.GmailError, home_assistant.ErroHA)):
             logging.exception("Falha em %s", comando)
         saida = {"erro": mensagem_amigavel(erro)}
     sys.stdout.buffer.write((json.dumps(saida, ensure_ascii=False) + "\n").encode("utf-8"))
