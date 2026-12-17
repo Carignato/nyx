@@ -37,9 +37,11 @@ from gmail import SENDING_ACTIONS, Gmail
 import connectors
 import config
 import english
+import game_intro
 import game_mode
 import password
 import model_settings
+import screen
 import home_assistant
 import steam
 from stremio import Stremio
@@ -268,9 +270,9 @@ PEDE_SITUACAO = re.compile(
     r"travou|travado|ja (terminou|acabou|fez|foi|conseguiu)|terminou|falta muito|vai demorar|"
     r"(esta|ta) ai|(esta|ta) me ouvindo|como (esta|ta) indo|status|em que pe)\b")
 PEDE_MODO_JOGO = re.compile(
-    rf"((ok|ei|{config.alternativas(config.NOMES)}|por favor|agora) )*"
+    rf"((ok|ei|oi|ola|nao|eu|falei|disse|pedi|quero|{config.alternativas(config.NOMES)}|por favor|agora) )*"
     r"((ativ\w*|lig\w*|entr\w*|inici\w*|coloc\w*|coloqu\w*|bot[ae]\w*) )?"
-    r"((o|no|em) )?modo (de )?(jogo|jogos|game|gamer)"
+    r"((o|no|em) )?(modo|moto|matus) (de )?(jogo|jogos|game|gamer|yogo|iogo)"
     rf"( (ai|agora|por favor|{config.alternativas(config.NOMES)}))*")
 # Pause: stops listening to the microphone until "Retomar a escuta" on the face's menu.
 PEDE_PAUSA = re.compile(r"\bmodo (de )?pausa\b|\bpaus\w* (a )?escuta\b|\bpaus\w* o microfone\b"
@@ -990,6 +992,7 @@ def atividade_de(ferramenta, dados):
                  "mcp__ajuste__ajuste": "ajustando o modelo",
                  "mcp__stremio__stremio": "procurando no Stremio",
                  "mcp__home__home": "mexendo na casa",
+                 "mcp__screen__screen": "olhando a tela",
                  }.get(ferramenta, "usando uma ferramenta")
     return frase[:120].rstrip(". ")
 
@@ -1523,6 +1526,8 @@ class Conversa:
         mensagens = self.mensagens.servidor()
         if mensagens:
             extras["mensagens"] = mensagens
+        if screen.available():
+            extras["screen"] = screen.Screen().servidor()
         if home_assistant.configurado():
             extras["home"] = home_assistant.servidor()
         email_server = self.email.server()
@@ -1550,6 +1555,7 @@ class Conversa:
                  "BASH_MAX_OUTPUT_LENGTH": "6000",
                  "MAX_MCP_OUTPUT_TOKENS": "3000"},
             permission_mode="default",
+            max_buffer_size=8 * 1024 * 1024,    # screenshots from the screen tool pass 1 MB
             disallowed_tools=["AskUserQuestion"],
             include_partial_messages=True,
             hooks={"PreToolUse": [HookMatcher(hooks=[self.autorizar], timeout=180,
@@ -1569,6 +1575,21 @@ class Conversa:
                 self.voz.calar()
             await asyncio.wait([fim], timeout=0.05)
         self.interruptor.desligar()
+
+    async def game_mode_intro(self):
+        """Song plus announcement; "pare" cuts it. False if it could not play."""
+        stop = self.interruptor.disparou
+        stop.clear()
+        await self.voz.terminar()
+        self.interruptor.ligar()
+        try:
+            await game_intro.play(stop.is_set)
+            return True
+        except Exception:
+            logging.exception("Game mode intro failed")
+            return False
+        finally:
+            self.interruptor.desligar()
 
     async def _vigiar(self, cliente):
         while not self.interruptor.disparou.is_set():
@@ -2069,7 +2090,18 @@ class Conversa:
                     break
                 if pede_modo_jogo(texto):
                     state.definir("trabalhando", "jogo")     # gamepad on the face
-                    local = await asyncio.to_thread(game_mode.ativar)
+                    closing = asyncio.create_task(asyncio.to_thread(game_mode.ativar))
+                    # The song only plays on this PC: not in calls from the phone or in the text chat.
+                    if Path(sys.argv[0]).name == "conversation.py" and game_intro.available():
+                        intro = await self.game_mode_intro()
+                        local = await closing
+                        if intro:
+                            self.locais.append(local)
+                            ultima_fala = time.time()
+                            self.abrir_janela(False)
+                            continue
+                    else:
+                        local = await closing
                 else:
                     local = self.ajuste_de_atencao(texto) or self.resposta_sem_claude(texto)
                 if local:

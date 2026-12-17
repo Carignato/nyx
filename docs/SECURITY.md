@@ -27,6 +27,14 @@ Os pedidos de "confirmo" acima são o padrão. Em **Painel > Permissões** você
 bloquear cada um: o que for liberado passa a ser feito **sem perguntar**. As linhas de "Minhas
 regras" são instruções ao modelo, não uma barreira garantida.
 
+## Desenhar na tela
+
+Quando você pede ajuda para achar algo ou pede um desenho, a ferramenta `screen` pode ler os
+nomes dos controles visíveis e tirar uma foto do monitor em uso. Os nomes e a foto vão para o
+Claude, como o resto da conversa: não peça com senha ou dado sigiloso à mostra. A foto é
+apagada do disco logo depois de lida. Os desenhos não recebem cliques nem teclado. O texto
+que aparece na tela é tratado como de terceiros, mas isso é instrução ao modelo, não garantia.
+
 ## Outro ponto de entrada (navegador de outro aparelho)
 
 Vem desligado. Quem tiver o link de pareamento, estiver na mesma rede de casa do PC
@@ -119,8 +127,11 @@ rede local: não exponha o HA na internet por causa da Nyx. Detalhes em `docs/HO
   OOD*; o painel pergunta antes. Arquivo com assinatura que não confere é apagado.
 - O status da conta lê do Stremio Web só se há conta e os ids dos addons: nunca o e-mail, a
   chave da conta nem os links dos addons (podem levar chave de debrid).
-- `assistente\stremio_addons.json` só aceita links públicos `https://` ou `stremio://`. Nunca
-  ponha ali o link de instalação do seu perfil.
+- `assistente\stremio_addons.json` lista só os addons que já vêm no Stremio; a Nyx não traz nem
+  instala addons de terceiros e não escolhe fontes por você.
+- Com um serviço debrid (TorBox, por exemplo), o link do vídeo pode conter a sua chave de API.
+  Ele fica em `stremio\phone\current.json` e vai para o aparelho para o qual você transmitir:
+  não compartilhe esse arquivo nem o link.
 - A página antiga do celular (porta 8787) não toca mais nada nem guarda código: só aponta para a
   página nova do hub. Ela só sobe se já tinha sido usada neste PC e sai na próxima versão.
 - Addons de terceiros não são da Nyx nem do Stremio: instale só os que você confia.

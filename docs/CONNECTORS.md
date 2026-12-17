@@ -132,16 +132,57 @@ instalado no PC (`%LOCALAPPDATA%\Programs\Stremio\stremio-runtime.exe`).
    permissão para acessar outros apps do aparelho, permita: é o servidor de vídeo do Stremio
    (porta 11470). O painel mostra só "conta conectada" ou "sem conta": não lê o e-mail nem a
    chave da conta.
-3. **Addons recomendados:** os que já vêm no Stremio (Cinemeta, YouTube, WatchHub, Public Domain
-   Movies, OpenSubtitles v3, Local Files) aparecem só como lista. Os outros têm o botão
-   **Instalar**, que abre a página pública oficial do addon (Torrentio:
-   `https://torrentio.strem.fun/configure`; FrostStream: `https://froststream.cc/`, que pede conta
-   no site). Depois de entrar na conta, os instalados aparecem como "instalado". A lista fica em
-   `assistente\stremio_addons.json` (fácil de editar: `id`, `name`, `builtin`, `link`,
-   `manifest`, `note`). Só vale link público `https://` ou `stremio://`; nunca ponha ali o link
-   de instalação do seu perfil, que pode levar chave de debrid.
-4. Para ver em uma TV ou no celular, aba **Transmitir** > **Dispositivos e como conectar** (veja
+3. **Addons recomendados:** a Nyx foi testada com o Torrentio
+   (`https://torrentio.strem.fun/configure`) e o FrostStream (`https://froststream.cc/`, que pede
+   conta no site). A Nyx não traz nem instala addons de terceiros: se quiser, adicione no próprio
+   Stremio. O painel lista só os que já vêm no Stremio (Cinemeta, YouTube, WatchHub, Public
+   Domain Movies, OpenSubtitles v3, Local Files), em `assistente\stremio_addons.json`.
+4. Opcional: **Recomendado: TorBox** mostra o passo a passo do serviço debrid (veja "TorBox
+   (opcional)" abaixo).
+5. Para ver em uma TV ou no celular, aba **Transmitir** > **Dispositivos e como conectar** (veja
    "Transmitir para TV e celular" abaixo).
+
+### TorBox (opcional)
+
+A Nyx funciona sem ele. O [TorBox](https://torbox.app/) é um serviço de terceiros, sem vínculo
+com a Nyx. Os links desta seção não têm código de indicação.
+
+**Por que recomendamos**
+
+- O que já está no cache do TorBox começa mais rápido e trava menos (a sua internet continua
+  contando).
+- Nas fontes entregues pelo TorBox, o PC baixa por HTTPS dos servidores dele: quem participa da
+  rede torrent é o TorBox e o seu IP não aparece lá. O TorBox vê e registra o seu IP
+  ([política de privacidade](https://torbox.app/privacy)). Fontes sem TorBox (outros addons ou um
+  Torrentio sem chave) continuam sendo torrent, se você escolher uma delas.
+
+**Como funciona:** é um serviço "debrid". Ele baixa o torrent nos próprios servidores, guarda em
+cache e entrega ao Stremio um link comum. O que não está no cache precisa ser baixado por ele
+antes de tocar. O plano grátis tem limites (10 downloads por mês, um por vez, um a cada 24 horas,
+até 10 GB) e, segundo a [página de planos](https://torbox.app/pricing), não libera API nem apps
+de terceiros: **para o Stremio é preciso um plano pago** (o menor, Essential, era de US$ 3 por mês
+em 16/12/2026; confira o preço atual na página).
+
+**Como instalar**
+
+1. Crie a conta em [torbox.app](https://torbox.app/) e assine um plano pago.
+2. Nas configurações (Settings) do site, copie a sua chave de API.
+3. No navegador, abra
+   [torrentio.strem.fun/configure](https://torrentio.strem.fun/configure). Em **Debrid
+   Provider** escolha **TorBox**, cole a chave em **API Key** e clique em **Install**. Instale na
+   mesma conta do Stremio que a Nyx usa.
+4. Se já havia um Torrentio sem chave, remova-o em Addons no Stremio, para não sobrarem fontes de
+   torrent.
+5. Peça um filme à Nyx e depois "quais fontes tem?": as do TorBox aparecem como link direto.
+
+O addon do próprio TorBox para o Stremio foi desligado em 20/05/2026
+([changelog, v8.4.4](https://api-docs.torbox.app/docs/changelog)): guias antigos que o usam não
+funcionam mais.
+
+**Cuidados:** a chave de API dá acesso à sua conta. Não dite para a Nyx, não publique e não
+mostre o link de instalação, que a contém; se vazar, gere outra no site e reinstale o addon. O
+serviço é de terceiros (preços e regras podem mudar) e você é responsável por usar apenas
+conteúdo que tem direito de acessar.
 
 ### Pasta de trabalho
 
@@ -167,17 +208,15 @@ instalado no PC (`%LOCALAPPDATA%\Programs\Stremio\stremio-runtime.exe`).
 - Controla o app do Stremio no PC pela porta de depuração 9336 (preferido, quando configurada)
   ou o Stremio Web no Edge pela 9335, com o perfil da pasta de trabalho. Nunca fecha nenhum
   dos dois.
-- "Quero assistir X" já é a ordem de tocar. Com título, áudio (dublado ou original), legenda
-  e, em série, temporada e episódio, a ação `assistir` faz tudo sem perguntar: busca pelo nome
-  em inglês, abre o título, lê as fontes direto dos links da página (seeds, tamanho, codec,
-  áudio PT pelas bandeiras ou por "DUAL"), toca a melhor, põe a legenda e deixa pronto para
-  transmitir.
-  Se faltar algo, a Nyx faz uma pergunta curta só com o que falta. "Veja se tem X" só informa.
-- **Sem detalhes técnicos na fala:** ao buscar e tocar a Nyx não fala qualidade, codec, tamanho,
-  seeds nem addon. A resposta de `assistir` e `tocar` vem em duas partes: `PARA FALAR:` (frase
-  curta, como "Pronto, tocando Jogos Vorazes, com legenda em português.") e `SÓ SE PEDIREM:`
-  (fonte, addon, falhas), usada só quando o usuário pergunta "qual fonte?" ou "que qualidade?".
-  "Veja se tem X" responde só "Tem sim, quer que eu coloque?".
+- "Quero assistir X" abre o título: a ação `assistir` busca pelo nome em inglês, abre a página,
+  lê as fontes dos links (seeds, tamanho, codec, áudio PT pelas bandeiras ou por "DUAL") e mostra
+  a janela. **A Nyx não escolhe nem ordena fontes:** você clica na que quiser ou diz o número
+  (ação `tocar`, que põe a legenda pedida e deixa pronto para transmitir). Se faltar temporada ou
+  episódio, ela pergunta. "Veja se tem X" só informa.
+- **Sem detalhes técnicos na fala:** as respostas de `assistir` e `tocar` vêm em duas partes:
+  `PARA FALAR:` (frase curta, como "Abri Jogos Vorazes. Escolha a fonte na tela ou diga o
+  número.") e `SÓ SE PEDIREM:` (lista de fontes ou a fonte tocada), usada só quando você pede a
+  lista ou pergunta "que qualidade?". "Veja se tem X" responde só "Tem sim, quer que eu coloque?".
 - **Todos os addons instalados:** a lista vem do próprio Stremio (`profile.addons` no
   localStorage; a chave da conta não é lida, e as configurações dos addons ficam só na memória).
   As fontes juntam os links da página do título e a resposta do recurso `stream` de cada addon que
@@ -186,22 +225,20 @@ instalado no PC (`%LOCALAPPDATA%\Programs\Stremio\stremio-runtime.exe`).
   Stremio, que já reúne todos os catálogos com busca. Legendas: todos os addons de legenda
   instalados (OpenSubtitles v3 quando a lista não é conhecida). Addons do protocolo antigo, sem
   `manifest.json` no endereço, ficam de fora.
-- Filtro: áudio PT quando pedido; no navegador, sem x265 (o Edge não decodifica); torrents só com
-  seeds; links que abrem outro app ou site (Netflix, YouTube) ficam de fora. Ordem: primeiro
-  links diretos de debrid (começam na hora, sem seeds), depois torrents com seeds, por último os
-  outros links diretos (sem como medir a saúde). Dentro de cada grupo: abaixo de 15 GB, x264,
-  1080p, mais seeds. No PC só toca o que a página mostrou; o resto vale para o celular (ação
-  `celular`), que também aceita link direto (convertido em HLS pelo servidor 11470 quando o
-  navegador não toca o formato).
+- Sem filtro nem ordenação: as fontes vêm na ordem do Stremio (as 10 primeiras são descritas),
+  seguidas das que só os addons responderam, que valem só para o celular (ação `celular`). Link
+  direto também vale no celular (convertido em HLS pelo servidor 11470 quando o navegador não
+  toca o formato).
 - Quando é a Nyx que abre o Stremio Web, a janela nasce fora da tela e minimizada, sem roubar o
   foco: busca, fontes e escolha acontecem escondidas. Ela só aparece (maximizada e na frente) na
-  hora de tocar no PC. Para o celular nada aparece: o vídeo vai pelo hub. Um
+  hora de você escolher a fonte ou de tocar no PC. Para o celular nada aparece: o vídeo vai pelo hub. Um
   Stremio que você já deixou aberto e visível não é escondido. O Edge sobe sem freio de segundo
   plano (`--disable-background-timer-throttling` e afins).
 - Confere se tocou: o vídeo do player precisa andar em até 35 s. Erro de decodificação, 0 peers
-  em duas leituras seguidas ou tempo esgotado passam para a próxima fonte, até 3; então avisa.
+  em duas leituras seguidas ou tempo esgotado: a Nyx avisa e você escolhe outra fonte.
 - Tudo que toca no PC (por `assistir` ou `tocar`) vira o título atual (`phone\current.json`, ou
-  `celular\atual.json` na pasta antiga): é o que "transmitir" manda. O IP do PC na rede de casa é
+  `celular\atual.json` na pasta antiga): é o que "transmitir" manda. Se você clicou na fonte na tela, o
+  "transmitir" lê o que está no player antes de enviar. O IP do PC na rede de casa é
   detectado na hora (adaptador com rota padrão e menor métrica, ignorando Tailscale, Hyper-V, WSL
   e VPN; dá para fixar com a chave `phone_ip` em `stremio.json`).
 - **Painel do Nyx > Conectores > Stremio** (`--tela stremio`): aba **Stremio e addons**

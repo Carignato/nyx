@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Painel do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.9.2.0")]
+[assembly: AssemblyVersion("1.10.0.0")]
 
 static class PanelProgram
 {
@@ -123,10 +123,7 @@ class ControlPanel : Form
 
         // Left: small logo, the name and the menu. Each item shows one page on the right.
         var sidebar = new Panel { Bounds = new Rectangle(0, 0, 220, 560), BackColor = Theme.Panel };
-        var logo = new PictureBox { Bounds = new Rectangle(50, 18, 120, 120),
-                                    SizeMode = PictureBoxSizeMode.Zoom };
-        var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png");
-        if (resource != null) logo.Image = Image.FromStream(resource);
+        var logo = new AnimatedLogo { Bounds = new Rectangle(50, 18, 120, 120), BackColor = Theme.Panel };
         var title = Theme.Label(name, 20, 142, 180, 32, Theme.Text);
         title.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
         title.TextAlign = ContentAlignment.MiddleCenter;
@@ -562,5 +559,49 @@ class ControlPanel : Form
             image.Save(file, ImageFormat.Png);
         }
         Close();
+    }
+}
+
+// The eye in the sidebar: blinks, looks around and pulses while Nyx talks.
+class AnimatedLogo : Control
+{
+    readonly LeopardEye eye = new LeopardEye();
+    readonly Timer timer = new Timer { Interval = 40 };
+    readonly DateTime start = DateTime.Now;
+    readonly string state = System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Nyx\state.txt");
+    bool talking;
+    int ticks;
+    float voice;
+
+    public AnimatedLogo()
+    {
+        DoubleBuffered = true;
+        timer.Tick += delegate
+        {
+            if (ticks++ % 8 == 0)
+                try { talking = System.IO.File.ReadAllText(state).StartsWith("falando"); }
+                catch (System.IO.IOException) { talking = false; }
+                catch (UnauthorizedAccessException) { talking = false; }
+            Invalidate();
+        };
+        timer.Start();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        double t = (DateTime.Now - start).TotalSeconds;
+        float target = talking ? (float)Math.Abs(Math.Sin(t * 11) * Math.Sin(t * 4.7 + 1))
+                               : 0.1f + 0.1f * (float)Math.Sin(t * 1.6);
+        voice += (target - voice) * 0.5f;
+        double blink = t % 4.3;
+        float open = blink < 0.18 ? 1f - (float)Math.Sin(blink / 0.18 * Math.PI) : 1f;
+        LogoArt.Draw(e.Graphics, eye, Width, false, open, voice, (float)Math.Sin(t * 0.7) * 0.6f, t);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { timer.Dispose(); eye.Dispose(); }
+        base.Dispose(disposing);
     }
 }

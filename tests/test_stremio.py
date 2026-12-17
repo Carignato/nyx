@@ -62,14 +62,12 @@ def offline():
     confere("áudio PT pela bandeira", d["portugues"], True)
     confere("bandeira só inglesa", x["portugues"], False)
     confere("áudio PT pelo texto", m["portugues"], True)
-    boas, outras = stremio.filtrar(fontes, "dublado", navegador=True)
-    confere("dublado no navegador", [f["indice"] for f in boas], [0])
-    boas, _ = stremio.filtrar(fontes, "original", navegador=True)
-    confere("original no navegador tira x265 e sem seeds", [f["indice"] for f in boas], [2, 0])
-    boas, _ = stremio.filtrar(fontes, "original", navegador=False)
-    confere("no app x264 vem antes", [f["indice"] for f in boas][0], 2)
-    confere("tamanho em GB", (stremio._gigabytes("600 MB"), stremio._gigabytes("38.24 GB")),
-            (0.6, 38.24))
+    listada = stremio.lista_de_fontes(fontes)
+    confere("lista na ordem do Stremio, sem cortar",
+            [listada.find(f"{i}: ") for i in range(4)] == sorted(listada.find(f"{i}: ") for i in range(4))
+            and all(f"{i}: " in listada for i in range(4)), True)
+    confere("sem escolha automática", [n for n in ("filtrar", "TENTATIVAS", "DEBRID", "_grupo")
+                                       if hasattr(stremio, n)], [])
     redes = [{"alias": "Tailscale", "description": "Tailscale Tunnel", "ip": "100.103.1.2", "metric": 5},
              {"alias": "vEthernet (WSL)", "description": "Hyper-V Virtual Ethernet", "ip": "172.20.0.1", "metric": 5},
              {"alias": "Wi-Fi", "description": "Intel Wi-Fi", "ip": "192.168.0.20", "metric": 35},
@@ -164,18 +162,11 @@ def offline():
     confere("página + addons sem repetir", len(fontes), 5)
     confere("da página tem link para tocar no PC",
             [bool(f["href"]) for f in fontes][:2], [True, False])
-    boas, outras = stremio.filtrar(fontes, "qualquer", navegador=True)
-    confere("ordem: debrid, depois torrents com seeds",
-            [(f["addon"], f["direto"]) for f in boas],
-            [("Comet | RD", True), ("Torrentio", False), ("Torrentio", False)])
-    confere("externo e sem seeds ficam de fora", sorted(f["nome"][:12] for f in outras),
-            sorted([fontes[1]["nome"][:12], fontes[4]["nome"][:12]]))
-    confere("frase diz o addon", "addon Comet | RD" in stremio.frase_fonte(boas[0]), True)
-    direto_comum = dict(boas[0], debrid=False)
-    torrent = boas[1]
-    confere("link direto comum vai depois dos torrents",
-            [f["addon"] for f in stremio.filtrar([direto_comum, torrent], "qualquer")[0]],
-            ["Torrentio", "Comet | RD"])
+    confere("ordem: página e depois addons, sem reordenar", [f["indice"] for f in fontes],
+            [0, 1, 2, 3, 4])
+    confere("frase diz o addon", "addon Torrentio" in stremio.frase_fonte(fontes[0]), True)
+    boas = [next(f for f in fontes if f["direto"])]
+    torrent = next(f for f in fontes if f["infoHash"])
     confere("seeds em outro formato",
             stremio.resumir_fonte({"name": "X", "description": "Seeders: 12 | 1.4 GB"})["seeds"], 12)
     base = "http://192.168.0.5:11470"
@@ -195,6 +186,7 @@ def offline():
         def __init__(self, resultados):
             super().__init__()
             self._resultados, self.tentadas, self.sincronizado, self.legendas = resultados, [], [], []
+            self.mostradas = 0
 
         async def buscar(self, texto, forcar=False):
             self.consulta, self.resultados = texto, list(self._resultados)
@@ -203,6 +195,9 @@ def offline():
         async def abrir_titulo(self, video_id, tipo, temporada=None, episodio=None, forcar=False):
             self.video = (tipo, video_id, f"{video_id}:{temporada}:{episodio}")
             return "Aberto. Agora use fontes."
+
+        async def mostrar(self):
+            self.mostradas += 1
 
         async def _ler_fontes(self):
             return [dict(f, href="#/player/x") for f in fontes]
@@ -220,23 +215,21 @@ def offline():
             return {}
 
     f = Falsa([("Moon Knight", "series", "tt10234724"), ("Moon Knight Extra", "series", "tt9")])
-    saida = asyncio.run(f.assistir("Moon Knight", "series", 1, 1, "original", "en"))
-    confere("assistir toca direto", saida.startswith(
-        "PARA FALAR: Pronto, tocando Moon Knight, temporada 1, episódio 1, com legenda em inglês."),
-        True)
+    saida = asyncio.run(f.assistir("Moon Knight", "series", 1, 1, "en"))
+    confere("assistir abre e pede a escolha", saida.startswith(
+        "PARA FALAR: Abri Moon Knight, temporada 1, episódio 1. Escolha a fonte"), True)
+    confere("assistir não toca nada", (f.tentadas, f.mostradas, f.sincronizado), ([], 1, []))
     falar = saida.split("SÓ SE PEDIREM", 1)[0]
     confere("fala sem detalhes técnicos",
             [x for x in ("1080p", "seeds", "addon", "Torrentio", "x26", "GB") if x in falar], [])
     confere("detalhes só se pedirem", "SÓ SE PEDIREM" in saida and "seeds" in saida, True)
-    confere("tenta a próxima fonte", len(f.tentadas), 2)
-    confere("põe a legenda", f.legendas, ["en"])
-    confere("sincroniza o celular sem QR", [x[2] for x in f.sincronizado], [False])
-    f = Falsa([("Moon Knight", "series", "tt1"), ("Moon Knight", "series", "tt2")])
-    f._tocar_e_conferir = lambda fonte, segundos=35: _falha(f, fonte)
-    saida = asyncio.run(f.assistir("Moon Knight", "series", 1, 1, "qualquer", ""))
-    confere("desiste depois de 3", (len(f.tentadas), saida.startswith(
-        "PARA FALAR: Não consegui uma fonte que funcione agora para Moon Knight.")), (3, True))
-    confere("sem tocar, não sincroniza", f.sincronizado, [])
+    saida = asyncio.run(f.tocar("2"))
+    confere("falhou: não tenta outra", (f.tentadas, "Quer tentar outra?" in saida), ([2], True))
+    saida = asyncio.run(f.tocar("0"))
+    confere("toca a escolhida com a legenda", (f.tentadas, f.legendas,
+            saida.startswith("PARA FALAR: Pronto, tocando, com legenda em inglês.")),
+            ([2, 0], ["en"], True))
+    confere("sincroniza o celular sem QR", [x[0] for x in f.sincronizado], [0])
     f = Falsa([("Dune Part Two", "movie", "tt1"), ("Dune", "movie", "tt2")])
     saida = asyncio.run(f.assistir("Dun", "movie"))
     confere("parecidos: pergunta", saida.startswith("Achei títulos parecidos"), True)
@@ -385,9 +378,8 @@ def pastas():
     lista = stremio_setup.recomendados()
     nomes = [a["name"] for a in lista]
     confere("lista de addons", nomes, ["Cinemeta", "YouTube", "WatchHub", "Public Domain Movies",
-                                       "OpenSubtitles v3", "Local Files", "Torrentio", "FrostStream"])
-    confere("terceiros têm link https público", [a["link"].startswith("https://")
-                                                 for a in lista if not a["builtin"]], [True, True])
+                                       "OpenSubtitles v3", "Local Files"])
+    confere("nenhum addon de terceiro", [a["name"] for a in lista if not a["builtin"] or a["link"]], [])
     bruto = stremio_setup.LISTA.read_text(encoding="utf-8")
     confere("sem link pessoal na lista", [x for x in ("usr_", "realdebrid", "debrid=", "apikey",
                                                       "%7C", "|") if x in bruto.lower()], [])
@@ -451,11 +443,6 @@ def links():
     return bool(problemas) or not stremio_setup.link_confiavel(url)
 
 
-async def _falha(falsa, fonte):
-    falsa.tentadas.append(fonte["indice"])
-    return False, "erro ao decodificar"
-
-
 async def ao_vivo():
     s = stremio.Stremio()
     print(await s.status())
@@ -467,8 +454,7 @@ async def ao_vivo():
     try:
         print(await s.buscar("The Hunger Games"))
         print(await s.abrir_titulo("tt1392170", "movie"))
-        print(await s.listar_fontes("dublado", "pt"))
-        print(await s.listar_fontes("original", ""))
+        print(await s.listar_fontes("pt"))
     finally:
         rota = antes.split("#", 1)[1] if "#" in antes else "/"
         await pagina.evaluate("h => { location.hash = h; }", rota)

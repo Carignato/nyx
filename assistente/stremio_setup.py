@@ -1,4 +1,4 @@
-"""Getting Stremio ready for the Nyx: install the desktop app, sign in, recommended addons.
+"""Getting Stremio ready for the Nyx: install the desktop app, sign in, built-in addons.
 
 Used by the Stremio window of the panel (panel_api.py). Nothing here is bundled: the Stremio
 installer is downloaded from Stremio's own site, checked (host, Authenticode signature of
@@ -208,7 +208,7 @@ def entrar():
     return asyncio.run(_entrar())
 
 
-# ---------- recommended addons ----------
+# ---------- addon list ----------
 
 def recomendados(arquivo=LISTA):
     """The list of stremio_addons.json, with only safe public links (https:// or stremio://)."""

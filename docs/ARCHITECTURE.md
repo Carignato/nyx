@@ -93,6 +93,19 @@ a saudação toca; com ele pronto, um envio leva de 0,2 a 1,2 segundo.
 Os seletores das páginas ficam no topo de `messengers/<serviço>.py`. Os sites mudam o HTML
 sem aviso; quando uma ação falhar, esse é o lugar de ajustar.
 
+## Desenhar na tela
+
+`screen.py` (ferramenta `screen`) usa `Nyx-Draw.exe` (`installer/Draw.cs`): janela
+transparente que deixa o clique passar, por cima de tudo. Para achar um botão ou menu, procura
+pelo nome com a UI Automation do Windows; para ícones e jogos, o Claude olha uma foto do
+monitor. A marcação some em 20 s ou quando você clica no alvo. Jogos em tela cheia exclusiva
+podem cobrir o desenho.
+
+Nada aparece além do desenho: sem janela, barra de ferramentas, ícone na barra de tarefas, no
+Alt+Tab ou na bandeja. O programa não move o cursor, não recebe cliques e não tira o foco da
+janela em uso. Por isso a Nyx não usa o ppInk, que tem barra e ícone próprios, captura o mouse
+ao desenhar e não aceita coordenadas pela API.
+
 ## Casa inteligente
 
 `home_assistant.py` fala com a REST API do Home Assistant (endereço e token em

@@ -23,10 +23,10 @@ NUNCA_FECHAR = {
     "python", "pythonw", "claude", "windowsterminal", "powershell", "pwsh", "cmd", "conhost",
     # what the game uses
     "steam", "steamwebhelper", "gameoverlayui", "ds4windows", "nvidia overlay", "nvcontainer",
-    "speed",
+    "speed", "discord", "discordptb", "discordcanary",
 }
 SEGUNDO_PLANO = {
-    "chrome", "msedge", "discord", "bittorrent", "utorrent", "epicgameslauncher",
+    "chrome", "msedge", "bittorrent", "utorrent", "epicgameslauncher",
     "epicwebhelper", "eadesktop", "ealauncher", "riotclientservices", "riotclientux",
     "phoneexperiencehost", "crossdeviceservice", "onedrive", "ms-teams", "teams", "spotify",
 }
@@ -34,7 +34,7 @@ LANCADORES = {"epicgameslauncher", "epicwebhelper", "eadesktop", "ealauncher",
               "riotclientservices", "riotclientux"}
 PASTAS_DE_JOGO = ("\\steamapps\\common\\", "\\epic games\\", "\\riot games\\", "\\ea games\\")
 NOMES_FALADOS = {"chrome": "Chrome", "msedge": "Edge", "notepad": "Bloco de Notas",
-                 "discord": "Discord", "bittorrent": "BitTorrent",
+                 "bittorrent": "BitTorrent",
                  "applicationframehost": "um aplicativo do Windows"}
 
 user32 = ctypes.windll.user32

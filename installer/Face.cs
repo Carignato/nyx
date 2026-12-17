@@ -46,6 +46,7 @@ static class Programa
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--capturar" && i + 1 < args.Length) pasta = args[++i];
+            else if (args[i] == "--logo" && i + 1 < args.Length) { LogoArt.Export(args[++i]); return 0; }
             else if (args[i] == "--olhos" && i + 1 < args.Length) { Cena.CapturarOlhos(args[++i]); return 0; }
             else if (args[i] == "--pai" && i + 1 < args.Length) int.TryParse(args[++i], out pai);
             else if (args[i] == "--pos" && i + 1 < args.Length) pos = args[++i];
@@ -285,8 +286,8 @@ class Cena
             gc.ScaleTransform(f, f);
             Qualidade(gc);
             Cenario(gc);
-            if (naSelva > 0.5f) selva.Desenhar(gc, t, Tom(255)); else Onca(gc);
-            float troca = 1 - Math.Abs(2 * naSelva - 1);          // face <-> jungle: fade through dark
+            Olhar(gc, f);
+            float troca = 0;          // face <-> jungle: fade through dark
             if (troca > 0.01f)
                 using (var noite = new SolidBrush(Color.FromArgb((int)(255 * Math.Min(1f, troca * 1.15f)), Marinho)))
                     gc.FillRectangle(noite, 0, 0, L, A);
@@ -441,160 +442,26 @@ class Cena
         }
     }
 
-    // The leopard, floating, with a glow behind it and a shadow on the ground.
-    void Onca(Graphics g)
-    {
-        double cq = t - carinhoDesde;                                     // seconds since the last pat
-        bool carinho = cq < 1.8;
-        float flutua = (float)Math.Sin(t * (Dorme ? 0.9 : 1.5)) * (Dorme ? 1.6f : 2.6f);
-        float pulo = 0;
-        if (Estado == 1) pulo = (float)(Math.Abs(Math.Sin(tEstado * 9)) * 12 * Math.Exp(-tEstado * 2.2));
-        if (carinho && !Dorme) pulo += (float)(Math.Abs(Math.Sin(cq * 10)) * 7 * Math.Exp(-cq * 1.6));
-        if (Carregada) pulo += 3;
-        float tremor = Estado == 6 ? (float)Math.Sin(t * 40) * 2f : 0;
-        if (carinho && Dorme) tremor += (float)(Math.Sin(cq * 55) * 2.2 * Math.Exp(-cq * 3));
-        float respira = (float)Math.Sin(t * (Dorme ? 1.8 : 3.2)) * (Dorme ? 0.035f : 0.018f);
-        float cx = 80 + tremor, cy = 86 + flutua - pulo;
-        var tinta = Painel2;                                              // eyes, nose, mouth: Nyx navy
+    readonly LeopardEye olho = new LeopardEye();
 
-        using (var caminho = new GraphicsPath())                          // glow in the state's tint
-        {
-            caminho.AddEllipse(cx - 78, cy - 78, 156, 156);
-            using (var luz = new PathGradientBrush(caminho))
-            {
-                luz.CenterColor = Tom(96);
-                luz.SurroundColors = new[] { Tom(0) };
-                g.FillEllipse(luz, cx - 78, cy - 78, 156, 156);
-            }
-        }
-        float chao = 1f - (flutua + 4) / 14f;                             // the shadow shrinks as it floats up
-        using (var sombra = new SolidBrush(Color.FromArgb(80, 0, 0, 0)))
-            g.FillEllipse(sombra, 80 - 28 * chao, 138, 56 * chao, 7);
+    // The face: one leopard eye. It pulses with each syllable while Nyx talks.
+    void Olhar(Graphics g, float escala)
+    {
+        double cq = t - carinhoDesde;
+        bool carinho = cq < 1.8;
+        float cx = 77 + (Estado == 6 ? (float)Math.Sin(t * 40) * 2f : 0);
+        float cy = 90 + (float)Math.Sin(t * (Dorme ? 0.9 : 1.5)) * 1.2f - (Carregada ? 3 : 0);
+        float piscar = piscadaDesde >= 0 ? 1f - (float)Math.Sin((t - piscadaDesde) / 0.18 * Math.PI) : 1f;
+        float aberto = Carregada ? Math.Max(abertura, 0.95f) : abertura * piscar;
+        if (carinho && Dorme && cq < 1.3) aberto = Math.Max(aberto, 0.45f);   // peeks
+        if (carinho && !Dorme) aberto *= 0.7f;                                // pleased squint
+        float pulso = Math.Min(1f, voz * 1.15f);
+        if (Estado == 1) pulso = Math.Max(pulso, (float)Math.Exp(-tEstado * 2));
+        if (Estado == 2) pulso = Math.Max(pulso, 0.12f + 0.08f * (float)Math.Sin(t * 4));
 
         var guardado = g.Save();
-        float e = 0.8f * (1 + respira) * (1 + 0.045f * animo);
-        float giro = inclina + (carinho && !Dorme ? (float)(Math.Sin(cq * 9) * 5 * Math.Exp(-cq * 2)) : 0f);
-        g.TranslateTransform(cx, cy); g.RotateTransform(giro); g.ScaleTransform(e, e); g.TranslateTransform(-cx, -cy);
-
-        // Leopard head in low-poly style: flat triangular facets, lit from the top left.
-        var pontos = new System.Collections.Generic.Dictionary<string, PointF>();
-        string[] nomes = { "T", "TL", "TR", "L1", "R1", "L2", "R2", "L3", "R3", "L4", "R4", "B",
-                           "C", "EL", "ER", "M", "ML", "MR", "MB" };
-        float[] xy = { 0, -56, -24, -52, 24, -52, -50, -34, 50, -34, -60, -4, 60, -4, -52, 22, 52, 22,
-                       -30, 44, 30, 44, 0, 54, 0, -28, -26, -6, 26, -6, 0, 4, -20, 22, 20, 22, 0, 42 };
-        for (int i = 0; i < nomes.Length; i++) pontos[nomes[i]] = new PointF(cx + xy[2 * i], cy + xy[2 * i + 1]);
-        // Ears: sharp triangles with a navy inside.
-        for (int lado = -1; lado <= 1; lado += 2)
-        {
-            using (var pincel = new SolidBrush(lado < 0 ? Color.FromArgb(250, 160, 56) : Color.FromArgb(214, 106, 26)))
-                g.FillPolygon(pincel, Pts(cx, cy, lado, 52, -30, 50, -64, 20, -50));
-            using (var pincel = new SolidBrush(Color.FromArgb(44, 58, 94)))
-                g.FillPolygon(pincel, Pts(cx, cy, lado, 45, -40, 45, -56, 28, -49));
-        }
-        // Facets: three corners and the fill color.
-        object[] facetas =
-        {
-            "T TL C", Color.FromArgb(255, 180, 82), "T TR C", Color.FromArgb(240, 144, 42),
-            "TL L1 C", Color.FromArgb(248, 160, 56), "TR R1 C", Color.FromArgb(222, 114, 28),
-            "L1 EL C", Color.FromArgb(238, 140, 40), "R1 ER C", Color.FromArgb(208, 102, 24),
-            "C EL M", Color.FromArgb(252, 170, 66), "C ER M", Color.FromArgb(230, 128, 36),
-            "L1 L2 EL", Color.FromArgb(228, 126, 34), "R1 R2 ER", Color.FromArgb(198, 94, 22),
-            "L2 L3 EL", Color.FromArgb(240, 148, 48), "R2 R3 ER", Color.FromArgb(212, 106, 26),
-            "L3 ML EL", Color.FromArgb(216, 112, 30), "R3 MR ER", Color.FromArgb(190, 90, 22),
-            "L3 L4 ML", Color.FromArgb(202, 100, 26), "R3 R4 MR", Color.FromArgb(178, 82, 20),
-            "EL M ML", Color.FromArgb(250, 238, 218), "ER M MR", Color.FromArgb(226, 212, 192),
-            "M ML MR", Color.FromArgb(244, 232, 212), "ML MR MB", Color.FromArgb(236, 222, 200),
-            "L4 ML MB", Color.FromArgb(230, 214, 192), "L4 B MB", Color.FromArgb(214, 198, 178),
-            "R4 MR MB", Color.FromArgb(208, 192, 170), "R4 B MB", Color.FromArgb(196, 180, 160),
-        };
-        using (var aresta = new Pen(Color.FromArgb(55, 16, 22, 36), 0.9f) { LineJoin = LineJoin.Round })
-            for (int i = 0; i < facetas.Length; i += 2)
-            {
-                var cantos = ((string)facetas[i]).Split(' ');
-                var tri = new[] { pontos[cantos[0]], pontos[cantos[1]], pontos[cantos[2]] };
-                using (var pincel = new SolidBrush((Color)facetas[i + 1])) g.FillPolygon(pincel, tri);
-                g.DrawPolygon(aresta, tri);
-            }
-        var contorno = new[] { pontos["T"], pontos["TR"], pontos["R1"], pontos["R2"], pontos["R3"], pontos["R4"],
-                               pontos["B"], pontos["L4"], pontos["L3"], pontos["L2"], pontos["L1"], pontos["TL"] };
-        using (var lapis = new Pen(Color.FromArgb(150, 255, 214, 150), 1.6f) { LineJoin = LineJoin.Round })
-            g.DrawPolygon(lapis, contorno);
-        // Rosettes: small angular rings.
-        using (var lapis = new Pen(Color.FromArgb(215, 60, 28, 12), 2f) { LineJoin = LineJoin.Miter })
-        {
-            float[][] manchas =
-            {
-                new[] { -16f, -40f }, new[] { 0f, -46f }, new[] { 16f, -40f },
-                new[] { -48f, 4f }, new[] { -42f, 20f }, new[] { 48f, 4f }, new[] { 42f, 20f },
-            };
-            foreach (var m in manchas)
-                g.DrawPolygon(lapis, Pts(cx + m[0], cy + m[1], 1, 0, -4.6f, 4.2f, 0, 0, 4.6f, -4.2f, 0));
-        }
-        // Circuit traces on the forehead, in the state's tint.
-        using (var lapis = new Pen(Tom(190), 1.3f) { LineJoin = LineJoin.Round })
-        using (var no = new SolidBrush(Tom(230)))
-            for (int lado = -1; lado <= 1; lado += 2)
-            {
-                g.DrawLines(lapis, Pts(cx, cy, lado, 7, -55, 7, -48, 12, -43));
-                g.FillEllipse(no, cx + lado * 12 - 1.8f, cy - 43 - 1.8f, 3.6f, 3.6f);
-            }
-
-        // Eyes: amber iris and a slit pupil.
-        float piscar = 1f;
-        if (piscadaDesde >= 0) piscar = 1f - (float)Math.Sin((t - piscadaDesde) / 0.18 * Math.PI);
-        float aberto = Carregada ? Math.Max(abertura, 0.95f) : abertura * piscar;
-        for (int lado = -1; lado <= 1; lado += 2)
-        {
-            float ex = cx + lado * 23, ey = cy - 10;
-            float ox = olhaX * 4, oy = olhaY * 3;
-            float altura = 23 * aberto + (Estado == 1 ? 4 * (float)Math.Exp(-tEstado * 3) : 0) + (Carregada ? 4 : 0);
-            bool feliz = (carinho && !Dorme && Estado != 6) || Gole() > 0.6f;   // also while sipping coffee                // happy ^ ^ eyes while being petted
-            bool espia = carinho && Dorme && lado < 0 && cq < 1.3;        // asleep: one eye peeks open
-            if (Estado == 6)                                              // X eyes
-            {
-                using (var lapis = new Pen(tinta, 4.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                {
-                    g.DrawLine(lapis, ex - 7, ey - 7, ex + 7, ey + 7);
-                    g.DrawLine(lapis, ex - 7, ey + 7, ex + 7, ey - 7);
-                }
-            }
-            else if (feliz)
-            {
-                using (var lapis = new Pen(tinta, 4.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawArc(lapis, ex - 9, ey - 3, 18, 13, 200, 140);
-            }
-            else if (espia)
-            {
-                Olho(g, ex, ey, 11, tinta);
-            }
-            else if (aberto < 0.18f)                                      // closed: a little curve
-            {
-                using (var lapis = new Pen(tinta, 4.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawArc(lapis, ex - 10, ey - 6, 20, 12, 15, 150);
-            }
-            else
-            {
-                Olho(g, ex + ox, ey + oy, altura, tinta);
-            }
-            // Brow: a short navy stripe that changes the attitude.
-            float by = ey - Math.Max(altura, 8) / 2 - 7 - (Estado == 1 ? 4 : 0);
-            float interna = Estado == 4 ? 3f : (Estado == 6 ? -3f : 0f);
-            float externa = Estado == 4 ? -1.5f : (Estado == 6 ? 1.5f : -1f);
-            if (Estado == 3 && lado > 0) { by -= 3; }
-            if (!Dorme || espia)
-                using (var lapis = new Pen(Color.FromArgb(150, 70, 34, 16), 3f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawLine(lapis, ex - lado * 9, by + interna, ex + lado * 8, by + externa);
-        }
-
-        // Nose and mouth.
-        using (var pincel = new SolidBrush(tinta))
-        using (var lapis = new Pen(tinta, 3f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
-        {
-            var nariz = new[] { new PointF(cx - 8, cy + 9), new PointF(cx + 8, cy + 9), new PointF(cx, cy + 18) };
-            g.FillPolygon(pincel, nariz);
-            g.DrawPolygon(lapis, nariz);
-        }
-        Boca(g, cx, cy, tinta);
+        g.TranslateTransform(cx, cy); g.RotateTransform(inclina); g.ScaleTransform(0.94f, 0.94f); g.TranslateTransform(-cx, -cy);
+        olho.Draw(g, escala * 0.94f, cx, cy, Math.Max(0f, Math.Min(1f, aberto)), pulso, olhaX, olhaY, Tom(255), t);
         g.Restore(guardado);
     }
 
@@ -740,14 +607,6 @@ class Cena
     {
         float cx = 80, cy = 86;
         double cq = t - carinhoDesde;
-        if (cq < 1.8 && !Dorme)                                           // hearts rise after a pat
-            for (int i = 0; i < 4; i++)
-            {
-                double p = (cq - i * 0.12) / 1.3;
-                if (p < 0 || p > 1) continue;
-                float x = cx + (i - 1.5f) * 15 + (float)Math.Sin(p * 6 + i) * 4, y = cy - 36 - (float)p * 34;
-                Coracao(g, x, y, 4.2f + (i % 2) * 1.4f, Color.FromArgb((int)(255 * (1 - p * p)), 255, 126, 130));
-            }
         if (cq < 1.5 && Dorme)                                            // grumpy: "?"
             using (var fonte = new Font("Segoe UI", 15f, FontStyle.Bold, GraphicsUnit.Point))
             using (var pincel = new SolidBrush(Color.FromArgb((int)(255 * (1 - cq / 1.5)), Creme)))
@@ -784,46 +643,6 @@ class Cena
                             g.DrawString(i == 0 ? "z" : "Z", fonte, pincel, x, y);
                     }
                 break;
-            case 1:   // waking up: sips from a cup of coffee
-            {
-                float gole = Gole();
-                float x = 118 + (93 - 118) * gole, y = 132 + (113 - 132) * gole;
-                var guardado = g.Save();
-                g.TranslateTransform(x, y);
-                g.RotateTransform(-30 * gole);
-                using (var alca = new Pen(Color.FromArgb(214, 220, 234), 3.2f))
-                    g.DrawArc(alca, 7, -6, 10, 11, -90, 180);
-                var corpo = new[] { new PointF(-12, -11), new PointF(12, -11), new PointF(9, 11), new PointF(-9, 11) };
-                using (var claro = new SolidBrush(Creme))
-                    g.FillPolygon(claro, new[] { new PointF(-12, -11), new PointF(0, -11), new PointF(0, 11), new PointF(-9, 11) });
-                using (var sombra = new SolidBrush(Color.FromArgb(190, 198, 218)))
-                    g.FillPolygon(sombra, new[] { new PointF(0, -11), new PointF(12, -11), new PointF(9, 11), new PointF(0, 11) });
-                using (var faixa = new SolidBrush(Laranja))
-                    g.FillPolygon(faixa, new[] { new PointF(-11.3f, -3), new PointF(11.3f, -3), new PointF(10.7f, 2), new PointF(-10.7f, 2) });
-                using (var faixa = new SolidBrush(Color.FromArgb(70, 0, 0, 0)))
-                    g.FillPolygon(faixa, new[] { new PointF(0, -3), new PointF(11.3f, -3), new PointF(10.7f, 2), new PointF(0, 2) });
-                using (var cafe = new SolidBrush(Color.FromArgb(96, 56, 30)))
-                    g.FillEllipse(cafe, -12, -13.5f, 24, 5);
-                using (var borda = new Pen(Color.FromArgb(150, 16, 22, 36), 1.1f) { LineJoin = LineJoin.Round })
-                {
-                    g.DrawPolygon(borda, corpo);
-                    g.DrawEllipse(borda, -12, -13.5f, 24, 5);
-                }
-                g.Restore(guardado);
-                if (gole < 0.5f)                                          // steam rises while the cup rests
-                    using (var vapor = new Pen(Color.White, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                        for (int i = 0; i < 3; i++)
-                        {
-                            double p = (t * 0.55 + i / 3.0) % 1.0;
-                            vapor.Color = Color.FromArgb((int)(Math.Sin(p * Math.PI) * 190 * (1 - gole * 2)), Creme);
-                            var fio = new PointF[7];
-                            for (int k = 0; k < fio.Length; k++)
-                                fio[k] = new PointF(x - 6 + i * 6 + (float)Math.Sin(k * 0.9 + t * 3 + i) * 1.8f,
-                                                    y - 16 - (float)p * 14 - k * 1.6f);
-                            g.DrawLines(vapor, fio);
-                        }
-                break;
-            }
             case 3:
                 for (int i = 0; i < 3; i++)
                 {
@@ -1425,13 +1244,6 @@ class Janela : Form
         escrever.Click += delegate { AbrirChat(); };
         menu.Items.Add(escrever);
         menu.Items.Add(new ToolStripSeparator());
-        var olhos = new ToolStripMenuItem("Olhos");
-        for (int i = 1; i <= 6; i++)
-        {
-            int modelo = i;
-            olhos.DropDownItems.Add(i + " - " + Cena.NomesOlho[i], null, delegate { Cena.EstiloOlho = modelo; SalvarConfig(); });
-        }
-        menu.Items.Add(olhos);
         var tamanhos = new ToolStripMenuItem("Tamanho");
         string[] nomes = { "Pequeno", "Médio", "Grande" };
         float[] valores = { 0.75f, 1f, 1.4f };
@@ -1449,8 +1261,6 @@ class Janela : Form
             bool mudo = cena.Nome == "mudo";
             pausar.Text = mudo ? "Ligar o microfone" : pausada ? "Retomar a escuta" : "Pausar a escuta";
             pausar.Enabled = !demo && (pausada || mudo || cena.Nome == "dormindo");
-            for (int i = 0; i < olhos.DropDownItems.Count; i++)
-                ((ToolStripMenuItem)olhos.DropDownItems[i]).Checked = Cena.EstiloOlho == i + 1;
         };
         ContextMenuStrip = menu;
 

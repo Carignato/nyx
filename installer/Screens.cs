@@ -327,6 +327,7 @@ static class Telas
             case "call": return new CallForm(root);
             case "call-qr": return new CallQrForm(root);
             case "stremio": return new StremioForm(root);
+            case "torbox": return new TorBoxForm(root);
             case "stremio-phone": return new DevicesForm(root, true);
             case "home": return new HomeForm(root);
             case "devices": return new DevicesForm(root, false);
@@ -1807,6 +1808,39 @@ class CallQrForm : NyxDialog
     }
 }
 
+// ---------- TorBox: optional debrid service recommended for Stremio (information only) ----------
+
+// Plain links, no referral code. The API key is typed by the user on Torrentio's own page:
+// this window never asks for it or stores it.
+class TorBoxForm : NyxDialog
+{
+    public TorBoxForm(string root)
+        : base(root, "TorBox (opcional)", "TorBox: recomendado, opcional",
+               "A Nyx funciona sem ele. É um serviço pago de outra empresa, sem vínculo com a Nyx.")
+    {
+        var text = Theme.Label(
+            "Por que usar\r\n"
+            + "•  Carrega mais rápido e trava menos: o que já está no cache do TorBox começa direto.\r\n"
+            + "•  Nas fontes do TorBox quem entra na rede torrent é ele: seu IP não aparece lá.\r\n\r\n"
+            + "Como funciona\r\n"
+            + "É um serviço \"debrid\": baixa o arquivo nos servidores dele e entrega ao Stremio como um "
+            + "link comum. O plano grátis não libera addons: precisa de um plano pago.\r\n\r\n"
+            + "Como instalar\r\n"
+            + "1.  Crie a conta em torbox.app e escolha um plano pago.\r\n"
+            + "2.  Nas configurações (Settings) do site, copie a sua chave de API.\r\n"
+            + "3.  No navegador, abra torrentio.strem.fun/configure, escolha TorBox em Debrid "
+            + "Provider, cole a chave e clique em Install, na mesma conta do Stremio da Nyx.\r\n"
+            + "4.  Se já havia um Torrentio sem chave, remova-o em Addons no Stremio.\r\n\r\n"
+            + "A chave é como uma senha: não dite para a Nyx nem mostre a ninguém. Fontes sem TorBox "
+            + "continuam sendo torrent. Use só conteúdo que você tem direito de acessar.",
+            0, 92, 585, 335, Theme.Text);
+        var site = Theme.PrimaryButton("Abrir torbox.app", 0, 436, 180);
+        site.Click += delegate { Telas.OpenUrl("https://torbox.app/"); };
+        Page.Controls.AddRange(new Control[] { text, site });
+        Finish();
+    }
+}
+
 // ---------- Stremio: films and series by voice (assistente/stremio.py) ----------
 
 // Two views. "Stremio e addons": is the desktop app installed (if not, downloads the official
@@ -1822,8 +1856,7 @@ class StremioForm : NyxDialog
     readonly Panel mainView, phoneView, addonRows;
     readonly Timer timer;
     readonly List<Dictionary<string, object>> addons = new List<Dictionary<string, object>>();
-    readonly HashSet<string> installedAddons = new HashSet<string>();
-    bool asking, installed, showingPhone, accountChecked;
+    bool asking, installed, showingPhone;
 
     public StremioForm(string root) : this(root, false) { }
 
@@ -1859,12 +1892,20 @@ class StremioForm : NyxDialog
 
         var addonsTitle = Theme.Label("Addons recomendados", 0, 138, 300, 24, Theme.Accent);
         addonsTitle.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
-        builtinLine = Theme.Label("", 0, 162, 575, 40, Theme.Muted);
+        var torbox = Theme.Button("Recomendado: TorBox", 355, 134, 220);
+        torbox.Click += delegate
+        {
+            timer.Stop();
+            using (var window = new TorBoxForm(Root)) window.ShowDialog(this);
+            timer.Start();
+        };
+        builtinLine = Theme.Label("", 0, 170, 575, 34, Theme.Muted);
         addonRows = new Panel { Bounds = new Rectangle(0, 204, 590, 96), AutoScroll = true };
         var addonNote = Theme.Label(
-            "Os links abrem a página oficial de cada addon; o Stremio pede a confirmação. "
-            + "Addons de terceiros não são da Nyx nem do Stremio.", 0, 304, 575, 40, Theme.Muted);
-        mainView.Controls.AddRange(new Control[] { card, refresh, installOrOpen, login,
+            "Addons e TorBox são de terceiros, a Nyx não instala nenhum: use só conteúdo que você "
+            + "tem direito de acessar.",
+            0, 304, 575, 40, Theme.Muted);
+        mainView.Controls.AddRange(new Control[] { card, refresh, installOrOpen, login, torbox,
                                                    addonsTitle, builtinLine, addonRows, addonNote });
 
         // ----- Transmitir -----
@@ -1974,10 +2015,6 @@ class StremioForm : NyxDialog
             Mark(accountLine, (bool)value, "Conta do Stremio conectada",
                  "Sem conta: clique em Entrar na conta do Stremio");
         else Say(accountLine, "•  Conta: não deu para conferir agora", Theme.Muted);
-        installedAddons.Clear();
-        if (answer.TryGetValue("addons", out value) && value is IEnumerable)
-            foreach (var id in (IEnumerable)value) installedAddons.Add(id.ToString());
-        accountChecked = true;
         DrawAddons();
     }
 
@@ -2000,37 +2037,19 @@ class StremioForm : NyxDialog
         DrawAddons();
     }
 
+    // Only the addons that come with Stremio are listed. The others are a written
+    // recommendation: the person adds them inside Stremio, with no button here.
     void DrawAddons()
     {
         var builtin = new List<string>();
-        addonRows.Controls.Clear();
-        int y = 0;
         foreach (var addon in addons)
-        {
-            var name = Api.Text(addon, "name");
-            var id = Api.Text(addon, "id");
-            if (Api.Flag(addon, "builtin")) { builtin.Add(name); continue; }
-            var title = Theme.Label(name, 0, y + 8, 130, 24, Theme.Text);
-            title.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
-            var note = Theme.Label(Api.Text(addon, "note"), 132, y, 322, 38, Theme.Muted);
-            note.Font = new Font("Segoe UI", 9f);
-            note.TextAlign = ContentAlignment.MiddleLeft;
-            addonRows.Controls.AddRange(new Control[] { title, note });
-            if (installedAddons.Contains(id))
-                addonRows.Controls.Add(Theme.Label("✓  instalado", 462, y + 8, 110, 24, Theme.Success));
-            else
-            {
-                var link = Api.Text(addon, "link");
-                var button = Theme.Button("Instalar", 462, y + 2, 105);
-                button.Enabled = link.Length > 0;
-                button.Click += delegate { Telas.OpenUrl(link); };
-                addonRows.Controls.Add(button);
-            }
-            y += 42;
-        }
+            if (Api.Flag(addon, "builtin")) builtin.Add(Api.Text(addon, "name"));
+        addonRows.Controls.Clear();
+        addonRows.Controls.Add(Theme.Label(
+            "Testados com a Nyx: Torrentio, FrostStream e o serviço TorBox. Se quiser, adicione "
+            + "você mesmo no Stremio; quem escolhe a fonte é você.", 0, 8, 575, 60, Theme.Muted));
         Say(builtinLine, builtin.Count == 0 ? "" : "Já vêm no Stremio: " + string.Join(", ", builtin)
-                         + "." + (accountChecked ? "" : " Os demais abrem a página de instalação."),
-            Theme.Muted);
+                         + ".", Theme.Muted);
     }
 
     async void Install()

@@ -1,10 +1,12 @@
-"""Local voices (Kokoro): af_bella in Brazilian Portuguese and in English. No network, no graphics card.
+"""Local voices: Portuguese in Phonon (designed butler voice) when its files are present, otherwise Kokoro (af_bella),
+which also speaks English. No network, no graphics card.
 
 Each sentence goes to the voice of its language. Both produce 24 kHz mono audio.
 """
 import re
 
 import kokoro_voice
+import phonon_voice
 
 TAXA = 24000
 
@@ -37,6 +39,8 @@ def pronunciar(texto):
 
 def nome():
     """Identifies the voices (ready-made phrases are cached per voice and per speed)."""
+    if phonon_voice.disponivel():
+        return "phonon-butler-hq-115"
     return f"kokoro-{kokoro_voice.VOZES_POR_IDIOMA['pt-br']}-{kokoro_voice.VELOCIDADE}"
 
 
@@ -50,7 +54,9 @@ def baixar():
 
 
 def carregar():
-    kokoro_voice.carregar()
+    kokoro_voice.carregar()       # English, and Portuguese without the Phonon files
+    if phonon_voice.disponivel():
+        phonon_voice.carregar()
 
 
 async def pcm(texto, lang):
@@ -59,10 +65,17 @@ async def pcm(texto, lang):
         if not re.search(r"\w", frase):
             continue
         idioma = lang(frase) if callable(lang) else lang
-        async for bloco in kokoro_voice.pcm(frase if idioma == "en-us" else pronunciar(frase), idioma):
+        if idioma == "pt-br" and phonon_voice.disponivel():
+            blocos = phonon_voice.pcm(pronunciar(frase))
+        else:
+            blocos = kokoro_voice.pcm(frase if idioma == "en-us" else pronunciar(frase), idioma)
+        async for bloco in blocos:
             yield bloco
 
 
 def gravar_mp3(texto, lang, destino):
     """Writes the whole utterance to MP3 (ready-made phrases and greeting)."""
-    kokoro_voice.gravar_mp3(texto if lang == "en-us" else pronunciar(texto), lang, destino)
+    if lang == "pt-br" and phonon_voice.disponivel():
+        kokoro_voice.salvar_mp3(phonon_voice.gerar(pronunciar(texto)), destino)
+    else:
+        kokoro_voice.gravar_mp3(texto if lang == "en-us" else pronunciar(texto), lang, destino)

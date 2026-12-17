@@ -10,8 +10,11 @@ Working folder (see pasta()): "folder" in %LOCALAPPDATA%\\Nyx\\stremio.json when
 helper layout ("perfil" + "celular").
 
 Sources are read from the links on the page: each "#/player/..." link carries the stream
-(zlib + base64 JSON with infoHash, fileIdx and the Torrentio description), so seeds, size,
+(zlib + base64 JSON with infoHash, fileIdx and the addon's description), so seeds, size,
 codec and audio language come from there, not from screenshots.
+
+The Nyx never ranks or picks a source: they are listed in Stremio's own order and the person
+chooses one, on screen or by its number.
 
 What plays is written to <folder>\\phone\\current.json (<folder>\\celular\\atual.json in the
 older layout): title, video, subtitle. Casting ("transmitir") sends it to a device of the list
@@ -63,10 +66,10 @@ NOMES_LEGENDA = {"pob": "Português (Brasil)", "por": "Português", "eng": "Engl
 
 DESCRICAO = """Controla o Stremio (filmes e séries) no PC. Ações:
 assistir: o caminho normal para "quero assistir X". alvo = título em INGLÊS (ou o id de buscar);
-tipo = movie ou series; em série, temporada e episodio; audio = dublado ou original;
-legenda = idioma (pt, en...) ou "nenhuma". Busca, escolhe a melhor fonte, toca no PC, tenta a
-próxima se a primeira falhar (até 3), põe a legenda e deixa pronto para transmitir. O pedido do
-usuário já é a autorização: não pergunte "posso tocar?".
+tipo = movie ou series; em série, temporada e episodio;
+legenda = idioma (pt, en...) ou "nenhuma". Busca, abre o título e mostra a janela para a pessoa
+escolher a fonte. NÃO toca nada: a fonte é escolhida pela pessoa, na tela ou pelo número (tocar).
+Nunca escolha uma fonte por ela.
 As respostas de assistir e tocar vêm em duas partes: "PARA FALAR:" é o que você diz (repita quase
 igual, curto); "SÓ SE PEDIREM:" traz qualidade, addon, seeds e falhas, que você NÃO fala, só usa
 se o usuário perguntar ("qual fonte?", "que qualidade?").
@@ -76,9 +79,10 @@ buscar: alvo = título em INGLÊS, sem temporada/episódio. Devolve títulos com
 Use só para "veja se tem X" (responda só "Tem sim, quer que eu coloque?", sem detalhes) ou
 quando assistir achar títulos parecidos.
 abrir_titulo: alvo = id de buscar; tipo = movie ou series; em série, temporada e episodio.
-fontes: lista as fontes de TODOS os addons instalados para o título/episódio aberto, filtradas. audio = dublado ou original;
-legenda = idioma (pt, en...) ou vazio. Devolve as melhores com número, qualidade, seeds.
-tocar: alvo = número da fonte (quando o usuário escolher uma da lista).
+fontes: lista as fontes de TODOS os addons instalados para o título/episódio aberto, na ordem
+do Stremio, sem filtrar nem ordenar. legenda = idioma (pt, en...) ou vazio. Devolve número,
+qualidade, seeds e áudio de cada uma.
+tocar: alvo = número da fonte que o usuário escolheu; só com escolha dele.
 legenda: no player, alvo = idioma (pt, en...).
 tecla: no player, alvo = Space, f, ArrowRight, ArrowLeft, ArrowUp, ArrowDown, Escape.
 celular: alvo = número da fonte; titulo = nome a mostrar; legenda = idioma; aparelho = nome do
@@ -105,7 +109,6 @@ ESQUEMA = {
         "tipo": {"type": "string", "enum": ["movie", "series"]},
         "temporada": {"type": "integer"},
         "episodio": {"type": "integer"},
-        "audio": {"type": "string", "enum": ["dublado", "original", "qualquer"]},
         "legenda": {"type": "string"},
         "titulo": {"type": "string"},
         "aparelho": {"type": "string"},
@@ -485,8 +488,6 @@ def _bandeiras(texto):
 PT_TEXTO = re.compile(r"(?i)\b(dual|dublado|dub|nacional|pt-?br|portugu[eê]s|multi[- ]?audio)\b")
 
 
-DEBRID = re.compile(r"(?i)debrid|premiumize|torbox|offcloud|\[(RD|AD|PM|DL|TB|OC|ED)\+?\]")
-
 
 def resumir_fonte(stream, indice=0, addon=""):
     nome = str(stream.get("name", ""))
@@ -524,66 +525,25 @@ def resumir_fonte(stream, indice=0, addon=""):
         "addon": addon,
         # A link with no torrent (HTTP, debrid): no seeds to count.
         "direto": not stream.get("infoHash") and bool(stream.get("url")),
-        "debrid": bool(DEBRID.search(f"{addon}\n{nome}")),
         # Opens another app or site (Netflix, YouTube): never played here.
         "externo": not stream.get("infoHash") and not stream.get("url"),
     }
 
 
-def _nota_qualidade(qualidade):
-    q = qualidade.lower()
-    for nota, chave in ((4, "1080"), (3, "720"), (2, "1440"), (1, "2160"), (1, "4k")):
-        if chave in q:
-            return nota
-    return 0
+LISTADAS = 10        # sources described at once
 
 
-GRANDE_GB = 15     # remuxes this big stall over torrent: listed after the lighter ones
-
-
-def _gigabytes(tamanho):
-    achado = re.match(r"([\d.,]+)\s*([KMGT])B", tamanho or "")
-    if not achado:
-        return 0.0
-    valor = float(achado.group(1).replace(",", "."))
-    return valor * {"K": 1e-6, "M": 1e-3, "G": 1, "T": 1e3}[achado.group(2)]
-
-
-def _grupo(f):
-    """Debrid links start at once (2); torrents depend on seeds (1); other direct links (0)."""
-    if f.get("direto"):
-        return 2 if f.get("debrid") else 0
-    return 1
-
-
-def filtrar(fontes, audio="qualquer", navegador=False):
-    """(matching, others). Matching: audio as asked, a torrent with seeds or a direct link,
-    and in the browser no x265 (Edge cannot decode it). Best first: debrid links, then
-    torrents, then other direct links; inside each: light, x264, 1080p, most seeds."""
-    def serve(f):
-        if f.get("externo"):
-            return False
-        if not f.get("direto") and f["seeds"] <= 0:
-            return False
-        if audio == "dublado" and not f["portugues"]:
-            return False
-        if navegador and f["codec"] == "x265":
-            return False
-        return True
-
-    def ordem(f):
-        leve = _gigabytes(f["tamanho"]) <= GRANDE_GB
-        return (_grupo(f), leve, f["codec"] == "x264", _nota_qualidade(f["qualidade"]),
-                f["seeds"])
-
-    boas = sorted((f for f in fontes if serve(f)), key=ordem, reverse=True)
-    outras = sorted((f for f in fontes if not serve(f)), key=lambda f: f["seeds"], reverse=True)
-    return boas, outras
+def lista_de_fontes(fontes):
+    """The first sources, in Stremio's own order: no filtering and no ranking."""
+    texto = "Fontes na ordem do Stremio: " + " | ".join(frase_fonte(f) for f in fontes[:LISTADAS])
+    if len(fontes) > LISTADAS:
+        texto += f" | e mais {len(fontes) - LISTADAS}"
+    return texto
 
 
 def frase_fonte(f):
     partes = [f"{f['indice']}: {f['qualidade']}",
-              ("link direto" + (" (debrid)" if f.get("debrid") else "")) if f.get("direto")
+              "link direto" if f.get("direto")
               else f"{f['seeds']} seeds", f["codec"]]
     if f["tamanho"]:
         partes.append(f["tamanho"])
@@ -746,8 +706,6 @@ def baixar_poster(url, destino, abrir=urlopen):
         destino.write_bytes(resposta.read(5_000_000))
     return True
 
-
-TENTATIVAS = 3     # sources tried by "assistir" before giving up
 
 # Spoken name of each subtitle language, for the short sentence the Nyx says.
 FALA_IDIOMA = {"pt": "português", "pt-br": "português", "portugues": "português",
@@ -1065,24 +1023,20 @@ class Stremio:
                 achadas.append((href, stream, self._nome_do_addon(href)))
         return achadas
 
-    async def listar_fontes(self, audio="qualquer", legenda=""):
+    async def listar_fontes(self, legenda=""):
         self.pedido_legenda = legenda
         self.fontes = await self._ler_fontes()
         if not self.fontes:
             return "Nenhuma fonte nesta página. Em série, abra o episódio antes."
-        boas, outras = filtrar(self.fontes, audio, self.no_navegador)
         contagem = ", ".join(f"{n} {q}" for n, q in sorted(self.por_addon.items(),
                                                            key=lambda x: -x[1]))
         partes = [f"{len(self.fontes)} fontes ({contagem})."]
         if self.falhas_addons:
             partes.append("Sem resposta: " + ", ".join(n for n, _ in self.falhas_addons) + ".")
-        if boas:
-            partes.append("Melhores com o pedido: " + " | ".join(frase_fonte(f) for f in boas[:3]))
-        else:
-            partes.append("Nenhuma com essas especificações. Alternativas: "
-                          + " | ".join(frase_fonte(f) for f in outras[:3]))
+        partes.append(lista_de_fontes(self.fontes))
+        partes.append("Quem escolhe é a pessoa: não recomende nem escolha uma por conta própria.")
         if self.no_navegador:
-            partes.append("No navegador, x265 não toca: só x264 entra nas melhores.")
+            partes.append("No navegador, x265 não toca.")
         if legenda and self.video:
             try:
                 codigo, _ = await asyncio.to_thread(legendas_disponiveis, self.video[0],
@@ -1151,8 +1105,8 @@ class Stremio:
         return para_falar(f"Pronto, tocando{sobre_legenda}.", detalhes)
 
     async def assistir(self, alvo, tipo="movie", temporada=None, episodio=None,
-                       audio="qualquer", legenda=""):
-        """Search, pick the best source, play it (next one on failure), subtitle, phone."""
+                       legenda=""):
+        """Search and open the title. The person picks the source (then tocar plays it)."""
         alvo = (alvo or "").strip()
         if tipo == "series" and not (temporada and episodio):
             return "Falta a temporada e o episódio."
@@ -1175,39 +1129,11 @@ class Stremio:
         self.fontes = await self._ler_fontes()
         if not self.fontes:
             return para_falar(f"Não achei {nome or 'esse título'} em nenhuma fonte agora.")
-        boas, outras = filtrar(self.fontes, audio, self.no_navegador)
-        if not boas:
-            pedido, outro = (("dublado", "em áudio original") if _simples(audio).startswith("dub")
-                             else ("com esse áudio", "com outro áudio"))
-            return para_falar(f"Não achei {nome or 'esse título'} {pedido}. Quer {outro}?",
-                            ["alternativas: " + " | ".join(frase_fonte(f) for f in outras[:3])])
-        falhas = []
-        no_pc = [f for f in boas if f.get("href")]
-        if not no_pc:
-            return para_falar("Não consigo tocar esse no PC agora, mas dá para ver no celular. Quer?",
-                            ["as fontes boas não aparecem na página do Stremio para tocar no PC",
-                             " | ".join(frase_fonte(f) for f in boas[:3])])
-        for fonte in no_pc[:TENTATIVAS]:
-            tocou, motivo = await self._tocar_e_conferir(fonte)
-            if tocou:
-                break
-            falhas.append(f"fonte {fonte['indice']}: {motivo}")
-        else:
-            return para_falar(f"Não consegui uma fonte que funcione agora para {nome or 'esse título'}.",
-                            [f"tentei {len(falhas)} fontes: {'; '.join(falhas)}"])
-        nome = nome or fonte["nome"]
-        if tipo == "series":
+        await self.mostrar()                 # the person picks the source on screen
+        if tipo == "series" and nome:
             nome += f", temporada {temporada}, episódio {episodio}"
-        detalhes = ["fonte " + frase_fonte(fonte)]
-        sobre_legenda = ""
-        if legenda and not _sem_legenda(legenda):
-            resultado = await self.legenda(legenda)
-            sobre_legenda = _frase_legenda(legenda, resultado)
-            detalhes.append(resultado)
-        if falhas:
-            detalhes.append(f"antes falhou: {'; '.join(falhas)}")
-        detalhes.append(await self._sincronizar(fonte))
-        return para_falar(f"Pronto, tocando {nome}{sobre_legenda}.", detalhes)
+        return para_falar(f"Abri {nome or 'o título'}. Escolha a fonte na tela ou diga o número.",
+                          [lista_de_fontes(self.fontes)])
 
     async def _sincronizar(self, fonte):
         """Keeps the phone page on what plays on the PC. Never fails the playback."""
@@ -1309,7 +1235,7 @@ class Stremio:
                        audio="qualquer", legenda="", titulo="", forcar=False, aparelho=""):
         raiz = pasta(criar=True)
         if acao == "assistir":
-            return await self.assistir(alvo, tipo, temporada, episodio, audio, legenda)
+            return await self.assistir(alvo, tipo, temporada, episodio, legenda)
         if acao == "status":
             return await self.status()
         if acao == "abrir":
@@ -1319,7 +1245,7 @@ class Stremio:
         if acao == "abrir_titulo":
             return await self.abrir_titulo(alvo.strip(), tipo, temporada, episodio, forcar)
         if acao == "fontes":
-            return await self.listar_fontes(audio, legenda)
+            return await self.listar_fontes(legenda)
         if acao == "tocar":
             return await self.tocar(alvo)
         if acao == "legenda":
@@ -1382,8 +1308,27 @@ class Stremio:
         except (OSError, ValueError):
             return {}
 
+    async def _sincronizar_player(self):
+        """A source the person clicked on screen becomes the current title too."""
+        estado = situacao()
+        if not (estado["app"] or estado["web"]):
+            return
+        try:
+            pagina = await self._conectar()
+            stream = decodificar_fonte(pagina.url)
+            if not stream:
+                return
+            fonte = resumir_fonte(stream)
+            ip = await asyncio.to_thread(ip_da_rede_local)
+            if video_do_celular(fonte, f"http://{ip}:{PORTA_STREAM}") != self._atual().get("video"):
+                await self._preparar_celular(fonte, "", self.pedido_legenda)
+        except Exception as erro:            # keeps what was prepared before
+            registrar("transmitir", f"não li o player: {erro}")
+
     async def transmitir(self, alvo="", pausar_pc=True):
         import devices
+        if pausar_pc:                        # False: "celular" just prepared its own source
+            await self._sincronizar_player()
         atual = self._atual()
         if not atual.get("video"):
             return para_falar("Não tem nada tocando para transmitir. O que quer assistir?")

@@ -19,7 +19,6 @@ scripts/      instalação
 installer/   código do instalador .exe
 assets/       logo
 tests/        testes
-guide/         imagem "o que falar" (HTML e PNG)
 docs/         arquitetura e segurança
 ```
 

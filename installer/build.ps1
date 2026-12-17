@@ -35,7 +35,7 @@ $painel = Join-Path $dist 'Nyx-Panel.exe'
     "/out:$painel" "/win32icon:$icone" "/resource:$logo,logo.png" @icones `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     /reference:System.Management.dll /reference:System.Web.Extensions.dll `
-    (Join-Path $PSScriptRoot 'Panel.cs') $tema $telas
+    (Join-Path $PSScriptRoot 'Panel.cs') (Join-Path $PSScriptRoot 'Eye.cs') $tema $telas
 if ($LASTEXITCODE) { throw 'A compilacao do painel falhou.' }
 
 # The animated face: a separate small program, also carried by the installer.
@@ -43,19 +43,30 @@ $carinha = Join-Path $dist 'Nyx-Face.exe'
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
     "/out:$carinha" "/win32icon:$icone" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
-    (Join-Path $PSScriptRoot 'Face.cs')
+    (Join-Path $PSScriptRoot 'Face.cs') (Join-Path $PSScriptRoot 'Eye.cs')
 if ($LASTEXITCODE) { throw 'A compilacao da carinha falhou.' }
+
+# Draws on the screen and locates controls (assistente/screen.py). Uses the WPF UI Automation.
+$draw = Join-Path $dist 'Nyx-Draw.exe'
+$wpf = Join-Path (Split-Path $csc) 'WPF'
+& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
+    "/out:$draw" "/win32icon:$icone" `
+    /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
+    /reference:System.Web.Extensions.dll "/reference:$wpf\UIAutomationClient.dll" `
+    "/reference:$wpf\UIAutomationTypes.dll" "/reference:$wpf\WindowsBase.dll" `
+    (Join-Path $PSScriptRoot 'Draw.cs')
+if ($LASTEXITCODE) { throw 'A compilacao do desenho na tela falhou.' }
 
 $saida = Join-Path $dist 'Nyx-Installer.exe'
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
     "/out:$saida" "/win32icon:$icone" `
-    "/resource:$zip,projeto.zip" "/resource:$logo,logo.png" "/resource:$painel,Nyx-Panel.exe" "/resource:$carinha,Nyx-Face.exe" `
+    "/resource:$zip,projeto.zip" "/resource:$logo,logo.png" "/resource:$painel,Nyx-Panel.exe" "/resource:$carinha,Nyx-Face.exe" "/resource:$draw,Nyx-Draw.exe" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
     /reference:System.Management.dll /reference:System.Web.Extensions.dll `
     (Join-Path $PSScriptRoot 'Installer.cs') $tema $telas
 if ($LASTEXITCODE) { throw 'A compilacao falhou.' }
-Remove-Item $zip, $painel, $carinha
+Remove-Item $zip, $painel, $carinha, $draw
 $hash = (Get-FileHash $saida -Algorithm SHA256).Hash.ToLower()
 Write-Host "$saida"
 Write-Host "SHA-256: $hash"

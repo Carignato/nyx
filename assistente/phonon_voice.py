@@ -1,0 +1,87 @@
+"""Optional local Phonon voice (a designed butler voice) for Brazilian Portuguese: CPU only, no network. 24 kHz, mono.
+
+The model and voice files live in the `phonon` folder. The model is licensed CC BY-NC 4.0 and is
+gated on Hugging Face, so Nyx neither ships nor downloads it: without the files, Kokoro speaks.
+"""
+import asyncio
+import logging
+import threading
+from pathlib import Path
+
+import numpy as np
+
+PASTA = Path(__file__).resolve().parent / "phonon"
+VOZ = PASTA / "butler.safetensors"
+ARQUIVOS = ("config.json", "tokenizer.json", "model.q8.gguf", "default-voice.safetensors", VOZ.name)
+
+_modelo = None
+_trava = threading.Lock()       # loading
+_uso = threading.Lock()         # one generation at a time
+
+
+def disponivel():
+    if not all((PASTA / nome).exists() for nome in ARQUIVOS):
+        return False
+    try:
+        import ptts  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def carregar():
+    """Loads the model once (under 1 s)."""
+    global _modelo
+    with _trava:
+        if _modelo is None:
+            import ptts
+            modelo = ptts.TTS(model=str(PASTA), quant="q8", lang="pt",
+                             conditions={"duration_delta": -0.27})    # about 1.15x faster
+            modelo.add_voice("butler", str(VOZ))
+            _modelo = modelo
+            logging.info("Voz Phonon (butler) carregada")
+    return _modelo
+
+
+def gerar(texto):
+    """The whole utterance as float32 samples."""
+    modelo = carregar()
+    with _uso:
+        return modelo.synth(texto, voice="butler")
+
+
+async def pcm(texto):
+    """16-bit PCM in chunks, as the model produces them."""
+    modelo = await asyncio.to_thread(carregar)
+    fila = asyncio.Queue()
+    laco = asyncio.get_running_loop()
+    parar = threading.Event()
+
+    def produzir():
+        fim = None
+        try:
+            with _uso, modelo.stream(texto, voice="butler") as audio:
+                for bloco in audio:
+                    if parar.is_set():
+                        break
+                    laco.call_soon_threadsafe(fila.put_nowait, _int16(bloco).tobytes())
+        except Exception as erro:
+            fim = erro
+        if not laco.is_closed():
+            laco.call_soon_threadsafe(fila.put_nowait, fim)
+
+    threading.Thread(target=produzir, daemon=True).start()
+    try:
+        while True:
+            item = await fila.get()
+            if item is None:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield item
+    finally:
+        parar.set()              # interrupted: stops generating
+
+
+def _int16(audio):
+    return (np.clip(audio, -1, 1) * 32767).astype(np.int16)

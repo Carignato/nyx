@@ -34,8 +34,8 @@ Todas as janelas seguem o visual do instalador. Os `.cmd` antigos continuam func
 só abrem a janela correspondente.
 
 "Parear celular" é a Nyx mexendo no celular; "Outro ponto de entrada" é você falando com a Nyx
-de outro aparelho, só na rede de casa. Os passos estão no
-[README](../README.pt-BR.md#outro-ponto-de-entrada). Ligar junto com o Windows grava o
+de outro aparelho, só na rede de casa. Os passos estão em
+[Outro ponto de entrada](#outro-ponto-de-entrada), no fim desta página. Ligar junto com o Windows grava o
 valor `NyxCall` em `HKCU\...\Run` (`call_server.py autostart`, que espera a rede; o resultado fica
 em `assistente\call_autostart.log`). Se o antivírus tiver um firewall próprio, libere nele a porta
 TCP 8766.
@@ -259,3 +259,31 @@ assistente\venv\Scripts\pythonw.exe assistente\nyx.py
 ```
 
 Voltar ao [README](../README.md).
+
+## Outro ponto de entrada
+
+Converse com a Nyx pelo navegador de um celular, tablet ou outro computador na rede da sua casa.
+Vem desligado.
+
+Abra o **Painel do Nyx** e clique em **Criar outro ponto de entrada**. A janela confere cada passo
+sozinha e mostra um botão para o que falta:
+
+1. Senha falada. É obrigatória.
+2. Rede de casa marcada como **Privada** no Windows (**Abrir ajustes**).
+3. Regra no Firewall do Windows (**Liberar**, pede permissão de administrador). Vale só para o
+   Python da Nyx, em redes Privadas e na sua sub-rede local.
+
+Depois clique em **Ligar**, abra **QR code e link** e aponte a câmera do outro aparelho. Na primeira
+vez o navegador avisa que a conexão não é particular, porque o certificado foi criado pelo seu
+próprio PC: toque em **Avançado** e continue (no iPhone, **Mostrar detalhes** e **visitar este
+site**). Escolha **Olá** (português) ou **Hi** (inglês), toque em **Falar**, libere o microfone e
+diga a senha. Se o IP do PC mudar, leia o QR code de novo. **Desligar** encerra e oferece remover a
+regra do Firewall.
+
+**Ligar sozinho junto com o Windows** mantém ligado depois de reiniciar (vem desmarcado).
+`start-call.cmd` e `stop-call.cmd`, na pasta `assistente`, fazem o mesmo pelo terminal.
+
+O link contém a chave de pareamento: não o compartilhe. **Gerar link novo** troca a chave. Nada é
+aberto para a internet (sem redirecionamento de porta). Uma conversa por
+vez, com a senha e o "confirmo" de sempre. O que abre uma janela no PC (como o agente do Claude
+Code) ainda precisa ser respondido no PC. Um silêncio longo encerra a conversa.

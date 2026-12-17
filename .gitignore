@@ -18,6 +18,7 @@ assistente/model-en/
 assistente/whisper/
 assistente/phrases/
 assistente/kokoro/
+assistente/phonon/
 assistente/*.mp3
 *.parcial
 

@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Instalador do Nyx")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.9.2.0")]
+[assembly: AssemblyVersion("1.10.0.0")]
 
 static class Programa
 {
@@ -330,7 +330,7 @@ class Assistente : Form
         Acao(p, 100 + 6 * PassoConcluir, "Adicionar conectores",
              "Opcional: ligue qualquer conector MCP.",
              delegate { Telas.Open(this, "conectores", Destino()); });
-        Acao(p, 100 + 7 * PassoConcluir, "Abrir a pasta", "Guia, documentação e scripts.",
+        Acao(p, 100 + 7 * PassoConcluir, "Abrir a pasta", "Documentação e scripts.",
              delegate { Abrir("explorer.exe", "\"" + Destino() + "\"", null); });
         return p;
     }
@@ -716,7 +716,8 @@ class Assistente : Form
             using (resource)
             using (var file = File.Create(exe))
                 resource.CopyTo(file);
-            InstallFace(destination);
+            InstallCompanion(destination, "Nyx-Face.exe");
+            InstallCompanion(destination, "Nyx-Draw.exe");
             // Start menu folder "Nyx" with one shortcut per task, plus "Nyx" on the desktop.
             var folder = Path.Combine(Environment.GetFolderPath(
                 Environment.SpecialFolder.Programs), "Nyx");
@@ -750,16 +751,16 @@ class Assistente : Form
         }
     }
 
-    // The animated face that sits on the desktop (nyx.py starts it). It may be running
+    // The animated face (nyx.py starts it) and the screen drawing tool. One may be running
     // from an earlier install: then the copy fails and the old one keeps working.
-    static void InstallFace(string destination)
+    static void InstallCompanion(string destination, string name)
     {
-        var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Nyx-Face.exe");
+        var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
         if (resource == null) return;
         try
         {
             using (resource)
-            using (var file = File.Create(Path.Combine(destination, "Nyx-Face.exe")))
+            using (var file = File.Create(Path.Combine(destination, name)))
                 resource.CopyTo(file);
         }
         catch (IOException) { }

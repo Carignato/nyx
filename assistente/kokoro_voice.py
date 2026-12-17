@@ -81,14 +81,20 @@ async def pcm(texto, lang):
 
 def gravar_mp3(texto, lang, destino):
     """Writes the whole utterance to MP3 (ready-made phrases and greeting)."""
-    import av
     with _uso:
         audio, _ = carregar().create(texto, voice=VOZES_POR_IDIOMA[lang], speed=VELOCIDADE, lang=lang)
+    salvar_mp3(audio, destino)
+
+
+def salvar_mp3(audio, destino):
+    """Float32 samples at 24 kHz to an MP3 file."""
+    import av
     amostras = _int16(audio)
     parcial = Path(destino).with_suffix(".parcial")
     with av.open(str(parcial), "w", format="mp3") as saida:
         fluxo = saida.add_stream("libmp3lame", rate=TAXA)
         fluxo.layout = "mono"
+        fluxo.bit_rate = 160000
         quadro = av.AudioFrame.from_ndarray(amostras.reshape(1, -1), format="s16", layout="mono")
         quadro.sample_rate = TAXA
         for pacote in [*fluxo.encode(quadro), *fluxo.encode(None)]:
