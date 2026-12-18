@@ -2,6 +2,10 @@
 
 # Nyx
 
+[![Demonstração da Nyx](docs/images/demo.gif)](https://github.com/Carignato/nyx/releases/download/v1.10.0/nyx-demo.mp4)
+
+▶ [Assista ao vídeo completo com som (65 s)](https://github.com/Carignato/nyx/releases/download/v1.10.0/nyx-demo.mp4)
+
 A Nyx é uma assistente de voz para Windows que fala português e inglês. Diga **"Olá Nyx"** ou
 **"Hi Nyx"**, faça o pedido e ela age no seu PC usando o Claude Agent SDK. O chamado e o
 reconhecimento de fala rodam no seu PC, e ela pede "confirmo" antes de excluir ou enviar. Quando
@@ -37,3 +41,7 @@ Detalhes: [conectores](docs/CONNECTORS.md), [configuração](docs/CONFIGURATION.
 
 Código de terceiros segue a licença própria: `firecrawl/obscura.patch` é AGPL-3.0 e o
 [hls.js](assistente/vendor/hls.js-LICENSE.txt) é Apache-2.0.
+
+## Licença
+
+[MIT](LICENSE) para o código da Nyx. Partes de terceiros mantêm as próprias licenças (hls.js, ícones, modelos de voz); nomes e logos dos serviços são dos donos.

@@ -2,6 +2,10 @@
 
 # Nyx
 
+[![Nyx demo](docs/images/demo.gif)](https://github.com/Carignato/nyx/releases/download/v1.10.0/nyx-demo.mp4)
+
+▶ [Watch the full video with sound (65 s, in Portuguese)](https://github.com/Carignato/nyx/releases/download/v1.10.0/nyx-demo.mp4)
+
 Nyx is a voice assistant for Windows that speaks Portuguese and English. Say **"Hi Nyx"** or
 **"Olá Nyx"**, ask, and it acts on your PC using the Claude Agent SDK. The wake word and speech
 recognition run on your PC, and it asks for "confirm" before deleting or sending. When you cannot
@@ -38,3 +42,7 @@ Details (in Portuguese): [connectors](docs/CONNECTORS.md), [configuration](docs/
 
 Third-party code keeps its own license: `firecrawl/obscura.patch` is AGPL-3.0, and
 [hls.js](assistente/vendor/hls.js-LICENSE.txt) is Apache-2.0.
+
+## License
+
+[MIT](LICENSE) for Nyx's own code. Third-party parts keep their own licenses (hls.js, icons, voice models); service names and logos belong to their owners.
