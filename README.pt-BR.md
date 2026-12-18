@@ -5,6 +5,7 @@
 [![Demonstração da Nyx](docs/images/demo.gif)](https://github.com/Carignato/nyx/releases/download/v1.10.0/nyx-demo.mp4)
 
 ▶ [Assista ao vídeo completo com som (65 s)](https://github.com/Carignato/nyx/releases/download/v1.10.0/nyx-demo.mp4)
+· [Versão em inglês](https://github.com/Carignato/nyx/releases/download/v1.11.0/nyx-intro-en.mp4)
 
 A Nyx é uma assistente de voz para Windows que fala português e inglês. Diga **"Olá Nyx"** ou
 **"Hi Nyx"**, faça o pedido e ela age no seu PC usando o Claude Agent SDK. O chamado e o
@@ -21,7 +22,9 @@ sua conta conectada. Placa NVIDIA é recomendada.
 1. Baixe o `Nyx-Installer.exe` em [Releases](https://github.com/Carignato/nyx/releases/latest).
 2. Confira o SHA-256 mostrado lá e execute. O arquivo não é assinado: clique em
    **Mais informações > Executar assim mesmo**.
-3. Abra o **Painel do Nyx** (menu Iniciar > Nyx), entre na conta, crie a senha falada e inicie.
+3. Escolha **English** ou **Português** na primeira janela. A escolha define o idioma do instalador, o
+   idioma padrão da assistente (saudação e voz) e o do Painel.
+4. Abra o **Painel do Nyx** (menu Iniciar > Nyx), entre na conta, crie a senha falada e inicie.
 
 ## Conectores
 

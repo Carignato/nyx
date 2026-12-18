@@ -14,9 +14,9 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Instalador do Nyx")]
+[assembly: AssemblyTitle("Nyx Installer")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.10.0.0")]
+[assembly: AssemblyVersion("1.11.0.0")]
 
 static class Programa
 {
@@ -29,6 +29,16 @@ static class Programa
         SetProcessDPIAware();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        // --lang pt|en skips the language question (tests, scripted installs).
+        int langArg = Array.IndexOf(args, "--lang");
+        if (langArg >= 0 && langArg + 1 < args.Length) Lang.Set(args[langArg + 1]);
+        else if (args.Length == 0 || args[0] != "--atalhos") Lang.Set(LanguageChooser.Ask());
+        if (langArg >= 0)
+        {
+            var rest = new List<string>(args);
+            rest.RemoveRange(langArg, 2);
+            args = rest.ToArray();
+        }
         // --atalhos <pasta>: only copies the panel and recreates the shortcuts (repair/tests).
         if (args.Length >= 2 && args[0] == "--atalhos")
         {
@@ -36,7 +46,7 @@ static class Programa
             var result = Assistente.InstallControlPanel(Path.GetFullPath(args[1]));
             if (Array.IndexOf(args, "--silencioso") < 0)
                 MessageBox.Show(result, "Nyx", MessageBoxButtons.OK);
-            return result.StartsWith("Painel do Nyx instalado") ? 0 : 1;
+            return result.StartsWith("Painel do Nyx instalado") || result.StartsWith("Nyx Panel installed") ? 0 : 1;
         }
         var janela = new Assistente();
         if (args.Length == 2 && args[0] == "--capturar")
@@ -68,8 +78,15 @@ class Assistente : Form
     static readonly Color Texto = Theme.Text;
     static readonly Color Suave = Theme.Muted;
     static readonly Color Laranja = Theme.Accent;
-    static readonly string[] Titulos = { "Boas-vindas", "Requisitos", "Personalizar",
-                                         "Conectores", "Instalação", "Concluir" };
+    static string[] Titulos
+    {
+        get
+        {
+            return new[] { Lang.T("Boas-vindas", "Welcome"), Lang.T("Requisitos", "Requirements"),
+                           Lang.T("Personalizar", "Customize"), Lang.T("Conectores", "Connectors"),
+                           Lang.T("Instalação", "Installation"), Lang.T("Concluir", "Finish") };
+        }
+    }
 
     readonly List<Panel> paginas = new List<Panel>();
     readonly List<Label> etapas = new List<Label>();
@@ -90,7 +107,7 @@ class Assistente : Form
     public Assistente()
     {
         SuspendLayout();
-        Theme.ApplyWindow(this, "Instalação do Nyx");
+        Theme.ApplyWindow(this, Lang.T("Instalação do Nyx", "Nyx Setup"));
 
         MontarLateral();
         paginas.Add(PaginaBoasVindas());
@@ -101,9 +118,9 @@ class Assistente : Form
         paginas.Add(PaginaConcluir());
         foreach (var p in paginas) Controls.Add(p);
 
-        voltar = Botao("Voltar", 520, 508, 100);
-        avancar = Botao("Avançar", 628, 508, 100);
-        cancelar = Botao("Cancelar", 736, 508, 100);
+        voltar = Botao(Lang.T("Voltar", "Back"), 520, 508, 100);
+        avancar = Botao(Lang.T("Avançar", "Next"), 628, 508, 100);
+        cancelar = Botao(Lang.T("Cancelar", "Cancel"), 736, 508, 100);
         avancar.BackColor = Laranja;
         avancar.ForeColor = Fundo;
         voltar.Click += delegate { Mostrar(atual - 1); };
@@ -170,9 +187,22 @@ class Assistente : Form
 
     Panel PaginaBoasVindas()
     {
-        var p = Pagina("Nyx", "Assistente de voz em português que controla este PC, o "
-                       + "navegador e, se você quiser, um celular Android.");
-        p.Controls.Add(Rotulo(
+        var p = Pagina("Nyx", Lang.T("Assistente de voz em português que controla este PC, o "
+                       + "navegador e, se você quiser, um celular Android.",
+                       "Voice assistant that controls this PC, the browser and, if you "
+                       + "want, an Android phone. It speaks English and Portuguese."));
+        p.Controls.Add(Rotulo(Lang.En ?
+            "This installer will:\r\n\r\n"
+            + "   •  check for and install the programs it needs;\r\n"
+            + "   •  ask how you want to be addressed (the assistant is always called Nyx);\r\n"
+            + "   •  download the local models and voices (about 3 GB, plus libraries);\r\n"
+            + "   •  guide you through sign-in, the spoken password, the phone and messaging.\r\n\r\n"
+            + "Before you continue:\r\n\r\n"
+            + "   •  the assistant runs commands on your computer;\r\n"
+            + "   •  the text of your requests and the screens it reads go to Anthropic;\r\n"
+            + "   •  the voices (Kokoro, in English and Portuguese) run only on your PC;\r\n"
+            + "   •  you need an account with access to Claude Code."
+            :
             "Este instalador vai:\r\n\r\n"
             + "   •  conferir e instalar os programas necessários;\r\n"
             + "   •  perguntar como chamar você (o assistente se chama sempre Nyx);\r\n"
@@ -183,7 +213,7 @@ class Assistente : Form
             + "   •  o texto dos pedidos e as telas lidas vão para a Anthropic;\r\n"
             + "   •  as vozes (Kokoro, em português e em inglês) rodam só no seu PC;\r\n"
             + "   •  é preciso uma conta com acesso ao Claude Code.", 0, 92, 580, 290));
-        aceito = Caixa("Li e quero continuar", 390, false);
+        aceito = Caixa(Lang.T("Li e quero continuar", "I have read this and want to continue"), 390, false);
         aceito.CheckedChanged += delegate { Atualizar(); };
         p.Controls.Add(aceito);
         return p;
@@ -191,16 +221,18 @@ class Assistente : Form
 
     Panel PaginaRequisitos()
     {
-        var p = Pagina("Requisitos", "Os botões instalam pelo winget, o gerenciador de "
-                       + "pacotes do Windows. Pode aparecer um pedido de permissão.");
+        var p = Pagina(Lang.T("Requisitos", "Requirements"), Lang.T("Os botões instalam pelo winget, o gerenciador de "
+                       + "pacotes do Windows. Pode aparecer um pedido de permissão.",
+                       "The buttons install through winget, the Windows package manager. "
+                       + "A permission prompt may appear."));
         situacaoWinget = Linha(p, "winget", 100);
-        situacaoPython = Linha(p, "Python 3.12 (obrigatório)", 160);
-        situacaoClaude = Linha(p, "Claude Code (obrigatório)", 220);
-        situacaoChrome = Linha(p, "Google Chrome (navegador do assistente)", 280);
+        situacaoPython = Linha(p, Lang.T("Python 3.12 (obrigatório)", "Python 3.12 (required)"), 160);
+        situacaoClaude = Linha(p, Lang.T("Claude Code (obrigatório)", "Claude Code (required)"), 220);
+        situacaoChrome = Linha(p, Lang.T("Google Chrome (navegador do assistente)", "Google Chrome (the assistant's browser)"), 280);
         botaoPython = Instalavel(p, 160, "Python.Python.3.12");
         botaoClaude = Instalavel(p, 220, "Anthropic.ClaudeCode");
         botaoChrome = Instalavel(p, 280, "Google.Chrome");
-        var conferir = Botao("Conferir de novo", 0, 350, 160);
+        var conferir = Botao(Lang.T("Conferir de novo", "Check again"), 0, 350, 160);
         conferir.Click += async delegate { await Conferir(); };
         p.Controls.Add(conferir);
         return p;
@@ -210,7 +242,7 @@ class Assistente : Form
     {
         p.Controls.Add(Rotulo(titulo, 0, y, 400, 20));
         // A LinkLabel so a missing requirement can point to its install guide.
-        var status = new LinkLabel { Text = "conferindo...", ForeColor = Suave,
+        var status = new LinkLabel { Text = Lang.T("conferindo...", "checking..."), ForeColor = Suave,
                                      Bounds = new Rectangle(0, y + 22, 440, 36),
                                      UseMnemonic = false, LinkArea = new LinkArea(0, 0),
                                      LinkColor = Color.FromArgb(120, 180, 255),
@@ -228,7 +260,7 @@ class Assistente : Form
 
     Button Instalavel(Panel p, int y, string pacote)
     {
-        var botao = Botao("Instalar", 450, y + 4, 110);
+        var botao = Botao(Lang.T("Instalar", "Install"), 450, y + 4, 110);
         botao.Visible = false;
         botao.Click += delegate
         {
@@ -241,11 +273,13 @@ class Assistente : Form
 
     Panel PaginaPersonalizar()
     {
-        var p = Pagina("Personalizar", "Você pode mudar o resto depois no "
-                       + "Painel do Nyx (menu Iniciar ou área de trabalho).");
-        pasta = Campo(p, "Pasta de instalação", 95, Path.Combine(Environment.GetFolderPath(
+        var p = Pagina(Lang.T("Personalizar", "Customize"), Lang.T("Você pode mudar o resto depois no "
+                       + "Painel do Nyx (menu Iniciar ou área de trabalho).",
+                       "You can change the rest later in the Nyx Panel "
+                       + "(Start menu or desktop)."));
+        pasta = Campo(p, Lang.T("Pasta de instalação", "Install folder"), 95, Path.Combine(Environment.GetFolderPath(
             Environment.SpecialFolder.LocalApplicationData), "Programs", "Nyx"), 460);
-        var escolher = Botao("Escolher", 470, 115, 100);
+        var escolher = Botao(Lang.T("Escolher", "Browse"), 470, 115, 100);
         escolher.Click += delegate
         {
             using (var dialogo = new FolderBrowserDialog())
@@ -253,44 +287,50 @@ class Assistente : Form
                     pasta.Text = Path.Combine(dialogo.SelectedPath, "Nyx");
         };
         p.Controls.Add(escolher);
-        nome = Campo(p, "Nome do assistente (fixo: você vai chamar com \"Olá Nyx\")", 170,
+        nome = Campo(p, Lang.T("Nome do assistente (fixo: você vai chamar com \"Olá Nyx\")",
+                     "Assistant name (fixed: you will call it with \"Hi Nyx\")"), 170,
                      "Nyx", 300);
         nome.ReadOnly = true;                       // the name is always Nyx
         nome.TabStop = false;
-        tratamento = Campo(p, "Como você quer ser chamado (deixe vazio para nenhum)", 235,
-                           "senhor", 300);
+        tratamento = Campo(p, Lang.T("Como você quer ser chamado (deixe vazio para nenhum)",
+                           "How you want to be addressed (leave empty for none)"), 235,
+                           Lang.T("senhor", "sir"), 300);
         comoSoa = new TextBox();                    // no longer asked: not added to the page
         return p;
     }
 
     Panel PaginaComponentes()
     {
-        var p = Pagina("Conectores", "Conectores ligam o assistente a outros programas. "
-                       + "Marque os que quiser; o assistente de voz é sempre instalado.");
-        obscura = Caixa("Conector Obscura: lê páginas da web (recomendado)", 100, true);
-        celular = Caixa("Conector Celular (scrcpy): controla um Android pela rede", 135, false);
+        var p = Pagina(Lang.T("Conectores", "Connectors"), Lang.T("Conectores ligam o assistente a outros programas. "
+                       + "Marque os que quiser; o assistente de voz é sempre instalado.",
+                       "Connectors link the assistant to other programs. Tick the ones you "
+                       + "want; the voice assistant is always installed."));
+        obscura = Caixa(Lang.T("Conector Obscura: lê páginas da web (recomendado)", "Obscura connector: reads web pages (recommended)"), 100, true);
+        celular = Caixa(Lang.T("Conector Celular (scrcpy): controla um Android pela rede", "Phone connector (scrcpy): controls an Android over the network"), 135, false);
         // Downloads nothing: uses the Chrome and Playwright the assistant already has.
-        mensagens = Caixa("Conector Mensagens: WhatsApp, Teams, Facebook e Gmail",
+        mensagens = Caixa(Lang.T("Conector Mensagens: WhatsApp, Teams, Facebook e Gmail", "Messaging connector: WhatsApp, Teams, Facebook and Gmail"),
                           170, false);
-        firecrawl = Caixa("Conector Firecrawl: pesquisa na web (avançado)", 205, false);
-        situacaoFirecrawl = Rotulo("Exige WSL com " + Distro + " e Docker já instalados.",
+        firecrawl = Caixa(Lang.T("Conector Firecrawl: pesquisa na web (avançado)", "Firecrawl connector: web search (advanced)"), 205, false);
+        situacaoFirecrawl = Rotulo(Lang.T("Exige WSL com " + Distro + " e Docker já instalados.", "Requires WSL with " + Distro + " and Docker already installed."),
                                    20, 231, 560, 40, Suave);
-        mcps = Caixa("Usar Obscura e Firecrawl também no Claude Code do terminal", 280, false);
-        iniciar = Caixa("Iniciar o assistente junto com o Windows", 315, true);
+        mcps = Caixa(Lang.T("Usar Obscura e Firecrawl também no Claude Code do terminal", "Also use Obscura and Firecrawl in Claude Code in the terminal"), 280, false);
+        iniciar = Caixa(Lang.T("Iniciar o assistente junto com o Windows", "Start the assistant with Windows"), 315, true);
         firecrawl.CheckedChanged += async delegate { await ConferirFirecrawl(); };
         p.Controls.AddRange(new Control[] { obscura, celular, mensagens, firecrawl,
                                             situacaoFirecrawl, mcps, iniciar });
-        p.Controls.Add(Rotulo("Quer outros conectores? Depois da instalação você pode "
+        p.Controls.Add(Rotulo(Lang.T("Quer outros conectores? Depois da instalação você pode "
             + "adicionar qualquer conector MCP que quiser, no último passo ou "
-            + "pelo Painel do Nyx.", 0, 370, 570, 44, Laranja));
+            + "pelo Painel do Nyx.", "Want other connectors? After the installation you can add "
+            + "any MCP connector you like, in the last step or in the Nyx Panel."), 0, 370, 570, 44, Laranja));
         return p;
     }
 
     Panel PaginaInstalacao()
     {
-        var p = Pagina("Instalação", "Pode levar vários minutos por causa dos downloads. "
-                       + "Não feche a janela.");
-        situacaoInstalacao = Rotulo("Clique em Instalar para começar.", 0, 92, 580, 22);
+        var p = Pagina(Lang.T("Instalação", "Installation"), Lang.T("Pode levar vários minutos por causa dos downloads. "
+                       + "Não feche a janela.", "It can take several minutes because of the downloads. "
+                       + "Do not close the window."));
+        situacaoInstalacao = Rotulo(Lang.T("Clique em Instalar para começar.", "Click Install to start."), 0, 92, 580, 22);
         progresso = new ProgressBar { Bounds = new Rectangle(0, 118, 575, 14) };
         registro = new TextBox { Bounds = new Rectangle(0, 142, 575, 325), Multiline = true,
                                  ReadOnly = true, ScrollBars = ScrollBars.Vertical,
@@ -303,34 +343,38 @@ class Assistente : Form
 
     Panel PaginaConcluir()
     {
-        var p = Pagina("Concluir", "Faça os passos abaixo na ordem. Depois, eles ficam no "
+        var p = Pagina(Lang.T("Concluir", "Finish"), Lang.T("Faça os passos abaixo na ordem. Depois, eles ficam no "
                        + "Painel do Nyx. Dica: digite \"nyx\" no menu Iniciar do Windows para abrir "
-                       + "o Painel (há também um atalho na área de trabalho).");
-        Acao(p, 100, "1. Entrar na conta", "Conecte o Claude Code à sua conta.",
+                       + "o Painel (há também um atalho na área de trabalho).",
+                       "Do the steps below in order. Afterwards they live in the Nyx Panel. "
+                       + "Tip: type \"nyx\" in the Windows Start menu to open the Panel "
+                       + "(there is also a desktop shortcut)."));
+        Acao(p, 100, Lang.T("1. Entrar na conta", "1. Sign in"), Lang.T("Conecte o Claude Code à sua conta.", "Connect Claude Code to your account."),
              delegate { Abrir("cmd.exe", "/k claude", Destino()); });
-        botaoSenha = Acao(p, 100 + PassoConcluir, "2. Criar senha",
-             "Digite a senha só nessa janela. Nunca em um chat.",
+        botaoSenha = Acao(p, 100 + PassoConcluir, Lang.T("2. Criar senha", "2. Create password"),
+             Lang.T("Digite a senha só nessa janela. Nunca em um chat.", "Type the password only in that window. Never in a chat."),
              delegate { Telas.Open(this, "senha", Destino()); });
-        botaoCelular = Acao(p, 100 + 2 * PassoConcluir, "3. Parear celular",
-             "No celular: Opções do desenvolvedor > Depuração por Wi-Fi.",
+        botaoCelular = Acao(p, 100 + 2 * PassoConcluir, Lang.T("3. Parear celular", "3. Pair phone"),
+             Lang.T("No celular: Opções do desenvolvedor > Depuração por Wi-Fi.", "On the phone: Developer options > Wireless debugging."),
              delegate { Telas.Open(this, "celular", Destino()); });
         explicaCelular = (Label)p.Controls[p.Controls.Count - 1];
-        botaoMensagens = Acao(p, 100 + 3 * PassoConcluir, "4. Conectar mensagens",
-             "Ligue WhatsApp, Teams, Facebook ou Gmail na janela que abrir.",
+        botaoMensagens = Acao(p, 100 + 3 * PassoConcluir, Lang.T("4. Conectar mensagens", "4. Connect messaging"),
+             Lang.T("Ligue WhatsApp, Teams, Facebook ou Gmail na janela que abrir.", "Turn on WhatsApp, Teams, Facebook or Gmail in the window that opens."),
              delegate { Telas.Open(this, "mensagens", Destino()); });
         explicaMensagens = (Label)p.Controls[p.Controls.Count - 1];
-        botaoInicio = Acao(p, 100 + 4 * PassoConcluir, "5. Iniciar agora", "",
+        botaoInicio = Acao(p, 100 + 4 * PassoConcluir, Lang.T("5. Iniciar agora", "5. Start now"), "",
              delegate { IniciarAgora(); });
         explicaInicio = (Label)p.Controls[p.Controls.Count - 1];
-        Acao(p, 100 + 5 * PassoConcluir, "Faça a Nyx te conhecer",
-             "Opcional: ela faz perguntas por voz sobre você (gostos, trabalho, como quer ser "
-             + "chamado). Precisa do passo 1 feito.",
+        Acao(p, 100 + 5 * PassoConcluir, Lang.T("Faça a Nyx te conhecer", "Let Nyx get to know you"),
+             Lang.T("Opcional: ela faz perguntas por voz sobre você (gostos, trabalho, como quer ser "
+             + "chamado). Precisa do passo 1 feito.", "Optional: she asks you questions by voice (tastes, work, how you want to be "
+             + "addressed). Needs step 1 done."),
              delegate { ConhecerAgora(); });
         explicaConhecer = (Label)p.Controls[p.Controls.Count - 1];
-        Acao(p, 100 + 6 * PassoConcluir, "Adicionar conectores",
-             "Opcional: ligue qualquer conector MCP.",
+        Acao(p, 100 + 6 * PassoConcluir, Lang.T("Adicionar conectores", "Add connectors"),
+             Lang.T("Opcional: ligue qualquer conector MCP.", "Optional: turn on any MCP connector."),
              delegate { Telas.Open(this, "conectores", Destino()); });
-        Acao(p, 100 + 7 * PassoConcluir, "Abrir a pasta", "Documentação e scripts.",
+        Acao(p, 100 + 7 * PassoConcluir, Lang.T("Abrir a pasta", "Open the folder"), Lang.T("Documentação e scripts.", "Documentation and scripts."),
              delegate { Abrir("explorer.exe", "\"" + Destino() + "\"", null); });
         return p;
     }
@@ -348,10 +392,10 @@ class Assistente : Form
     // Starts the assistant and only shows "iniciado" (green) after seeing the process running.
     void IniciarAgora()
     {
-        var chamado = "Olá " + nome.Text.Trim();
+        var chamado = Lang.T("Olá ", "Hi ") + nome.Text.Trim();
         botaoInicio.Enabled = false;
         explicaInicio.ForeColor = Laranja;
-        explicaInicio.Text = "Iniciando o Nyx... aguarde alguns segundos.";
+        explicaInicio.Text = Lang.T("Iniciando o Nyx... aguarde alguns segundos.", "Starting Nyx... wait a few seconds.");
         AtualizarPath();
         Telas.StartAssistant(Destino());
         int tentativas = 0;
@@ -367,16 +411,17 @@ class Assistente : Form
             {
                 botaoInicio.BackColor = Theme.Success;
                 botaoInicio.ForeColor = Fundo;
-                botaoInicio.Text = "✓ Nyx iniciado";
+                botaoInicio.Text = Lang.T("✓ Nyx iniciado", "✓ Nyx started");
                 explicaInicio.ForeColor = Theme.Success;
                 explicaInicio.Font = new Font(explicaInicio.Font, FontStyle.Bold);
-                explicaInicio.Text = "✓ Pronto! O Nyx está rodando e escutando. Já pode falar \""
+                explicaInicio.Text = Lang.T("✓ Pronto! O Nyx está rodando e escutando. Já pode falar \"",
+                                            "✓ Done! Nyx is running and listening. You can say \"")
                                      + chamado + "\".";
             }
             else
             {
                 explicaInicio.ForeColor = Theme.Error;
-                explicaInicio.Text = "✗ Não consegui iniciar. Abra o Painel do Nyx e tente de novo.";
+                explicaInicio.Text = Lang.T("✗ Não consegui iniciar. Abra o Painel do Nyx e tente de novo.", "✗ Could not start. Open the Nyx Panel and try again.");
             }
         };
         relogio.Start();
@@ -423,16 +468,16 @@ class Assistente : Form
         if (numero == 1) { var ignorada = Conferir(); }
         if (numero == 6)
         {
-            explicaInicio.Text = "Depois diga \"Olá " + nome.Text.Trim() + "\".";
+            explicaInicio.Text = Lang.T("Depois diga \"Olá ", "Then say \"Hi ") + nome.Text.Trim() + "\".";
             explicaInicio.ForeColor = Suave;
             explicaInicio.Font = Font;
             explicaConhecer.ForeColor = Suave;
             int topo = botaoSenha.Top, passo = 2;
-            Posicionar(botaoCelular, explicaCelular, celular.Checked, "Parear celular",
+            Posicionar(botaoCelular, explicaCelular, celular.Checked, Lang.T("Parear celular", "Pair phone"),
                        ref topo, ref passo);
-            Posicionar(botaoMensagens, explicaMensagens, mensagens.Checked, "Conectar mensagens",
+            Posicionar(botaoMensagens, explicaMensagens, mensagens.Checked, Lang.T("Conectar mensagens", "Connect messaging"),
                        ref topo, ref passo);
-            Posicionar(botaoInicio, explicaInicio, true, "Iniciar agora", ref topo, ref passo);
+            Posicionar(botaoInicio, explicaInicio, true, Lang.T("Iniciar agora", "Start now"), ref topo, ref passo);
         }
     }
 
@@ -441,8 +486,8 @@ class Assistente : Form
         if (avancar == null) return;
         // Escondido em vez de desativado: o texto desativado some no fundo escuro.
         voltar.Visible = atual > 0 && atual < 5 && !instalando && !instalado;
-        avancar.Text = atual == 4 && !instalado ? "Instalar"
-                       : atual == 5 ? "Fechar" : "Avançar";
+        avancar.Text = atual == 4 && !instalado ? Lang.T("Instalar", "Install")
+                       : atual == 5 ? Lang.T("Fechar", "Close") : Lang.T("Avançar", "Next");
         avancar.Enabled = !instalando
             && (atual != 0 || aceito.Checked)
             && (atual != 1 || (temPython && temClaude));
@@ -461,7 +506,7 @@ class Assistente : Form
     {
         string problema = null;
         if (!Regex.IsMatch(tratamento.Text.Trim(), @"^(\p{L}+( \p{L}+){0,3})?$"))
-            problema = "Tratamento: use só letras, em até quatro palavras.";
+            problema = Lang.T("Tratamento: use só letras, em até quatro palavras.", "Form of address: letters only, up to four words.");
         else problema = ProblemaDaPasta();
         if (problema == null) return true;
         MessageBox.Show(this, problema, Text, MessageBoxButtons.OK,
@@ -474,17 +519,17 @@ class Assistente : Form
         try
         {
             var destino = Destino();
-            if (!Path.IsPathRooted(pasta.Text.Trim())) return "Informe o caminho completo.";
+            if (!Path.IsPathRooted(pasta.Text.Trim())) return Lang.T("Informe o caminho completo.", "Enter the full path.");
             if (destino.IndexOfAny(new[] { '"', '%', '&' }) >= 0)
-                return "A pasta não pode ter aspas, % ou &.";
+                return Lang.T("A pasta não pode ter aspas, % ou &.", "The folder cannot contain quotes, % or &.");
             // Only updates a previous installation; never writes over something else.
             if (Directory.Exists(destino)
                 && Directory.GetFileSystemEntries(destino).Length > 0
                 && !File.Exists(Path.Combine(destino, @"assistente\nyx.py")))
-                return "A pasta já tem outros arquivos. Escolha uma pasta vazia ou nova.";
+                return Lang.T("A pasta já tem outros arquivos. Escolha uma pasta vazia ou nova.", "The folder already has other files. Choose an empty or new folder.");
             return null;
         }
-        catch (Exception erro) { return "Pasta inválida: " + erro.Message; }
+        catch (Exception erro) { return Lang.T("Pasta inválida: ", "Invalid folder: ") + erro.Message; }
     }
 
     string Destino() { return Path.GetFullPath(pasta.Text.Trim()).TrimEnd('\\'); }
@@ -539,18 +584,18 @@ class Assistente : Form
             if (raiz != null && File.Exists(Path.Combine(raiz,
                     @"Google\Chrome\Application\chrome.exe"))) temChrome = true;
         }
-        Marcar(situacaoWinget, null, temWinget, "disponível", WingetHelp);
-        Marcar(situacaoPython, botaoPython, temPython, "instalado", PythonHelp);
-        Marcar(situacaoClaude, botaoClaude, temClaude, "instalado", ClaudeHelp);
-        Marcar(situacaoChrome, botaoChrome, temChrome, "instalado", ChromeHelp);
+        Marcar(situacaoWinget, null, temWinget, Lang.T("disponível", "available"), WingetHelp);
+        Marcar(situacaoPython, botaoPython, temPython, Lang.T("instalado", "installed"), PythonHelp);
+        Marcar(situacaoClaude, botaoClaude, temClaude, Lang.T("instalado", "installed"), ClaudeHelp);
+        Marcar(situacaoChrome, botaoChrome, temChrome, Lang.T("instalado", "installed"), ChromeHelp);
         Atualizar();
     }
 
     // Official install guides: shown as a short clickable link when something is missing.
-    const string WingetHelp = "https://learn.microsoft.com/pt-br/windows/package-manager/winget/";
+    static string WingetHelp { get { return "https://learn.microsoft.com/" + Lang.T("pt-br", "en-us") + "/windows/package-manager/winget/"; } }
     const string PythonHelp = "https://docs.python.org/3.12/using/windows.html";
-    const string ClaudeHelp = "https://code.claude.com/docs/pt/setup";
-    const string ChromeHelp = "https://support.google.com/chrome/answer/95346?hl=pt-BR";
+    static string ClaudeHelp { get { return "https://code.claude.com/docs/" + Lang.T("pt", "en") + "/setup"; } }
+    static string ChromeHelp { get { return "https://support.google.com/chrome/answer/95346?hl=" + Lang.T("pt-BR", "en"); } }
 
     static string ShortLink(string url)
     {
@@ -571,7 +616,7 @@ class Assistente : Form
         }
         else
         {
-            var prefix = "✗ não encontrado. Como instalar: ";
+            var prefix = Lang.T("✗ não encontrado. Como instalar: ", "✗ not found. How to install: ");
             var shortLink = ShortLink(helpUrl);
             rotulo.Text = prefix + shortLink;
             if (link != null)
@@ -587,10 +632,11 @@ class Assistente : Form
     async Task ConferirFirecrawl()
     {
         if (!firecrawl.Checked) return;
-        situacaoFirecrawl.Text = "Conferindo o WSL e o Docker...";
+        situacaoFirecrawl.Text = Lang.T("Conferindo o WSL e o Docker...", "Checking WSL and Docker...");
         bool ok = await Responde("wsl.exe", "-d " + Distro + " --exec docker compose version");
-        situacaoFirecrawl.Text = ok ? "✓ WSL e Docker encontrados."
-            : "✗ Não achei Docker no " + Distro + ". Instale-os e marque de novo.";
+        situacaoFirecrawl.Text = ok ? Lang.T("✓ WSL e Docker encontrados.", "✓ WSL and Docker found.")
+            : Lang.T("✗ Não achei Docker no " + Distro + ". Instale-os e marque de novo.",
+                     "✗ Docker not found in " + Distro + ". Install them and tick again.");
         if (!ok) firecrawl.Checked = false;
     }
 
@@ -603,16 +649,16 @@ class Assistente : Form
             "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(destino, arquivo)
             + "\"" + extras;
         var lista = new List<Passo>();
-        lista.Add(new Passo { Nome = "Assistente de voz e modelos", Programa = "powershell.exe",
+        lista.Add(new Passo { Nome = Lang.T("Assistente de voz e modelos", "Voice assistant and models"), Programa = "powershell.exe",
             Argumentos = script(@"scripts\install.ps1",
                 " -Nome \"Nyx\" -Tratamento \""
                 + (tratamento.Text.Trim().Length == 0 ? "-" : tratamento.Text.Trim())
-                + "\"") });
+                + "\" -Idioma " + Lang.Current) });
         if (obscura.Checked)
             lista.Add(new Passo { Nome = "Obscura", Programa = "powershell.exe",
                 Argumentos = script(@"scripts\install-obscura.ps1", "") });
         if (celular.Checked)
-            lista.Add(new Passo { Nome = "scrcpy (celular)", Programa = "winget.exe",
+            lista.Add(new Passo { Nome = Lang.T("scrcpy (celular)", "scrcpy (phone)"), Programa = "winget.exe",
                 Argumentos = "install --id Genymobile.scrcpy --exact --disable-interactivity "
                     + "--accept-source-agreements --accept-package-agreements",
                 JaFeito = () => Responde("winget.exe",
@@ -622,10 +668,10 @@ class Assistente : Form
                 Argumentos = "-d " + Distro + " --cd \"" + Path.Combine(destino, "firecrawl")
                     + "\" --exec bash setup.sh" });
         if (mcps.Checked)
-            lista.Add(new Passo { Nome = "MCPs do Claude Code", Programa = "powershell.exe",
+            lista.Add(new Passo { Nome = Lang.T("MCPs do Claude Code", "Claude Code MCPs"), Programa = "powershell.exe",
                 Argumentos = script(@"scripts\install-mcps.ps1", "") });
         if (iniciar.Checked)
-            lista.Add(new Passo { Nome = "Início junto com o Windows",
+            lista.Add(new Passo { Nome = Lang.T("Início junto com o Windows", "Start with Windows"),
                 Programa = Path.Combine(destino, @"assistente\venv\Scripts\python.exe"),
                 Argumentos = "\"" + Path.Combine(destino, @"assistente\nyx.py")
                     + "\" --instalar" });
@@ -643,7 +689,7 @@ class Assistente : Form
         try
         {
             AtualizarPath();
-            situacaoInstalacao.Text = "Copiando os arquivos...";
+            situacaoInstalacao.Text = Lang.T("Copiando os arquivos...", "Copying files...");
             Extrair(Destino());
             Anotar(InstallControlPanel(Destino()));
             var passos = Passos();
@@ -654,28 +700,28 @@ class Assistente : Form
                 situacaoInstalacao.Text = passo.Nome + "...";
                 Anotar("=== " + passo.Nome + " ===");
                 if (passo.JaFeito != null && await Task.Run(passo.JaFeito))
-                    Anotar("Já instalado.");
+                    Anotar(Lang.T("Já instalado.", "Already installed."));
                 else
                 {
                     int codigo = await Executar(passo);
                     if (cancelado) throw new OperationCanceledException();
                     if (codigo != 0)
-                        throw new Exception(passo.Nome + " falhou (código " + codigo + ").");
+                        throw new Exception(passo.Nome + Lang.T(" falhou (código ", " failed (code ") + codigo + ").");
                 }
                 progresso.Value++;
             }
             instalado = true;
-            situacaoInstalacao.Text = "Instalação concluída. Clique em Avançar.";
+            situacaoInstalacao.Text = Lang.T("Instalação concluída. Clique em Avançar.", "Installation complete. Click Next.");
         }
         catch (OperationCanceledException)
         {
-            situacaoInstalacao.Text = "Instalação cancelada.";
+            situacaoInstalacao.Text = Lang.T("Instalação cancelada.", "Installation cancelled.");
         }
         catch (Exception erro)
         {
             Anotar(erro.Message);
-            situacaoInstalacao.Text = "Algo falhou. Veja o registro, corrija e clique em "
-                                      + "Instalar de novo.";
+            situacaoInstalacao.Text = Lang.T("Algo falhou. Veja o registro, corrija e clique em "
+                                      + "Instalar de novo.", "Something failed. Check the log, fix it and click Install again.");
         }
         finally
         {
@@ -691,14 +737,14 @@ class Assistente : Form
     {
         var recurso = Assembly.GetExecutingAssembly()
                               .GetManifestResourceStream("projeto.zip");
-        if (recurso == null) throw new Exception("O instalador está incompleto.");
+        if (recurso == null) throw new Exception(Lang.T("O instalador está incompleto.", "The installer is incomplete."));
         var raiz = destino + Path.DirectorySeparatorChar;
         using (var zip = new ZipArchive(recurso, ZipArchiveMode.Read))
             foreach (var item in zip.Entries)
             {
                 var caminho = Path.GetFullPath(Path.Combine(destino, item.FullName));
                 if (!caminho.StartsWith(raiz, StringComparison.OrdinalIgnoreCase))
-                    throw new Exception("Arquivo fora da pasta: " + item.FullName);
+                    throw new Exception(Lang.T("Arquivo fora da pasta: ", "File outside the folder: ") + item.FullName);
                 Directory.CreateDirectory(Path.GetDirectoryName(caminho));
                 item.ExtractToFile(caminho, true);
             }
@@ -709,7 +755,7 @@ class Assistente : Form
     public static string InstallControlPanel(string destination)
     {
         var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Nyx-Panel.exe");
-        if (resource == null) return "Painel do Nyx: não incluído neste instalador.";
+        if (resource == null) return Lang.T("Painel do Nyx: não incluído neste instalador.", "Nyx Panel: not included in this installer.");
         try
         {
             var exe = Path.Combine(destination, "Nyx-Panel.exe");
@@ -725,29 +771,36 @@ class Assistente : Form
             var oldShortcut = Path.Combine(Environment.GetFolderPath(
                 Environment.SpecialFolder.Programs), "Nyx.lnk");
             if (File.Exists(oldShortcut)) File.Delete(oldShortcut);   // replaced by the folder
+            // name (pt), name (en), arguments, description (pt), description (en)
             string[][] items =
             {
-                new[] { "Painel do Nyx", "", "Configurações, mensagens, celular e início" },
-                new[] { "Iniciar o Nyx", "--tela iniciar", "Liga o assistente agora" },
-                new[] { "Conectar mensagens", "--tela mensagens", "WhatsApp, Teams, Facebook e Gmail" },
-                new[] { "Parear celular", "--tela celular", "Parear e espelhar um Android" },
-                new[] { "Outro ponto de entrada", "--tela call", "Converse com a Nyx por outro aparelho" },
-                new[] { "Criar senha falada", "--tela senha", "Senha para ações sensíveis" },
-                new[] { "Tratamento", "--tela nome", "Como o Nyx te chama" },
-                new[] { "Adicionar conectores", "--tela conectores", "Conectores MCP extras" },
+                new[] { "Painel do Nyx", "Nyx Panel", "", "Configurações, mensagens, celular e início", "Settings, messaging, phone and startup" },
+                new[] { "Iniciar o Nyx", "Start Nyx", "--tela iniciar", "Liga o assistente agora", "Starts the assistant now" },
+                new[] { "Conectar mensagens", "Connect messaging", "--tela mensagens", "WhatsApp, Teams, Facebook e Gmail", "WhatsApp, Teams, Facebook and Gmail" },
+                new[] { "Parear celular", "Pair phone", "--tela celular", "Parear e espelhar um Android", "Pair and mirror an Android phone" },
+                new[] { "Outro ponto de entrada", "Another entry point", "--tela call", "Converse com a Nyx por outro aparelho", "Talk to Nyx from another device" },
+                new[] { "Criar senha falada", "Create spoken password", "--tela senha", "Senha para ações sensíveis", "Password for sensitive actions" },
+                new[] { "Tratamento", "Form of address", "--tela nome", "Como o Nyx te chama", "How Nyx addresses you" },
+                new[] { "Adicionar conectores", "Add connectors", "--tela conectores", "Conectores MCP extras", "Extra MCP connectors" },
             };
             foreach (var item in items)
-                MakeShortcut(Path.Combine(folder, item[0] + ".lnk"), exe, item[1], destination,
-                             item[2]);
+            {
+                // The shortcut of the other language (from an earlier install) goes away.
+                var other = Path.Combine(folder, item[Lang.En ? 0 : 1] + ".lnk");
+                if (File.Exists(other)) File.Delete(other);
+                MakeShortcut(Path.Combine(folder, item[Lang.En ? 1 : 0] + ".lnk"), exe, item[2],
+                             destination, item[Lang.En ? 4 : 3]);
+            }
             MakeShortcut(Path.Combine(Environment.GetFolderPath(
                 Environment.SpecialFolder.DesktopDirectory), "Nyx.lnk"), exe, "", destination,
-                "Painel do Nyx");
-            return "Painel do Nyx instalado. Atalhos: área de trabalho (Nyx) e menu Iniciar > Nyx.";
+                Lang.T("Painel do Nyx", "Nyx Panel"));
+            return Lang.T("Painel do Nyx instalado. Atalhos: área de trabalho (Nyx) e menu Iniciar > Nyx.",
+                          "Nyx Panel installed. Shortcuts: desktop (Nyx) and Start menu > Nyx.");
         }
         catch (Exception error)
         {
-            return "Painel do Nyx não foi instalado (" + error.Message + "). "
-                   + "Feche o painel, se estiver aberto, e instale de novo.";
+            return Lang.T("Painel do Nyx não foi instalado (", "Nyx Panel was not installed (") + error.Message + "). "
+                   + Lang.T("Feche o painel, se estiver aberto, e instale de novo.", "Close the panel if it is open and install again.");
         }
     }
 
@@ -843,7 +896,7 @@ class Assistente : Form
     void AoFechar(object origem, FormClosingEventArgs e)
     {
         if (!instalando) return;
-        var resposta = MessageBox.Show(this, "A instalação está em andamento. Interromper?",
+        var resposta = MessageBox.Show(this, Lang.T("A instalação está em andamento. Interromper?", "The installation is in progress. Stop it?"),
                                        Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         e.Cancel = true;          // the window closes later, when the step finishes
         if (resposta != DialogResult.Yes) return;
@@ -863,6 +916,7 @@ class Assistente : Form
 
     public bool Ensaiar(string destino, string nomeTeste, string tratamentoTeste)
     {
+        MoveToSecondary();
         Show();
         pasta.Text = destino;
         nome.Text = nomeTeste;
@@ -885,9 +939,22 @@ class Assistente : Form
         return certo;
     }
 
+    // Test windows go to the secondary monitor, when there is one, to stay off the main screen.
+    void MoveToSecondary()
+    {
+        foreach (var screen in Screen.AllScreens)
+            if (!screen.Primary)
+            {
+                StartPosition = FormStartPosition.Manual;
+                Location = new Point(screen.WorkingArea.Left + 40, screen.WorkingArea.Top + 40);
+                return;
+            }
+    }
+
     public void Capturar(string saida)
     {
         Directory.CreateDirectory(saida);
+        MoveToSecondary();
         Show();
         for (int i = 0; i < paginas.Count; i++)
         {
@@ -905,5 +972,39 @@ class Assistente : Form
             }
         }
         Close();
+    }
+}
+
+// First window: asks the language of the installer and of the installed assistant.
+// The choice defaults to the language of Windows. Closing the window keeps that default.
+static class LanguageChooser
+{
+    public static string Ask()
+    {
+        string chosen = Lang.Windows;
+        using (var form = new Form())
+        {
+            Theme.ApplyWindow(form, "Nyx");
+            form.ClientSize = new Size(420, 250);
+            var logo = new PictureBox { Bounds = new Rectangle(150, 14, 120, 120),
+                                        SizeMode = PictureBoxSizeMode.Zoom };
+            var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png");
+            if (resource != null) logo.Image = Image.FromStream(resource);
+            form.Controls.Add(logo);
+            var title = Theme.Label("Language / Idioma", 0, 140, 420, 26, Theme.Text);
+            title.TextAlign = ContentAlignment.MiddleCenter;
+            title.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+            form.Controls.Add(title);
+            var english = Theme.Button("English", 40, 184, 160);
+            var portuguese = Theme.Button("Português (Brasil)", 220, 184, 160);
+            (Lang.Windows == "pt" ? portuguese : english).BackColor = Theme.Accent;
+            (Lang.Windows == "pt" ? portuguese : english).ForeColor = Theme.Background;
+            english.Click += delegate { chosen = "en"; form.Close(); };
+            portuguese.Click += delegate { chosen = "pt"; form.Close(); };
+            form.Controls.AddRange(new Control[] { english, portuguese });
+            form.AcceptButton = Lang.Windows == "pt" ? portuguese : english;
+            form.ShowDialog();
+        }
+        return chosen;
     }
 }

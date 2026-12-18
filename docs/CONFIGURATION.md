@@ -287,3 +287,12 @@ O link contém a chave de pareamento: não o compartilhe. **Gerar link novo** tr
 aberto para a internet (sem redirecionamento de porta). Uma conversa por
 vez, com a senha e o "confirmo" de sempre. O que abre uma janela no PC (como o agente do Claude
 Code) ainda precisa ser respondido no PC. Um silêncio longo encerra a conversa.
+
+
+## Idioma (`language`)
+
+O instalador pergunta o idioma na primeira janela (`pt` ou `en`) e grava `"language"` em
+`%LOCALAPPDATA%\Nyx\config.json` (`configure.py --language en`). Com `en`, "Olá Nyx" e "Hi Nyx"
+abrem a conversa em inglês (saudação e voz Kokoro feminina em inglês), e o Painel e a carinha
+aparecem em inglês. Sem a chave, tudo continua em português. `NYX_LANGUAGE=en` força o idioma das
+telas (testes). Ainda só em português: as outras janelas do Painel e a senha falada.

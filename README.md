@@ -2,9 +2,10 @@
 
 # Nyx
 
-[![Nyx demo](docs/images/demo.gif)](https://github.com/Carignato/nyx/releases/download/v1.10.0/nyx-demo.mp4)
+[![Nyx demo](docs/images/demo-en.gif)](https://github.com/Carignato/nyx/releases/download/v1.11.0/nyx-intro-en.mp4)
 
-▶ [Watch the full video with sound (65 s, in Portuguese)](https://github.com/Carignato/nyx/releases/download/v1.10.0/nyx-demo.mp4)
+▶ [Watch the full video with sound (65 s, in English)](https://github.com/Carignato/nyx/releases/download/v1.11.0/nyx-intro-en.mp4)
+· [Portuguese version](https://github.com/Carignato/nyx/releases/download/v1.10.0/nyx-demo.mp4)
 
 Nyx is a voice assistant for Windows that speaks Portuguese and English. Say **"Hi Nyx"** or
 **"Olá Nyx"**, ask, and it acts on your PC using the Claude Agent SDK. The wake word and speech
@@ -20,9 +21,12 @@ signed in to your account. An NVIDIA card is recommended.
 
 1. Download `Nyx-Installer.exe` from [Releases](https://github.com/Carignato/nyx/releases/latest).
 2. Check the SHA-256 shown there and run it. The file is not signed: click **More info > Run anyway**.
-3. Open **Painel do Nyx** (Start menu > Nyx), sign in, create the spoken password and start.
+3. Pick **English** or **Português** in the first window. The choice sets the installer language, the
+   assistant's default language (greeting and voice) and the Nyx Panel language.
+4. Open **Nyx Panel** (Start menu > Nyx), sign in, create the spoken password and start.
 
-The installer and the app screens are in Portuguese.
+The installer, the panel home and connectors pages, and the face are translated. The other panel
+windows and the docs are still Portuguese only.
 
 ## Connectors
 

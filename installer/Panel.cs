@@ -14,9 +14,9 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Painel do Nyx")]
+[assembly: AssemblyTitle("Nyx Panel")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.10.0.0")]
+[assembly: AssemblyVersion("1.11.0.0")]
 
 static class PanelProgram
 {
@@ -94,8 +94,9 @@ class ControlPanel : Form
         new[] { "facebook", "Messenger", "messenger" },
     };
 
-    static readonly string[] SectionNames = { "Início", "Conectores", "Conversa", "Segurança",
-                                              "Sistema" };
+    static readonly string[] SectionNames = {
+        Lang.T("Início", "Home"), Lang.T("Conectores", "Connectors"),
+        Lang.T("Conversa", "Chat"), Lang.T("Segurança", "Security"), Lang.T("Sistema", "System") };
     static readonly char[] SectionGlyphs = { '\uE80F', '\uE71B', '\uE8BD', '\uE72E', '\uE713' };
 
     readonly string root;
@@ -118,7 +119,7 @@ class ControlPanel : Form
         this.root = root;
         assistantDir = Path.Combine(root, "assistente");
         SuspendLayout();
-        Theme.ApplyWindow(this, "Painel do Nyx");
+        Theme.ApplyWindow(this, Lang.T("Painel do Nyx", "Nyx Panel"));
         var name = Telas.AssistantName();
 
         // Left: small logo, the name and the menu. Each item shows one page on the right.
@@ -156,7 +157,7 @@ class ControlPanel : Form
         BuildSystem();
         foreach (var page in pages) Controls.Add(page);
 
-        var close = Theme.PrimaryButton("Fechar", 736, 508, 100);
+        var close = Theme.PrimaryButton(Lang.T("Fechar", "Close"), 736, 508, 100);
         close.Click += delegate { Close(); };
         Controls.Add(close);
 
@@ -262,46 +263,54 @@ class ControlPanel : Form
 
     void BuildHome(string name)
     {
-        var page = NewPage("Início", null);
+        var page = NewPage(Lang.T("Início", "Home"), null);
         wakeHint = Theme.Label("", 0, 46, 575, 34, Theme.Text);
         wakeHint.Font = new Font("Segoe UI", 13f);
         page.Controls.Add(wakeHint);
         assistant = AddRow(page, 92, Icons.Glyph('\uE720', 40, Icons.Tint, Theme.Accent),
-            "Assistente", "conferindo...", "Iniciar agora", delegate { StartAssistant(); },
-            "Liga o assistente, que fica esperando o chamado.");
-        account = AddRow(page, 156, Icons.Brand("claude", 40), "Conta do Claude", "conferindo...",
-            "Entrar", delegate { Launch("cmd.exe", "/k claude", root); },
-            "Conecta o Claude Code à sua conta. Abre um terminal com o comando claude.");
-        page.Controls.Add(Theme.Label("Primeira vez? Entre na conta, crie a senha em Segurança e "
-            + "ligue o que quiser em Conectores.", 0, 236, 575, 44, Theme.Muted));
+            Lang.T("Assistente", "Assistant"), Lang.T("conferindo...", "checking..."),
+            Lang.T("Iniciar agora", "Start now"), delegate { StartAssistant(); },
+            Lang.T("Liga o assistente, que fica esperando o chamado.",
+                   "Starts the assistant, which then waits for its wake call."));
+        account = AddRow(page, 156, Icons.Brand("claude", 40), Lang.T("Conta do Claude", "Claude account"),
+            Lang.T("conferindo...", "checking..."),
+            Lang.T("Entrar", "Sign in"), delegate { Launch("cmd.exe", "/k claude", root); },
+            Lang.T("Conecta o Claude Code à sua conta. Abre um terminal com o comando claude.",
+                   "Connects Claude Code to your account. Opens a terminal running claude."));
+        page.Controls.Add(Theme.Label(Lang.T("Primeira vez? Entre na conta, crie a senha em Segurança e "
+            + "ligue o que quiser em Conectores.", "First time? Sign in, create the password under "
+            + "Security and turn on what you want under Connectors."), 0, 236, 575, 44, Theme.Muted));
     }
 
     void BuildConnectors()
     {
-        var page = NewPage("Conectores", "Clique num serviço para conectar ou ver os detalhes.");
-        string messages = "O login é feito por você, na janela do navegador. Senhas, QR code e "
-            + "códigos nunca passam pelo Claude.";
-        AddTile(page, "whatsapp", 0, 0, Icons.Brand("whatsapp", 44), "WhatsApp", "conferindo...",
+        var page = NewPage(Lang.T("Conectores", "Connectors"), Lang.T("Clique num serviço para conectar ou ver os detalhes.", "Click a service to connect it or see the details."));
+        string messages = Lang.T("O login é feito por você, na janela do navegador. Senhas, QR code e "
+            + "códigos nunca passam pelo Claude.", "You sign in yourself, in the browser window. "
+            + "Passwords, QR codes and codes never go through Claude.");
+        string checking = Lang.T("conferindo...", "checking...");
+        AddTile(page, "whatsapp", 0, 0, Icons.Brand("whatsapp", 44), "WhatsApp", checking,
                 "mensagens", messages);
         AddTile(page, "teams", 1, 0, Icons.Glyph('\uE8BD', 44, Color.FromArgb(80, 89, 201), Color.White),
-                "Teams", "conferindo...", "mensagens", messages);
-        AddTile(page, "facebook", 0, 1, Icons.Brand("messenger", 44), "Messenger", "conferindo...",
+                "Teams", checking, "mensagens", messages);
+        AddTile(page, "facebook", 0, 1, Icons.Brand("messenger", 44), "Messenger", checking,
                 "mensagens", messages);
-        AddTile(page, "gmail", 1, 1, Icons.Brand("gmail", 44), "Gmail", "conferindo...",
+        AddTile(page, "gmail", 1, 1, Icons.Brand("gmail", 44), "Gmail", checking,
                 "mensagens", messages);
-        AddTile(page, "phone", 0, 2, Icons.Brand("android", 44), "Celular Android",
-                "conferindo...", "celular", "A Nyx controla um Android pela rede (scrcpy). "
-                + "No celular: Opções do desenvolvedor > Depuração por Wi-Fi.");
-        AddTile(page, "stremio", 1, 2, Icons.Brand("stremio", 44), "Stremio", "conferindo...",
-                "stremio", "Filmes e séries por voz, e transmitir para a TV ou o celular.");
-        AddTile(page, "steam", 0, 3, Icons.Brand("steam", 44), "Steam", "pronta, nada a configurar",
-                null, "A Nyx abre jogos e telas da Steam por voz.");
+        AddTile(page, "phone", 0, 2, Icons.Brand("android", 44), Lang.T("Celular Android", "Android phone"),
+                checking, "celular", Lang.T("A Nyx controla um Android pela rede (scrcpy). "
+                + "No celular: Opções do desenvolvedor > Depuração por Wi-Fi.", "Nyx controls an Android over the network (scrcpy). "
+                + "On the phone: Developer options > Wireless debugging."));
+        AddTile(page, "stremio", 1, 2, Icons.Brand("stremio", 44), "Stremio", checking,
+                "stremio", Lang.T("Filmes e séries por voz, e transmitir para a TV ou o celular.", "Movies and shows by voice, and casting to the TV or a phone."));
+        AddTile(page, "steam", 0, 3, Icons.Brand("steam", 44), "Steam", Lang.T("pronta, nada a configurar", "ready, nothing to set up"),
+                null, Lang.T("A Nyx abre jogos e telas da Steam por voz.", "Nyx opens Steam games and screens by voice."));
         AddTile(page, "home", 1, 3, Icons.Glyph('\uE80F', 44, Color.FromArgb(3, 169, 244), Color.White),
-                "Casa inteligente", "conferindo...", "home",
-                "Home Assistant: luzes, TV, tomadas e portões por voz.");
-        AddTile(page, "extras", 0, 4, Icons.Brand("modelcontextprotocol", 44), "Outros conectores",
-                "servidores MCP extras", "conectores",
-                "Ligue qualquer servidor MCP. Vale na próxima vez que você chamar a Nyx.");
+                Lang.T("Casa inteligente", "Smart home"), checking, "home",
+                Lang.T("Home Assistant: luzes, TV, tomadas e portões por voz.", "Home Assistant: lights, TV, outlets and gates by voice."));
+        AddTile(page, "extras", 0, 4, Icons.Brand("modelcontextprotocol", 44), Lang.T("Outros conectores", "Other connectors"),
+                Lang.T("servidores MCP extras", "extra MCP servers"), "conectores",
+                Lang.T("Ligue qualquer servidor MCP. Vale na próxima vez que você chamar a Nyx.", "Turn on any MCP server. It applies the next time you call Nyx."));
     }
 
     void BuildConversation()
@@ -406,13 +415,13 @@ class ControlPanel : Form
 
     void ShowState(State state)
     {
-        Mark(account.State, state.LoggedIn, "conectada", "ainda não entrou");
-        Mark(password.State, state.HasPassword, "criada", "ainda sem senha");
-        password.Button.Text = state.HasPassword ? "Trocar senha" : "Criar senha";
-        Mark(assistant.State, state.Running, "rodando", "parado");
-        assistant.Button.Text = state.Running ? "Já está rodando" : "Iniciar agora";
-        wakeHint.Text = state.Running ? "Diga \"Olá " + Telas.AssistantName() + "\"."
-                                      : "O assistente está parado.";
+        Mark(account.State, state.LoggedIn, Lang.T("conectada", "connected"), Lang.T("ainda não entrou", "not signed in yet"));
+        Mark(password.State, state.HasPassword, Lang.T("criada", "created"), Lang.T("ainda sem senha", "no password yet"));
+        password.Button.Text = state.HasPassword ? Lang.T("Trocar senha", "Change password") : Lang.T("Criar senha", "Create password");
+        Mark(assistant.State, state.Running, Lang.T("rodando", "running"), Lang.T("parado", "stopped"));
+        assistant.Button.Text = state.Running ? Lang.T("Já está rodando", "Already running") : Lang.T("Iniciar agora", "Start now");
+        wakeHint.Text = state.Running ? Lang.T("Diga \"Olá ", "Say \"Hi ") + Telas.AssistantName() + "\"."
+                                      : Lang.T("O assistente está parado.", "The assistant is stopped.");
         wakeHint.ForeColor = state.Running ? Theme.Text : Theme.Accent;
         foreach (var service in MessagingNames)
             Optional(tiles[service[0]].State, state.Accounts.Contains(service[0]));
@@ -442,8 +451,8 @@ class ControlPanel : Form
             if (code > 0) model = model.Substring(0, code);
             headline = "✓ " + model;
         }
-        else if (state == "paired") headline = "!  pareado, não conectado";
-        else if (state == "disconnected" || state == "missing") headline = "•  desconectado";
+        else if (state == "paired") headline = Lang.T("!  pareado, não conectado", "!  paired, not connected");
+        else if (state == "disconnected" || state == "missing") headline = Lang.T("•  desconectado", "•  disconnected");
         else headline = "✗ " + (Api.Failed(answer) ? Api.Text(answer, "erro")
                                                    : Api.Text(answer, "message"));
         var label = tiles["phone"].State;
@@ -460,11 +469,11 @@ class ControlPanel : Form
         var label = tiles["stremio"].State;
         if (Api.Failed(answer) || !Api.Flag(answer, "installed"))
         {
-            Say(label, "•  não instalado", Theme.Muted);
+            Say(label, Lang.T("•  não instalado", "•  not installed"), Theme.Muted);
             return;
         }
         bool open = Api.Flag(answer, "app") || Api.Flag(answer, "web");
-        Say(label, open ? "✓ aberto" : "•  fechado", open ? Theme.Success : Theme.Muted);
+        Say(label, open ? Lang.T("✓ aberto", "✓ open") : Lang.T("•  fechado", "•  closed"), open ? Theme.Success : Theme.Muted);
     }
 
     async void RefreshHome()
@@ -474,11 +483,11 @@ class ControlPanel : Form
         var label = tiles["home"].State;
         if (Api.Failed(answer) || !Api.Flag(answer, "conectado"))
         {
-            Say(label, "•  não conectado", Theme.Muted);
+            Say(label, Lang.T("•  não conectado", "•  not connected"), Theme.Muted);
             return;
         }
-        if (!Api.Flag(answer, "online")) { Say(label, "✗  HA não responde", Theme.Error); return; }
-        Say(label, "✓ " + Api.Text(answer, "liberados") + " dispositivos liberados", Theme.Success);
+        if (!Api.Flag(answer, "online")) { Say(label, Lang.T("✗  HA não responde", "✗  HA not responding"), Theme.Error); return; }
+        Say(label, "✓ " + Api.Text(answer, "liberados") + Lang.T(" dispositivos liberados", " devices allowed"), Theme.Success);
     }
 
     static void Mark(Label label, bool done, string yes, string no)
@@ -489,7 +498,7 @@ class ControlPanel : Form
     // Connectors are optional: "not connected" is grey, not a warning.
     static void Optional(Label label, bool connected)
     {
-        Say(label, connected ? "✓ conectado" : "•  não conectado",
+        Say(label, connected ? Lang.T("✓ conectado", "✓ connected") : Lang.T("•  não conectado", "•  not connected"),
             connected ? Theme.Success : Theme.Muted);
     }
 

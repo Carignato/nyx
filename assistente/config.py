@@ -46,12 +46,19 @@ def carregar(arquivo=ARQUIVO):
     return dict(PADRAO)
 
 
+def normalize_language(value):
+    """"en" or "pt" (the default) from whatever the file holds."""
+    return "en" if str(value or "").strip().lower().startswith("en") else "pt"
+
+
 def _limpas(formas):
     return list(dict.fromkeys(f.strip().lower() for f in formas if f.strip()))
 
 
 _dados = carregar()
 NOME = _dados["nome"].strip()
+# Language chosen in the installer: "en" makes both wake calls open the conversation in English.
+LANGUAGE = normalize_language(_dados.get("language"))
 TRATAMENTO = _dados["tratamento"].strip()      # empty: no form of address
 # Forms the Vosk recognizer (sound) may hear, lowercase and with accents.
 CHAMADOS = _limpas(_dados["chamados"] or [NOME, *_dados["variacoes"]])

@@ -43,7 +43,7 @@ $carinha = Join-Path $dist 'Nyx-Face.exe'
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 `
     "/out:$carinha" "/win32icon:$icone" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
-    (Join-Path $PSScriptRoot 'Face.cs') (Join-Path $PSScriptRoot 'Eye.cs')
+    (Join-Path $PSScriptRoot 'Face.cs') (Join-Path $PSScriptRoot 'Eye.cs') $tema
 if ($LASTEXITCODE) { throw 'A compilacao da carinha falhou.' }
 
 # Draws on the screen and locates controls (assistente/screen.py). Uses the WPF UI Automation.

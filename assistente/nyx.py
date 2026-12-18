@@ -287,6 +287,8 @@ def ouvir():
                         language = detector.processar(bloco)
                         if language:
                             break
+            if config.LANGUAGE == "en":
+                language = "en"       # English install: both wake calls open the conversation in English
             gatilho = time.time()
             logging.info("Gatilho detectado (%s)", language)
             state.definir("acordando")

@@ -1,7 +1,7 @@
 # Prepara o assistente: ambiente Python, modelos e vozes locais e a saudacao.
 # Uso: powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 # The graphical installer passes -Nome (always Nyx), -Tratamento ("-" = none), -ComoSoa (ignored) and
-param([string]$Nome, [string]$Tratamento, [string]$ComoSoa)
+param([string]$Nome, [string]$Tratamento, [string]$ComoSoa, [string]$Idioma = 'pt')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ProgressPreference = 'SilentlyContinue'      # the progress bar makes the download very slow
@@ -60,7 +60,7 @@ Write-Host ''
 $env:PYTHONIOENCODING = 'utf-8'
 if ($Nome) {
     if ($Tratamento -eq '-') { $Tratamento = '' }
-    & $python (Join-Path $base 'configure.py') "--nome=$Nome" "--tratamento=$Tratamento" "--variacoes=$ComoSoa"
+    & $python (Join-Path $base 'configure.py') "--nome=$Nome" "--tratamento=$Tratamento" "--variacoes=$ComoSoa" "--language=$Idioma"
 } else {
     & $python (Join-Path $base 'configure.py')
 }

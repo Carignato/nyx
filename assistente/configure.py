@@ -34,11 +34,21 @@ def perguntar():
         print(problema)
 
 
-def gravar(tratamento, arquivo=config.ARQUIVO):
-    """Writes the configuration. The name and the wake sound are always those of config.PADRAO."""
+def gravar(tratamento, arquivo=config.ARQUIVO, language=None):
+    """Writes the configuration. The name and the wake sound are always those of config.PADRAO.
+
+    The language ("pt"/"en") is kept from the existing file unless a new one is given.
+    """
     arquivo.parent.mkdir(parents=True, exist_ok=True)
-    arquivo.write_text(json.dumps({**config._fixos(), "tratamento": tratamento},
-                                  ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        previous = json.loads(arquivo.read_text(encoding="utf-8")).get("language")
+    except (OSError, ValueError, AttributeError):
+        previous = None
+    dados = {**config._fixos(), "tratamento": tratamento}
+    chosen = language or previous
+    if chosen:
+        dados["language"] = config.normalize_language(chosen)
+    arquivo.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 async def gerar_saudacao(tratamento):
@@ -69,6 +79,7 @@ def principal(argumentos=None):
     opcoes.add_argument("--nome", help="ignorado: o nome é sempre Nyx")
     opcoes.add_argument("--tratamento")
     opcoes.add_argument("--variacoes", default="", help="ignorado")
+    opcoes.add_argument("--language", choices=("pt", "en"), help="interface and voice language")
     pedido = opcoes.parse_args(argumentos)
     if pedido.tratamento is None:
         tratamento = perguntar()
@@ -77,9 +88,12 @@ def principal(argumentos=None):
         problema = validar_tratamento(tratamento)
         if problema:
             raise SystemExit(problema)
-    gravar(tratamento)
+    gravar(tratamento, language=pedido.language)
     asyncio.run(gerar_saudacao(tratamento))
-    print(f'\nSalvo. Chame com "Olá {config.PADRAO["nome"]}".')
+    if config.normalize_language(pedido.language) == "en":
+        print(f'\nSaved. Say "Hi {config.PADRAO["nome"]}" (or "Olá {config.PADRAO["nome"]}").')
+    else:
+        print(f'\nSalvo. Chame com "Olá {config.PADRAO["nome"]}".')
     print("Se o assistente já estiver aberto, reinicie o Windows ou o processo nyx.py.")
 
 

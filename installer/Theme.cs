@@ -1,8 +1,63 @@
 // Shared look of the installer and the control panel (.NET Framework 4.x, C# 5).
 using System;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text.RegularExpressions;
 using System.Reflection;
 using System.Windows.Forms;
+
+// UI language shared by the installer and the panel: "pt" (default) or "en".
+// Order: --lang on the command line (Set), NYX_LANGUAGE, "language" in %LOCALAPPDATA%\Nyx\config.json.
+static class Lang
+{
+    static string current;
+
+    public static string Current
+    {
+        get { if (current == null) current = Detect(); return current; }
+    }
+
+    public static bool En { get { return Current == "en"; } }
+
+    public static void Set(string code) { current = Normalize(code) ?? "pt"; }
+
+    // T("texto em portugues", "english text")
+    public static string T(string pt, string en) { return En ? en : pt; }
+
+    public static string Normalize(string code)
+    {
+        if (code == null) return null;
+        code = code.Trim().ToLowerInvariant();
+        if (code.StartsWith("en")) return "en";
+        if (code.StartsWith("pt")) return "pt";
+        return null;
+    }
+
+    // Language of Windows, used as the default choice in the installer.
+    public static string Windows
+    {
+        get { return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "pt" ? "pt" : "en"; }
+    }
+
+    static string Detect()
+    {
+        var env = Normalize(Environment.GetEnvironmentVariable("NYX_LANGUAGE"));
+        if (env != null) return env;
+        try
+        {
+            var file = Path.Combine(Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData), "Nyx", "config.json");
+            if (File.Exists(file))
+            {
+                var match = Regex.Match(File.ReadAllText(file), "\"language\"\\s*:\\s*\"([a-zA-Z-]+)\"");
+                if (match.Success) return Normalize(match.Groups[1].Value) ?? "pt";
+            }
+        }
+        catch (Exception) { }
+        return "pt";
+    }
+}
 
 static class Theme
 {

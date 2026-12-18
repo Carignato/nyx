@@ -87,8 +87,9 @@ class Cena
     const float RaioPainel = 30f;
     public static readonly string[] Estados =
         { "dormindo", "acordando", "ouvindo", "pensando", "trabalhando", "falando", "erro", "pausada", "mudo" };
-    static readonly string[] Nomes =
-        { "Dormindo", "Acordando", "Ouvindo", "Pensando", "Trabalhando", "Falando", "Sem microfone", "Pausada", "Microfone cortado" };
+    static readonly string[] Nomes = Lang.En
+        ? new[] { "Sleeping", "Waking up", "Listening", "Thinking", "Working", "Speaking", "No microphone", "Paused", "Microphone muted" }
+        : new[] { "Dormindo", "Acordando", "Ouvindo", "Pensando", "Trabalhando", "Falando", "Sem microfone", "Pausada", "Microfone cortado" };
 
     // Nyx palette (same values as Theme.cs and the logo).
     static readonly Color Marinho = Color.FromArgb(16, 22, 36);
@@ -1230,9 +1231,9 @@ class Janela : Form
         AplicarTamanho();
 
         var menu = new ContextMenuStrip();
-        var acordar = new ToolStripMenuItem("Acordar agora (como dizer Olá Nyx)");
+        var acordar = new ToolStripMenuItem(Lang.T("Acordar agora (como dizer Olá Nyx)", "Wake now (like saying Hi Nyx)"));
         acordar.Click += delegate { Comando("acordar"); };
-        var pausar = new ToolStripMenuItem("Pausar a escuta");
+        var pausar = new ToolStripMenuItem(Lang.T("Pausar a escuta", "Pause listening"));
         pausar.Click += delegate
         {
             // "mudo": the conversation cut the microphone; "microfone" turns it back on.
@@ -1253,13 +1254,13 @@ class Janela : Form
             tamanhos.DropDownItems.Add(nomes[i], null, delegate { Redimensionar(v); });
         }
         menu.Items.Add(tamanhos);
-        menu.Items.Add("Fechar a carinha", null, delegate { Encerrar("closed from its menu"); });
+        menu.Items.Add(Lang.T("Fechar a carinha", "Close the face"), null, delegate { Encerrar("closed from its menu"); });
         menu.Opening += delegate
         {
             acordar.Enabled = !demo && cena.Nome == "dormindo";
             bool pausada = cena.Nome == "pausada";
             bool mudo = cena.Nome == "mudo";
-            pausar.Text = mudo ? "Ligar o microfone" : pausada ? "Retomar a escuta" : "Pausar a escuta";
+            pausar.Text = mudo ? Lang.T("Ligar o microfone", "Turn the microphone on") : pausada ? Lang.T("Retomar a escuta", "Resume listening") : Lang.T("Pausar a escuta", "Pause listening");
             pausar.Enabled = !demo && (pausada || mudo || cena.Nome == "dormindo");
         };
         ContextMenuStrip = menu;
