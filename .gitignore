@@ -18,7 +18,8 @@ assistente/model-en/
 assistente/whisper/
 assistente/phrases/
 assistente/kokoro/
-assistente/phonon/
+assistente/phonon/*
+!assistente/phonon/butler-light.safetensors
 assistente/*.mp3
 !assistente/background_music.mp3
 *.parcial
