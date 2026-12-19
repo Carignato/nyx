@@ -50,3 +50,7 @@ Third-party code keeps its own license: `firecrawl/obscura.patch` is AGPL-3.0, a
 ## License
 
 [MIT](LICENSE) for Nyx's own code. Third-party parts keep their own licenses (hls.js, icons, voice models); service names and logos belong to their owners.
+
+## Credits
+
+Background music under the voice ("Clean Soul"): Kevin MacLeod ([incompetech.com](https://incompetech.com)), licensed under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). Set `"background_music": 0` in `config.json` to turn it off.

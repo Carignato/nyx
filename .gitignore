@@ -20,6 +20,7 @@ assistente/phrases/
 assistente/kokoro/
 assistente/phonon/
 assistente/*.mp3
+!assistente/background_music.mp3
 *.parcial
 
 # Instalador gerado (publique como arquivo de uma Release)

@@ -48,3 +48,7 @@ Código de terceiros segue a licença própria: `firecrawl/obscura.patch` é AGP
 ## Licença
 
 [MIT](LICENSE) para o código da Nyx. Partes de terceiros mantêm as próprias licenças (hls.js, ícones, modelos de voz); nomes e logos dos serviços são dos donos.
+
+## Créditos
+
+Música de fundo sob a voz ("Clean Soul"): Kevin MacLeod ([incompetech.com](https://incompetech.com)), licença [Creative Commons Atribuição 4.0](https://creativecommons.org/licenses/by/4.0/deed.pt-br). Use `"background_music": 0` no `config.json` para desligar.
