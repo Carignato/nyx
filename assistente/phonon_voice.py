@@ -1,7 +1,7 @@
 """Optional local Phonon voice (a designed butler voice) for Brazilian Portuguese: CPU only, no network. 24 kHz, mono.
 
-The model and voice files live in the `phonon` folder. The model is licensed CC BY-NC 4.0 and is
-gated on Hugging Face, so Nyx neither ships nor downloads it: without the files, Kokoro speaks.
+The model and voice files live in the `phonon` folder and ship with Nyx (see phonon/NOTICE.md: the model is
+licensed CC BY-NC 4.0, so non-commercial use only). Without the files, Kokoro speaks.
 """
 import asyncio
 import logging

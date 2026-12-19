@@ -20,6 +20,11 @@ assistente/phrases/
 assistente/kokoro/
 assistente/phonon/*
 !assistente/phonon/butler-light.safetensors
+!assistente/phonon/config.json
+!assistente/phonon/tokenizer.json
+!assistente/phonon/model.q8.gguf
+!assistente/phonon/default-voice.safetensors
+!assistente/phonon/NOTICE.md
 assistente/*.mp3
 !assistente/background_music.mp3
 *.parcial

@@ -55,4 +55,4 @@ Third-party code keeps its own license: `firecrawl/obscura.patch` is AGPL-3.0, a
 
 Background music under the voice ("Clean Soul"): Kevin MacLeod ([incompetech.com](https://incompetech.com)), licensed under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). Set `"background_music": 0` in `config.json` to turn it off.
 
-Voice file `assistente/phonon/butler-light.safetensors`: generated with the Phonon voice model (Gradium, CC BY-NC 4.0, non-commercial use only). It only works if you also have the gated Phonon model files; without them Nyx speaks with Kokoro.
+Portuguese voice: the [Phonon](https://huggingface.co/gradium/phonon-40m-pt) text-to-speech model by Gradium (built on Kyutai Pocket TTS) and a voice made with it ship in `assistente/phonon/`, under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): **non-commercial use only**. See `assistente/phonon/NOTICE.md`. The rest of the project is MIT.

@@ -121,7 +121,7 @@ O Nyx usa duas vozes locais, sem internet e sem enviar o texto a ninguém. Não 
 
 | Idioma | Voz |
 |---|---|
-| Português | Kokoro, voz feminina `af_bella` (sotaque um pouco estrangeiro, mas rápida) |
+| Português | Phonon, voz masculina `butler-light` (vai junto, só uso não comercial); sem os arquivos, Kokoro `af_bella` |
 | Inglês | Kokoro, voz feminina `af_bella` |
 
 Os dois idiomas usam o mesmo modelo (cerca de 350 MB), em `assistente\kokoro\`; o instalador baixa

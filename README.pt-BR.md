@@ -53,4 +53,4 @@ Código de terceiros segue a licença própria: `firecrawl/obscura.patch` é AGP
 
 Música de fundo sob a voz ("Clean Soul"): Kevin MacLeod ([incompetech.com](https://incompetech.com)), licença [Creative Commons Atribuição 4.0](https://creativecommons.org/licenses/by/4.0/deed.pt-br). Use `"background_music": 0` no `config.json` para desligar.
 
-Arquivo de voz `assistente/phonon/butler-light.safetensors`: gerado com o modelo de voz Phonon (Gradium, CC BY-NC 4.0, só para uso não comercial). Só funciona se você tiver também os arquivos do modelo Phonon, que têm acesso restrito; sem eles a Nyx fala com o Kokoro.
+Voz em português: o modelo de voz [Phonon](https://huggingface.co/gradium/phonon-40m-pt), da Gradium (baseado no Pocket TTS da Kyutai), e uma voz feita com ele vão em `assistente/phonon/`, sob [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): **só para uso não comercial**. Veja `assistente/phonon/NOTICE.md`. O resto do projeto é MIT.
