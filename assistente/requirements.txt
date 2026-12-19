@@ -11,6 +11,8 @@ kokoro-onnx==0.6.1
 numpy==2.5.5
 # Optional Portuguese voice (Phonon); used only if the files are in the phonon folder
 ptts==0.9.0
+# Effect on the Portuguese voice (voice_effect.py)
+scipy==1.18.1
 # Talk to Nyx from another device's browser (call_server.py)
 aiortc==1.17.2
 aiohttp==3.14.5

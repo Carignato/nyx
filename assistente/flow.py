@@ -4,7 +4,8 @@ import logging
 import queue
 
 TAXA_VOZ = 24000                  # Hz of the voices
-FATIA = TAXA_VOZ // 20 * 2        # 50 ms in bytes: interval to obey "pare"
+CANAIS = 2                        # a phone call sets it to 1
+FATIA = TAXA_VOZ // 20 * 2        # 50 ms of one channel in bytes: interval to obey "pare"
 
 
 class FluxoLocal:
@@ -20,7 +21,7 @@ class FluxoLocal:
     async def _gerar(self, texto, lang):
         import voice
         try:
-            async for pcm in voice.pcm(texto, lang):
+            async for pcm in voice.pcm(texto, lang, CANAIS):
                 self.pedacos.put(pcm)
                 self.ok = True
                 self.som.set()
@@ -37,7 +38,7 @@ class FluxoLocal:
 def tocar_fluxo(fluxo, parar):
     """Plays on the default speaker until it ends or `parar()` returns True. Blocks."""
     import sounddevice as sd
-    with sd.RawOutputStream(samplerate=TAXA_VOZ, channels=1, dtype="int16") as saida:
+    with sd.RawOutputStream(samplerate=TAXA_VOZ, channels=CANAIS, dtype="int16") as saida:
         while not parar():
             try:
                 pcm = fluxo.pedacos.get(timeout=0.05)
@@ -45,9 +46,10 @@ def tocar_fluxo(fluxo, parar):
                 continue
             if pcm is None:
                 break
-            for i in range(0, len(pcm), FATIA):
+            fatia = FATIA * CANAIS
+            for i in range(0, len(pcm), fatia):
                 if parar():
                     break
-                saida.write(pcm[i:i + FATIA])
+                saida.write(pcm[i:i + fatia])
         if parar():
             saida.abort()                 # without abort, what is in the buffer would still play

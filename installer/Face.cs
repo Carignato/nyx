@@ -151,7 +151,10 @@ class Cena
     float[] tom = new float[3];              // current tint (smoothed)
     float[] peso = new float[9];             // how much each state's weather shows (cross-fade)
     float vida = 0.25f;                      // how alive the circuits look (smoothed)
-    float voz;                               // 0..1 how open the mouth is while talking
+    float voz;                               // 0..1 loudness of the syllable while talking
+    float fala;                              // 0..1 how much the aura moves; changes slowly, never in jumps
+    double fluxo;                            // clock of the aura; runs faster while talking
+    double correnteza;                       // clock of the lights on the traces: a change of pace never makes them jump
     float abertura = 0f;                     // eyelids: 0 closed, 1 open
     float olhaX, olhaY, alvoX, alvoY;
     double proximoPiscar = 2.5, proximoOlhar = 1.5, piscadaDesde = -1;
@@ -204,6 +207,10 @@ class Cena
 
         float falar = Estado == 5 ? (float)Math.Abs(Math.Sin(t * 11) * Math.Sin(t * 4.7 + 1)) : 0f;
         voz += (falar - voz) * (float)(1 - Math.Exp(-dt * 20));
+        float onda = 0.72f + 0.28f * (float)(Math.Sin(t * 3.1) * Math.Sin(t * 1.7 + 1));
+        fala += ((Estado == 5 ? onda : 0f) - fala) * (float)(1 - Math.Exp(-dt * 3.5));
+        fluxo += dt * (0.6 + 1.9 * fala);
+        correnteza += dt * (0.12 + 0.5 * vida);
 
         // Where the eyes look.
         if (Carregada) { alvoX = 0f; alvoY = 0f; }
@@ -221,7 +228,8 @@ class Cena
         olhaX += (alvoX - olhaX) * m;
         olhaY += (alvoY - olhaY) * m;
 
-        if (!Dorme && piscadaDesde < 0 && t > proximoPiscar) piscadaDesde = t;
+        // No blinking while she talks: the lids would look like a mouth.
+        if (!Dorme && Estado != 5 && piscadaDesde < 0 && t > proximoPiscar) piscadaDesde = t;
         if (piscadaDesde >= 0 && t - piscadaDesde > 0.18)
         {
             piscadaDesde = -1;
@@ -368,28 +376,6 @@ class Cena
                     g.DrawEllipse(lapis, cx - r, cy - r, r * 2, r * 2);
             }
 
-        // Talking: a wave in the Nyx cream, following the voice.
-        if (peso[5] > 0.01f)
-            for (int j = 0; j < 2; j++)
-            {
-                float amp = (3 + 9 * voz) * (1 - 0.4f * j), baseY = 122 + j * 7;
-                var pts = new PointF[38];
-                for (int i = 0; i < 36; i++)
-                {
-                    float x = 8 + i * 4.2f;
-                    pts[i] = new PointF(x, baseY + (float)Math.Sin(x * 0.07 + t * (3 + 2 * j) + j * 2) * amp);
-                }
-                pts[36] = new PointF(152, 184); pts[37] = new PointF(8, 184);
-                using (var pincel = new SolidBrush(Color.FromArgb(Alfa(24 - j * 8, peso[5]), Tons[5])))
-                    g.FillPolygon(pincel, pts);
-                using (var lapis = new Pen(Color.FromArgb(Alfa(150 - j * 60, peso[5]), Tons[5]), 1.6f))
-                {
-                    var linha = new PointF[36];
-                    Array.Copy(pts, linha, 36);
-                    g.DrawLines(lapis, linha);
-                }
-            }
-
         // Working: embers rising.
         if (peso[4] > 0.01f)
             for (int i = 0; i < 9; i++)
@@ -410,7 +396,6 @@ class Cena
             }
 
         // The circuit traces.
-        float ritmo = 0.12f + 0.9f * vida + voz * 0.8f;
         float brilho = 0.35f + 0.65f * vida;
         for (int i = 0; i < Trilhas.Length; i++)
         {
@@ -420,12 +405,13 @@ class Cena
             var fim = trilha[trilha.Length - 1];
             using (var lapis = new Pen(Tom(Alfa(150 * brilho, 1f)), 1.5f))
                 g.DrawEllipse(lapis, fim.X - 3.2f, fim.Y - 3.2f, 6.4f, 6.4f);
-            double q = (t * ritmo + i * 0.37) % 1.0;
+            double q = (correnteza + i * 0.37) % 1.0;
             if (Estado == 6 && ((int)(t * 9 + i)) % 3 == 0) continue;     // flicker on error
             var ponto = NaTrilha(trilha, (float)q);
-            using (var halo = new SolidBrush(Tom(Alfa(46 * brilho, 1f))))
+            float borda = (float)Math.Min(1, Math.Min(q, 1 - q) * 6);          // fades in and out at the ends of the trace
+            using (var halo = new SolidBrush(Tom(Alfa(46 * brilho * borda, 1f))))
                 g.FillEllipse(halo, ponto.X - 5, ponto.Y - 5, 10, 10);
-            using (var miolo = new SolidBrush(Tom(Alfa(255 * brilho, 1f))))
+            using (var miolo = new SolidBrush(Tom(Alfa(255 * brilho * borda, 1f))))
                 g.FillEllipse(miolo, ponto.X - 2, ponto.Y - 2, 4, 4);
         }
 
@@ -445,7 +431,7 @@ class Cena
 
     readonly LeopardEye olho = new LeopardEye();
 
-    // The face: one leopard eye. It pulses with each syllable while Nyx talks.
+    // The face: one leopard eye. While Nyx talks it stays still and the aura around it moves.
     void Olhar(Graphics g, float escala)
     {
         double cq = t - carinhoDesde;
@@ -456,13 +442,14 @@ class Cena
         float aberto = Carregada ? Math.Max(abertura, 0.95f) : abertura * piscar;
         if (carinho && Dorme && cq < 1.3) aberto = Math.Max(aberto, 0.45f);   // peeks
         if (carinho && !Dorme) aberto *= 0.7f;                                // pleased squint
-        float pulso = Math.Min(1f, voz * 1.15f);
+        float pulso = 0;
         if (Estado == 1) pulso = Math.Max(pulso, (float)Math.Exp(-tEstado * 2));
         if (Estado == 2) pulso = Math.Max(pulso, 0.12f + 0.08f * (float)Math.Sin(t * 4));
 
         var guardado = g.Save();
         g.TranslateTransform(cx, cy); g.RotateTransform(inclina); g.ScaleTransform(0.94f, 0.94f); g.TranslateTransform(-cx, -cy);
-        olho.Draw(g, escala * 0.94f, cx, cy, Math.Max(0f, Math.Min(1f, aberto)), pulso, olhaX, olhaY, Tom(255), t);
+        olho.Draw(g, escala * 0.94f, cx, cy, Math.Max(0f, Math.Min(1f, aberto)), pulso, olhaX, olhaY, Tom(255), t,
+                  fala, Dorme ? 0.35f : 1f, fluxo);
         g.Restore(guardado);
     }
 
@@ -659,17 +646,6 @@ class Cena
                     g.DrawArc(lapis, cx - 9, 14, 18, 18, (float)(t * 330 % 360), 110);
                     g.DrawArc(lapis, cx - 9, 14, 18, 18, (float)(t * 330 % 360) + 180, 50);
                 }
-                break;
-            case 5:
-                for (int lado = -1; lado <= 1; lado += 2)
-                    for (int i = 0; i < 3; i++)
-                    {
-                        float h = 6 + 12 * (float)Math.Abs(Math.Sin(t * 9 + i * 1.7 + lado));
-                        float x = lado < 0 ? 24 - i * 8 : 131 + i * 8;
-                        using (var pincel = new SolidBrush(Tom(235 - i * 60)))
-                        using (var caminho = Retangulo(new RectangleF(x, cy - h / 2, 5, h), 2.5f))
-                            g.FillPath(pincel, caminho);
-                    }
                 break;
         }
         if (icone > 0.02f) Icone(g);
@@ -1016,7 +992,7 @@ class Cena
                 using (var lapis = new Pen(Color.FromArgb(70, Laranja), 1f))
                     g.DrawPath(lapis, caminho);
             }
-            float pulso = 3.4f + 0.9f * (float)Math.Sin(t * 4);
+            float pulso = 3.4f + (Estado == 5 ? 0 : 0.9f * (float)Math.Sin(t * 4));
             using (var ponto = new SolidBrush(Tom(255)))
                 g.FillEllipse(ponto, etiqueta.X + 11 - pulso, etiqueta.Y + 11 - pulso, pulso * 2, pulso * 2);
             using (var pincel = new SolidBrush(Creme))

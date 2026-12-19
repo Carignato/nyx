@@ -11,8 +11,11 @@ from pathlib import Path
 import numpy as np
 
 PASTA = Path(__file__).resolve().parent / "phonon"
-VOZ = PASTA / "butler.safetensors"
+VOZES = ("butler-light.safetensors", "butler.safetensors")      # the first one present speaks
+VOZ = next((PASTA / v for v in VOZES if (PASTA / v).exists()), PASTA / VOZES[-1])
 ARQUIVOS = ("config.json", "tokenizer.json", "model.q8.gguf", "default-voice.safetensors", VOZ.name)
+
+DURACAO = 0.1                   # above 0 speaks slower, below 0 faster
 
 _modelo = None
 _trava = threading.Lock()       # loading
@@ -36,10 +39,10 @@ def carregar():
         if _modelo is None:
             import ptts
             modelo = ptts.TTS(model=str(PASTA), quant="q8", lang="pt",
-                             conditions={"duration_delta": -0.27})    # about 1.15x faster
+                             conditions={"duration_delta": DURACAO})
             modelo.add_voice("butler", str(VOZ))
             _modelo = modelo
-            logging.info("Voz Phonon (butler) carregada")
+            logging.info("Voz Phonon (%s) carregada", VOZ.stem)
     return _modelo
 
 
@@ -50,8 +53,8 @@ def gerar(texto):
         return modelo.synth(texto, voice="butler")
 
 
-async def pcm(texto):
-    """16-bit PCM in chunks, as the model produces them."""
+async def pcm(texto, processar=lambda bloco: bloco):
+    """16-bit PCM in chunks, as the model produces them; `processar` changes each chunk before it goes out."""
     modelo = await asyncio.to_thread(carregar)
     fila = asyncio.Queue()
     laco = asyncio.get_running_loop()
@@ -64,7 +67,7 @@ async def pcm(texto):
                 for bloco in audio:
                     if parar.is_set():
                         break
-                    laco.call_soon_threadsafe(fila.put_nowait, _int16(bloco).tobytes())
+                    laco.call_soon_threadsafe(fila.put_nowait, para_pcm(processar(bloco)))
         except Exception as erro:
             fim = erro
         if not laco.is_closed():
@@ -85,3 +88,7 @@ async def pcm(texto):
 
 def _int16(audio):
     return (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+
+
+def para_pcm(audio):
+    return _int16(audio).tobytes()

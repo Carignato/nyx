@@ -58,9 +58,9 @@ async def gerar_saudacao(tratamento):
     import voice
     if not voice.disponivel():
         await asyncio.to_thread(voice.baixar)
-    await asyncio.to_thread(voice.gravar_mp3, texto, "pt-br", PASTA / "reply.mp3")
+    await asyncio.to_thread(voice.gravar_saudacao, texto, PASTA / "reply.mp3")
     # With a password the wake reply only says it is waking up; the question comes after it.
-    await asyncio.to_thread(voice.gravar_mp3, config.acordando(tratamento), "pt-br",
+    await asyncio.to_thread(voice.gravar_saudacao, config.acordando(tratamento),
                             PASTA / "waking.mp3")
     await asyncio.to_thread(write_english_greetings, tratamento)
 

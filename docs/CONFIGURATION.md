@@ -97,6 +97,24 @@ O arquivo `%LOCALAPPDATA%\Nyx\face.log` registra quando ela abre, fecha (e por q
 Diga "modo pausa" (ou "para de me ouvir") durante a conversa: a Nyx para de ouvir o microfone.
 Para voltar, clique com o botão direito na carinha e escolha **Retomar a escuta**.
 
+## Subagentes (Haiku orquestra, Sonnet e Opus ajudam)
+
+Com o interruptor ligado, o Haiku continua atendendo sozinho o que é simples (processos, abrir
+programas, pesquisa simples, conversa curta) e delega o resto a subagentes do Agent SDK:
+`integracoes` (Sonnet: Gmail, WhatsApp, Teams, Facebook e Stremio), `codigo` (Opus: programar) e
+`raciocinio` (Opus: planejar e opinar). Quando delegar está em `assistente\voice_rules.md`
+(bloco `DELEGACAO`) e as definições em `assistente\subagents.py`.
+
+- Ligar: `"subagents": true` em `%LOCALAPPDATA%\Nyx\config.json`.
+- Desligar: `"subagents": false` (ou apagar a chave), ou a variável de ambiente `NYX_SUBAGENTS=0`
+  (vence o arquivo). `NYX_SUBAGENTS=1` liga só naquele processo. Padrão: desligado.
+- A confirmação por voz, a tabela do painel e o "Pare Nyx" valem também dentro dos subagentes.
+  Subagente em segundo plano é proibido (a resposta tem de voltar na mesma vez).
+- As "Minhas regras" são copiadas no prompt do `integracoes` ao abrir a conversa; mudanças no
+  painel só valem na próxima sessão.
+- O modelo trocado por voz ("troca pro Opus") continua trocando o modelo do orquestrador.
+- Testes: `tests\test_subagents.py` (sem rede); `try_subagents.py` e `try_stop.py` gastam tokens.
+
 ## Voz
 
 O Nyx usa duas vozes locais, sem internet e sem enviar o texto a ninguém. Não há escolha de voz:
@@ -111,7 +129,23 @@ tudo, e o assistente baixa o que faltar ao abrir. Cada frase vai para a voz do s
 marcas e palavras em inglês comuns (Google, WhatsApp, e-mail...) são reescritos em `voice.py` do jeito que
 um brasileiro fala; para acrescentar mais uma, basta uma linha na tabela `PRONUNCIAS`.
 
-### Faça a Nyx te conhecer
+#### Música de fundo
+
+Enquanto a Nyx fala no PC, toca `assistente/background_music.mp3` ("Clean Soul", Kevin MacLeod,
+incompetech.com, licença CC BY 4.0). O volume é `background_music` em `config.json`, de 0 (desligada) a 100;
+o padrão é 15. Sem o arquivo, ou em chamada pelo celular, não há música.
+
+### Efeito da voz em português
+
+Com a voz masculina (Phonon) instalada, a fala em português passa por um acabamento inspirado no J.A.R.V.I.S.
+(`voice_effect.py`). Para mudar, edite `voice_effect` em `%LOCALAPPDATA%\Nyx\config.json` e reinicie a Nyx:
+`"jarvis"` (padrão), `"jarvis_subtle"` (mais discreto) ou `"original"` (sem efeito). Para ligar ou desligar
+um efeito: `{"preset": "jarvis", "effects": {"room": false}}` (`eq`, `room`, `limiter`).
+
+A voz usada é `assistente/phonon/butler-light.safetensors`; sem ela, `butler.safetensors`. Se existir
+`assistente/phonon/opening.wav` (24 kHz, estéreo), ele toca antes da resposta ao "Olá Nyx".
+
+## Faça a Nyx te conhecer
 
 Botão opcional na última página do instalador e no Painel. A Nyx abre uma conversa por voz
 (em português) e pergunta nome, como você quer ser chamado, trabalho,

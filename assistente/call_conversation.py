@@ -22,6 +22,7 @@ import time
 from array import array
 
 import conversation as c
+import flow as flow_module
 import nyx
 
 RATE_OUT = c.vozes.TAXA
@@ -193,6 +194,8 @@ def install(link):
         await conversation.voz.terminar()
         return False
 
+    flow_module.CANAIS = 1          # the call carries one channel
+    c.music.enabled = False         # it would come out of the PC, not of the phone
     CallMicrophone.link = link
     c.Microfone = CallMicrophone
     c.tocar, c.tocar_fluxo, c.winsound = play_file, play_stream, Beeper

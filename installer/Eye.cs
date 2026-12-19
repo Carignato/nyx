@@ -1,7 +1,7 @@
 // The face of Nyx: one leopard eye made of light. A molten iris of glowing filaments, machined with
 // engraved rings and a data band, a blade-thin slit, one sharp lid line and the leopard's tear mark
-// drawn as a circuit. While she talks the iris pulses: it heats up, the slit opens and a ring of
-// light leaves the eye.
+// drawn as a circuit. A living aura surrounds it: while she talks the eye stays still and the aura
+// moves with the voice. `pulse` heats the iris itself (waking up, listening, the logo).
 // The iris is computed pixel by pixel for the size it is shown at, so it is sharp at any size.
 // Coordinates are logical units around the centre of the iris (the eye is about 150 x 70).
 // Compiled with the C# 5 compiler that ships with Windows: no newer syntax here.
@@ -311,9 +311,55 @@ class LeopardEye : IDisposable
         return new RectangleF(-half, -half, half * 2, half * 2);
     }
 
-    // scale = pixels per unit; open 0..1; pulse 0..1 (the voice); look -1..1; tint = colour of the state.
+    // The aura: a holographic instrument around the eye. A ring of fine bars, like a circular spectrum,
+    // flows with the voice between segmented arcs that turn slowly in opposite directions.
+    // `speech` 0..1 raises the bars; `strength` fades the whole thing. Nothing here blinks or jumps.
+    static void Aura(Graphics g, Color tint, float speech, float strength, double flow)
+    {
+        var inner = Mix(Amber, tint, 0.25f);
+        var outer = Mix(Amber, tint, 0.8f);
+        Glow(g, 0, 0, 66 + 5 * speech, 62 + 5 * speech, inner, (int)(strength * (45 + 45 * speech)));
+
+        const int bars = 80;
+        const float foot = 52f;
+        using (var low = new Pen(Color.FromArgb((int)(strength * 120), inner), 1.3f))
+        using (var high = new Pen(Color.FromArgb((int)(strength * (60 + 150 * speech)), outer), 1.3f))
+            for (int i = 0; i < bars; i++)
+            {
+                double a = (i + 0.5) * 2 * Math.PI / bars - Math.PI / 2;
+                double m = Math.Abs(Math.Atan2(Math.Cos(a), -Math.Sin(a)));       // 0 top .. pi bottom: mirrored
+                double w = 0.5 + 0.28 * Math.Sin(4 * m - 1.6 * flow) + 0.22 * Math.Sin(9 * m + 1.1 * flow);
+                float tall = 1.6f + (1.2f + 10.5f * speech) * (float)(w * w);
+                float c = (float)Math.Cos(a), n = (float)Math.Sin(a), mid = foot + Math.Min(tall, 3.2f);
+                g.DrawLine(low, c * foot, n * foot, c * mid, n * mid);
+                if (tall > 3.2f) g.DrawLine(high, c * (mid + 0.7f), n * (mid + 0.7f), c * (foot + tall + 0.7f), n * (foot + tall + 0.7f));
+            }
+
+        using (var hair = new Pen(Color.FromArgb((int)(strength * 90), inner), 0.6f))
+            g.DrawEllipse(hair, -50, -50, 100, 100);
+        Arcs(g, 48f, 3, 62, (float)(flow * 14 % 360), 1.8f, Color.FromArgb((int)(strength * (110 + 60 * speech)), inner), 0);
+        Arcs(g, 67.5f, 2, 104, (float)(-flow * 9 % 360), 0.9f, Color.FromArgb((int)(strength * (90 + 90 * speech)), outer), 1.7f);
+    }
+
+    // `count` equal arcs of `sweep` degrees; node > 0 ends each one in a small dot, like a circuit trace.
+    static void Arcs(Graphics g, float r, int count, float sweep, float turn, float width, Color color, float node)
+    {
+        using (var pen = new Pen(color, width))
+        using (var dot = new SolidBrush(color))
+            for (int i = 0; i < count; i++)
+            {
+                float start = turn + i * 360f / count;
+                g.DrawArc(pen, -r, -r, 2 * r, 2 * r, start, sweep);
+                if (node <= 0) continue;
+                double a = (start + sweep) * Math.PI / 180;
+                g.FillEllipse(dot, (float)Math.Cos(a) * r - node, (float)Math.Sin(a) * r - node, 2 * node, 2 * node);
+            }
+    }
+
+    // scale = pixels per unit; open 0..1; pulse 0..1 heats the eye; look -1..1; tint = colour of the state;
+    // speech 0..1, aura 0..1 (0: no aura) and flow (its own clock) belong to the aura alone.
     public void Draw(Graphics g, float scale, float cx, float cy, float open, float pulse, float lookX, float lookY,
-                     Color tint, double t)
+                     Color tint, double t, float speech = 0, float aura = 0, double flow = 0)
     {
         float sharp = scale * 1.12f;                                     // room for the pulse to grow
         if (calm == null || Math.Abs(sharp - builtAt) > 0.01f) Build(sharp);
@@ -330,7 +376,9 @@ class LeopardEye : IDisposable
         if (open < 0.3f)                                                 // asleep: embers breathe under the lid
             Glow(g, 0, 10, 46, 12, Amber, (int)((1 - open / 0.3f) * (34 + 26 * Math.Sin(t * 1.4))));
 
-        // The instrument ring: four hairline arcs and ticks turning slowly, faster while talking.
+        if (aura > 0.01f) Aura(g, tint, Math.Max(0, Math.Min(1, speech)), Math.Min(1, aura), flow);
+
+        // The instrument ring: four hairline arcs and ticks turning slowly, faster with the pulse.
         float turn = (float)(t * (8 + 50 * pulse) % 360);
         using (var pen = new Pen(Color.FromArgb((int)(70 + 110 * pulse), edge), 0.6f))
         {

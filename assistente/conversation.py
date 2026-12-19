@@ -44,6 +44,7 @@ import model_settings
 import screen
 import home_assistant
 import steam
+import subagents
 from stremio import Stremio
 import stremio as stremio_tool
 import state
@@ -54,6 +55,7 @@ from terminal import Terminal
 import voice as vozes
 import profile
 import permissions
+from background_music import music
 from flow import FluxoLocal, tocar_fluxo
 from nyx import GREETING_EN, RESPOSTA, TAXA, VOLUME_MINIMO, tocar
 
@@ -81,9 +83,14 @@ PEDE_PORTUGUES = re.compile(
 ACENTOS_PT = re.compile(r"[ãõçáéíóúâêôà]", re.I)
 
 
+# Goodbyes and greetings that look foreign to the text check but are Portuguese here.
+MARCAS_PT_EXTRA = {"tchau", "xau", "chau", "ciao", "oi", "ola", "valeu", "obrigada", "obrigado"}
+
+
 def tem_cara_de_portugues(frase):
     palavras = re.findall(r"[a-zà-ú']+", frase.lower())
-    return bool(ACENTOS_PT.search(frase)) or sum(p in PALAVRAS_PT for p in palavras) >= 1
+    return (bool(ACENTOS_PT.search(frase)) or sum(p in PALAVRAS_PT for p in palavras) >= 1
+            or any(p in MARCAS_PT_EXTRA for p in palavras))
 
 
 def idioma_do(texto):
@@ -166,6 +173,8 @@ APELIDOS = (
 MODELOS = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
 SO_MODELO = set("""haiku sonnet opus modelo modelos usando usa esta voce qual automatico pro
     ao pelo esse este entao""".split())
+CURTA_PARA_IDIOMA = 2.0         # seconds; shorter audio never changes the language
+MARGEM_IDIOMA = 2.0               # the other language must be this many times more likely
 LIMITE_CONTEXTO = 60000           # tokens; above this the session starts over, carrying a summary
 # The parts of the instructions, in order: who she is and how she talks, then execution.
 PERSONA = ("personality", "conversation", "initiative", "technical_partner", "speech_style")
@@ -314,14 +323,34 @@ def normalizar(texto):
     return " ".join(re.findall(r"[a-z0-9]+", sem_acento))
 
 
+# Goodbye words as Whisper writes them ("xau" often comes out as "Ciao" or "chau").
+PALAVRAS_DESPEDIDA = {"tchau", "xau", "chau", "ciao", "tchaw", "adeus", "bye", "goodbye"}
+# Short filler around a goodbye ("tá, tchau", "então tchau", "ok, tchau, Nyx").
+ENCHIMENTO_DESPEDIDA = {"ta", "entao", "ok", "bom", "ai", "beleza", "ne", "la", "certo", "pronto",
+                        "bem", "tudo"}
+# "Ciao, desliga": only counts together with a goodbye word.
+DESLIGA_DESPEDIDA = {"desliga", "desligar", "des", "liga"}
+MAX_PALAVRAS_DESPEDIDA = 5
+
+
 def e_despedida(texto):
-    """Goodbye, even when Whisper hears the wrong name ("tchau Lix", "tchau Nix")."""
+    """Goodbye, even when Whisper hears the wrong name ("tchau Lix", "tchau Nix").
+
+    Accepts the Nyx name in any position and a little filler ("tá, tchau", "Nyx, ciao"), up to
+    five words. Anything else in the sentence ("eu falei tchau Nyx", "não quero dizer tchau")
+    is a normal request, not the end of the conversation.
+    """
     palavras = normalizar(texto).split()
     if " ".join(palavras) in DESPEDIDAS | english.GOODBYES:
         return True
-    if palavras[:1] in (["tchau"], ["xau"], ["adeus"]):
-        return len(palavras) <= 2
-    return palavras[:2] == ["ate", "mais"] and len(palavras) <= 3
+    if not palavras or len(palavras) > MAX_PALAVRAS_DESPEDIDA:
+        return False
+    frase = " ".join(palavras).replace("ate mais", "tchau").replace("ate logo", "tchau")
+    frase = frase.replace("good bye", "goodbye")
+    resto = [p for p in frase.split() if p not in config.NOMES and p not in ENCHIMENTO_DESPEDIDA]
+    if not resto or not any(p in PALAVRAS_DESPEDIDA for p in resto):
+        return False
+    return all(p in PALAVRAS_DESPEDIDA or p in DESLIGA_DESPEDIDA for p in resto)
 
 
 def limpar_para_voz(texto):
@@ -566,10 +595,13 @@ class Transcritor:
     def _idioma(self, audio):
         """pt or en. Short or doubtful speech stays in the preferred language."""
         try:
+            # Very short speech ("xau", "ciao") is often detected as English by mistake: stay.
+            if len(audio) / 16000 < CURTA_PARA_IDIOMA:
+                raise ValueError("short utterance")
             _, _, todas = self.modelo.detect_language(audio)
             prob = dict(todas)
             other = "pt" if self.preferred == "en" else "en"
-            idioma = (other if prob.get(other, 0) > 1.2 * prob.get(self.preferred, 0)
+            idioma = (other if prob.get(other, 0) > MARGEM_IDIOMA * prob.get(self.preferred, 0)
                       else self.preferred)
         except Exception:
             idioma = self.preferred
@@ -674,6 +706,7 @@ class Voz:
             logging.warning("Vozes locais ausentes: baixando")
             await asyncio.to_thread(vozes.baixar)
         await asyncio.to_thread(vozes.carregar)
+        await asyncio.to_thread(music.load)
         for antigo in PASTA_FRASES.glob("*.mp3"):               # phrases of voices that no longer exist
             if not antigo.name.startswith(NOME_VOZ + "-"):
                 antigo.unlink(missing_ok=True)
@@ -721,12 +754,15 @@ class Voz:
                         marcar("som_inicio")
                         self.dizendo = texto
                         tocador = tocar if isinstance(audio, Path) else tocar_fluxo
+                        music.start()
                         try:
                             await asyncio.to_thread(tocador, audio,
                                                     lambda: geracao != self.geracao)
                         except Exception as erro:
                             logging.error("Falha ao tocar a voz: %r", erro)
                             winsound.Beep(300, 400)
+                        finally:
+                            music.stop()
                         self.ditos.append((time.time(), texto))
                         self.dizendo = ""
                         marcar("som_fim")
@@ -1026,7 +1062,11 @@ def regras_da_conversa():
     partes = [(PASTA / "persona" / f"{nome}.md").read_text(encoding="utf-8").strip()
               for nome in PERSONA]
     partes.append((PASTA / "voice_rules.md").read_text(encoding="utf-8").strip())
-    return ("\n\n".join(partes) + "\n"
+    texto = "\n\n".join(partes) + "\n"
+    # The "when to delegate" section only exists while the subagents switch is on.
+    texto = re.sub(r"<!--DELEGACAO-->(.*?)<!--/DELEGACAO-->",
+                   (lambda m: m.group(1)) if subagents.enabled() else "", texto, flags=re.S)
+    return (texto
             ).replace("{PASTA}", str(PASTA)).replace("{PEDIDOS}", str(permissions.PEDIDOS)
             ).replace("{IDENTIDADE}", config.identidade()
             ).replace("{SOBRE_MIM}", profile.para_a_conversa()) + permissions.para_a_conversa()
@@ -1416,6 +1456,12 @@ class Conversa:
         """Runs before EVERY tool. Only asks when there is a deletion."""
         ferramenta, dados = entrada["tool_name"], entrada.get("tool_input", {})
         marcar("ferramenta_pedida", nome=ferramenta, entrada=str(dados)[:200])
+        if subagents.blocks_background(ferramenta, dados):
+            logging.info("Subagente em segundo plano negado")
+            return {"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": "Segundo plano não funciona por voz. Chame de "
+                                            "novo sem run_in_background e espere o resultado."}}
         acao_falada = None
         partes = ferramenta.split("__")
         if len(partes) > 2 and partes[0] == "mcp" and partes[1] in self.confirmar:
@@ -1539,7 +1585,9 @@ class Conversa:
             cwd=str(Path.home()),
             # Own instructions in place of Claude Code's, and only the tools in use.
             system_prompt=regras_da_conversa(),
-            tools=["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"],
+            tools=["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"]
+                  + (["Agent"] if subagents.enabled() else []),
+            agents=subagents.definitions() if subagents.enabled() else None,
             skills=[],
             # The conversation is not saved to disk: when it ends, it is gone.
             extra_args={"no-session-persistence": None},
@@ -1552,6 +1600,7 @@ class Conversa:
             # Loads the tools at once: avoids an extra round trip before using them.
             env={"ENABLE_TOOL_SEARCH": "false",
                  "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+                 **({"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"} if subagents.enabled() else {}),
                  "BASH_MAX_OUTPUT_LENGTH": "6000",
                  "MAX_MCP_OUTPUT_TOKENS": "3000"},
             permission_mode="default",
