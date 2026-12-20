@@ -45,8 +45,14 @@ SILENCIO_FINAL = 4           # silence blocks that end the sentence (1 s)
 SILENCIO_CEDO = 2            # from 0.5 s on it already responds, if what was heard so far is the wake call
 FRASES = [*(f"olá {c}" for c in config.CHAMADOS), "olá", config.CHAMADOS[0],
           *config.ISCAS, *(f"olá {i}" for i in config.ISCAS), "[unk]"]
+# What the recognizer writes when it hears the wake name badly: the decoys that sound closest to
+# "nique" (henrique, monique) and the lone syllables it picks when the name is mumbled. "olá me" or
+# "olá e" are not sentences anyone says, so they are safe to accept. Other names (olá carlos) are not.
+QUASE_CHAMADO = ("henrique", "monique", "me", "de", "que", "o", "a", "e") \
+    if config.NOME.lower() == "nyx" else ()
+ACEITOS = [*config.CHAMADOS, *QUASE_CHAMADO]
 # The whole sentence must be the wake call: mentioning the name in the middle of a conversation does not count.
-GATILHO = re.compile(rf"^(\[unk\] )?olá ({config.alternativas(config.CHAMADOS)})$")
+GATILHO = re.compile(rf"^(\[unk\] )?olá ({config.alternativas(ACEITOS)})$")
 # The Portuguese model cannot hear "hi", so a small English one listens to the same audio.
 PHRASES_EN = ["hi nyx", "hi nix", "hi nick", "hi there", "hi mike", "hi anna", "hi", "hey", "hello",
               "bye", "nyx", "nick", "nice", "need", "knee", "my", "high", "school", "everyone", "[unk]"]
@@ -135,9 +141,8 @@ class Detector:
             if GATILHO.search(json.loads(self.rec.PartialResult())["partial"]):
                 self.reiniciar()
                 return "pt"
-            if self._is_hi(False):
-                self.reiniciar()
-                return "en"
+            # No early "hi nyx" here: the Portuguese partial may not have the "olá" yet, and the
+            # English model hears "olá Nyx" as "hi Nyx". English waits for the final result below.
             return None
         else:
             return None
@@ -150,7 +155,7 @@ class Detector:
         if texto.endswith("olá"):
             self.ola = time.time()
             wake = None
-        elif texto in config.CHAMADOS and time.time() - self.ola < 2.5:
+        elif texto in ACEITOS and time.time() - self.ola < 2.5:
             self.ola = 0.0
             wake = "pt"
         elif GATILHO.search(texto):

@@ -61,12 +61,14 @@ def requested_task(text):
 
 
 def repository():
-    """The configured source folder, or None."""
+    """The configured source folder; without a setting, the folder Nyx is installed in. Or None."""
+    candidates = []
     try:
-        path = Path(json.loads(SETTINGS.read_text(encoding="utf-8-sig"))["repo_path"])
+        candidates.append(Path(json.loads(SETTINGS.read_text(encoding="utf-8-sig"))["repo_path"]))
     except (OSError, ValueError, KeyError, TypeError):
-        return None
-    return path if (path / "assistente" / "nyx.py").is_file() else None
+        pass
+    candidates.append(Path(__file__).resolve().parent.parent)     # the install folder
+    return next((p for p in candidates if (p / "assistente" / "nyx.py").is_file()), None)
 
 
 def claude_exe():

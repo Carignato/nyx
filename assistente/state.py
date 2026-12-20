@@ -116,6 +116,11 @@ class Conversa:
         elif nome == "resposta_fim":
             self.pendente = False
             self.atividade = ""
+            try:
+                import tasks
+                tasks.finalizar()         # closes a checklist the answer left open
+            except Exception:
+                pass
             if not self.falando:
                 definir("ouvindo")
 

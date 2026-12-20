@@ -51,8 +51,10 @@ use **Chat com a Nyx** na página do Stremio. O botão Parar funciona como dizer
 
 No Painel, **Permissões** define, para cada tipo de ação, se a Nyx faz direto (liberar), pede
 "confirmo" ou recusa (bloquear): excluir, enviar mensagens, enviar e-mails, ações sensíveis no
-celular e conectores marcados. Mexer no programa da Nyx nunca pode ser liberado, e arquivos de
-senha ou sessão são sempre bloqueados. O padrão é pedir confirmação.
+celular e conectores marcados. Duas linhas merecem atenção: **Mexer no programa da Nyx** (quando você pede, ela edita os próprios
+arquivos: antes de cada arquivo faz uma cópia .bak, confere a sintaxe e avisa que é preciso reiniciar)
+e **Mexer na sua tela** (digitar, clicar ou trazer janelas para a frente por cima do que você está
+usando). Arquivos de senha ou sessão são sempre bloqueados. O padrão é pedir confirmação.
 
 Em **Minhas regras** você descreve uma ação em texto e escolhe o que ela deve fazer (pedir
 confirmação, fazer direto, fazer e avisar ou não fazer). Essas linhas são instruções para o
@@ -61,6 +63,30 @@ modelo: não criam habilidade nova. Quando falta uma habilidade, a Nyx pergunta 
 
 Tudo fica em `%LOCALAPPDATA%\Nyx\permissions.json`.
 
+## Lista de tarefas na tela
+
+Quando você pede algo com vários passos ou que demora (instalar, baixar, configurar, organizar
+arquivos), a Nyx abre uma janelinha no canto inferior direito do monitor principal com a lista de
+passos. Cada passo mostra um círculo vazio (pendente), um círculo laranja girando (em andamento) e
+um check verde (feito); um passo que falha fica vermelho. No fim aparece "Concluído" e o botão
+**OK**: a lista fica na tela até você clicar, para saber que terminou de verdade, e então some
+com um efeito gradual. A janela nunca toma o foco e, enquanto a lista roda, o clique passa
+direto. A Nyx monta a lista pela ferramenta `tarefas` (`assistente/tasks.py`); a janela é
+`assistente/task_overlay.py`, um processo à parte que lê `%LOCALAPPDATA%\Nyx\tasks.json`.
+
+## Por baixo dos panos
+
+A Nyx executa tudo em segundo plano, sem abrir janelas, trazer janelas para a frente nem digitar ou
+clicar por cima do que você está vendo. Se só der pela tela, ela avisa antes. O comando que usa
+`SendKeys`, `AppActivate`, `SetForegroundWindow`, mouse ou teclado simulados passa pela linha
+**Mexer na sua tela** das Permissões.
+
+## Modo jogo
+
+Diga qualquer frase com "modo jogo" ("vou jogar, ativa o modo jogo pra mim"). A Nyx liga o
+Bluetooth, fecha o que atrapalha e, se existir o arquivo `assistente/game_mode_music.mp3` (pessoal,
+nunca publicado), toca a música desde o começo enquanto configura e, ao terminar, abaixa o volume e
+diz "Boa jogatina." Sem o arquivo, só fala.
 ## Zoom e desconexão do celular
 
 Peça "dá um zoom na imagem" (ou "diminui o zoom"): a Nyx faz o gesto de pinça usando o
@@ -78,9 +104,11 @@ fora de vista, vai para o canto da tela principal.
 Diga "aciona o agente da Nyx" (pode juntar a tarefa: "aciona o agente da Nyx para corrigir a
 carinha"). A Nyx repete e pede "confirmo"; então abre o Claude Code num terminal visível com o
 `nyx-agent`, no modo de permissão normal. O que a sessão pedir você aprova na janela, nunca por
-voz. Segue a linha "programa" das Permissões (confirmar ou bloquear).
+voz. Segue a linha "programa" das Permissões.
 
-Precisa do Claude Code instalado e do arquivo `%LOCALAPPDATA%\Nyx\agent_session.json`:
+Precisa do Claude Code instalado. O instalador leva o `nyx-agent` junto (`.claude\agents\nyx-agent.md` na
+pasta de instalação) e, sem configuração, a Nyx usa a própria pasta de instalação como projeto. Para
+apontar outro clone do repositório, crie `%LOCALAPPDATA%\Nyx\agent_session.json`:
 
 ```json
 {"repo_path": "C:\\caminho\\do\\repositorio\\nyx"}

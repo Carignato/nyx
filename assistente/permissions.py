@@ -35,8 +35,13 @@ ITENS = (
      "Conectores que você marcou com \"pedir confirmação\".",
      CONFIRMAR, (LIBERAR, CONFIRMAR, BLOQUEAR)),
     ("programa", "Mexer no programa da Nyx",
-     "Editar os arquivos da própria Nyx (código, regras, senha).",
-     CONFIRMAR, (CONFIRMAR, BLOQUEAR)),
+     "Editar os arquivos da própria Nyx (código, regras). Quando você pede, ela edita; "
+     "em \"confirmar\" ela espera o seu \"confirmo\" antes de gravar.",
+     CONFIRMAR, (LIBERAR, CONFIRMAR, BLOQUEAR)),
+    ("tela", "Mexer na sua tela",
+     "Digitar, clicar, abrir janelas ou trazer janelas para a frente enquanto você usa o PC. "
+     "Por padrão a Nyx trabalha por baixo dos panos e avisa antes se só der pela tela.",
+     CONFIRMAR, (LIBERAR, CONFIRMAR, BLOQUEAR)),
 )
 # Shown in the table but not editable: these never change.
 FIXOS = (

@@ -16,7 +16,7 @@ if ($LASTEXITCODE -or -not $arquivos) { throw 'git nao listou os arquivos do pro
 $arquivos = $arquivos | Where-Object { Test-Path -LiteralPath (Join-Path $raiz $_) -PathType Leaf }
 $pacote = [IO.Compression.ZipFile]::Open($zip, 'Create')
 try {
-    foreach ($nome in $arquivos | Where-Object { $_ -notlike 'installer/*' -and $_ -notlike '.claude/*' }) {
+    foreach ($nome in $arquivos | Where-Object { $_ -notlike 'installer/*' }) {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($pacote, (Join-Path $raiz $nome), $nome)
     }
 } finally { $pacote.Dispose() }

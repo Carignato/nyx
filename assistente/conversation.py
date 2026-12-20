@@ -45,6 +45,7 @@ import screen
 import home_assistant
 import steam
 import subagents
+import tasks
 from stremio import Stremio
 import stremio as stremio_tool
 import state
@@ -248,6 +249,10 @@ PROTEGIDOS = re.compile(
     r"(?i)nyx\.py|conversation\.py|voice_rules|persona[\\/]|password\.py|permissions\.py|legacy_names|set-password"
     r"|connectors\.(py|json|cmd)|permissions\.json|call_(server|conversation)\.py|cast_hub\.py|media_link\.py|panel_api"
     r"|\\Nyx\\")
+# Commands that type, click or force a window to the front over what the owner is looking at.
+MEXE_NA_TELA = re.compile(
+    r"(?i)sendkeys|setforegroundwindow|appactivate|switchtothiswindow|bringwindowtotop"
+    r"|setcursorpos|mouse_event|keybd_event|sendinput|\bsetfocus\b|wscript\.shell")
 DIAS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
         "sábado", "domingo")
 # Short phrases are kept on disk and play without waiting for the voice service.
@@ -278,11 +283,7 @@ PEDE_SITUACAO = re.compile(
     r"\b(o que( que)?( e que)?( voce)? (esta|ta) (fazendo|acontecendo)|que que (voce )?(esta|ta) fazendo|"
     r"travou|travado|ja (terminou|acabou|fez|foi|conseguiu)|terminou|falta muito|vai demorar|"
     r"(esta|ta) ai|(esta|ta) me ouvindo|como (esta|ta) indo|status|em que pe)\b")
-PEDE_MODO_JOGO = re.compile(
-    rf"((ok|ei|oi|ola|nao|eu|falei|disse|pedi|quero|{config.alternativas(config.NOMES)}|por favor|agora) )*"
-    r"((ativ\w*|lig\w*|entr\w*|inici\w*|coloc\w*|coloqu\w*|bot[ae]\w*) )?"
-    r"((o|no|em) )?(modo|moto|matus) (de )?(jogo|jogos|game|gamer|yogo|iogo)"
-    rf"( (ai|agora|por favor|{config.alternativas(config.NOMES)}))*")
+PEDE_MODO_JOGO = re.compile(r"\b(modo|moto|matus) (de )?(jogo|jogos|game|gamer|yogo|iogo)\b")
 # Pause: stops listening to the microphone until "Retomar a escuta" on the face's menu.
 PEDE_PAUSA = re.compile(r"\bmodo (de )?pausa\b|\bpaus\w* (a )?escuta\b|\bpaus\w* o microfone\b"
                         r"|\bpar\w* de (me )?(escutar|ouvir)\b|\bdeslig\w* o microfone\b")
@@ -931,7 +932,9 @@ def motivo_confirmacao(ferramenta, dados):
         if (EXCLUI.search(comando)
                 or DECLARA_EXCLUSAO.search(str(dados.get("description", "")))):
             return "excluir"
-        return "programa" if PROTEGIDOS.search(comando) else None
+        if PROTEGIDOS.search(comando):
+            return "programa"
+        return "tela" if MEXE_NA_TELA.search(comando) else None
     if ferramenta.endswith("__steam"):
         return "excluir" if dados.get("acao") == "desinstalar" else None
     if ferramenta.endswith("navegador"):
@@ -971,6 +974,7 @@ def descrever(ferramenta, dados, motivo, acao_falada=None, in_english=False):
               "mensagem": "isto envia uma mensagem em seu nome",
               "email": "isto envia um e-mail em seu nome",
               "casa": "isto mexe em algo da casa que você marcou como sensível",
+              "tela": "isto vai digitar, clicar ou abrir janelas na sua tela",
               }.get(motivo, "isto mexe no meu próprio programa")
     def request(action):
         action = action.rstrip(". ")
@@ -1026,6 +1030,7 @@ def atividade_de(ferramenta, dados):
                  "mcp__web__web": "consultando a internet",
                  "mcp__celular__celular": "mexendo no celular",
                  "mcp__ajuste__ajuste": "ajustando o modelo",
+                 "mcp__tarefas__tarefas": "atualizando a lista de tarefas",
                  "mcp__stremio__stremio": "procurando no Stremio",
                  "mcp__home__home": "mexendo na casa",
                  "mcp__screen__screen": "olhando a tela",
@@ -1039,8 +1044,8 @@ def pede_pausa(texto):
 
 
 def pede_modo_jogo(texto):
-    """Only the direct order: "modo jogo", "ativa o modo jogo", "entrar no modo gamer"."""
-    return bool(PEDE_MODO_JOGO.fullmatch(normalizar(texto)))
+    """Any sentence that says "modo jogo" / "modo gamer", wherever it is in the phrase."""
+    return bool(PEDE_MODO_JOGO.search(normalizar(texto)))
 
 
 def asks_for_face(texto):
@@ -1596,6 +1601,7 @@ class Conversa:
             mcp_servers={"nav": self.navegador.servidor(), "ps": self.terminal.servidor(),
                          "steam": steam.servidor(), "web": web.servidor(),
                          "ajuste": model_settings.servidor(self),
+                         "tarefas": tasks.servidor(),
                          "celular": self.celular.servidor(), **extras},
             # Loads the tools at once: avoids an extra round trip before using them.
             env={"ENABLE_TOOL_SEARCH": "false",
@@ -1625,14 +1631,14 @@ class Conversa:
             await asyncio.wait([fim], timeout=0.05)
         self.interruptor.desligar()
 
-    async def game_mode_intro(self):
-        """Song plus announcement; "pare" cuts it. False if it could not play."""
+    async def game_mode_intro(self, work):
+        """Song while `work` runs, then the announcement; "pare" cuts it. False if it could not play."""
         stop = self.interruptor.disparou
         stop.clear()
         await self.voz.terminar()
         self.interruptor.ligar()
         try:
-            await game_intro.play(stop.is_set)
+            await game_intro.play(stop.is_set, work)
             return True
         except Exception:
             logging.exception("Game mode intro failed")
@@ -2142,7 +2148,7 @@ class Conversa:
                     closing = asyncio.create_task(asyncio.to_thread(game_mode.ativar))
                     # The song only plays on this PC: not in calls from the phone or in the text chat.
                     if Path(sys.argv[0]).name == "conversation.py" and game_intro.available():
-                        intro = await self.game_mode_intro()
+                        intro = await self.game_mode_intro(closing)
                         local = await closing
                         if intro:
                             self.locais.append(local)

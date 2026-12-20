@@ -1,9 +1,13 @@
-"""Game mode intro: the user's song starts low, Nyx announces over it, then it goes to full volume.
+"""Game mode intro: the user's song plays while game mode is being set up, then Nyx says the goodbye.
+
+The song starts as soon as the request is heard and keeps going (looping if it is short) until the
+setup task finishes. Then the song goes low, Nyx says PHRASE over it, and the song fades out.
 
 The song is game_mode_music.mp3 next to this file (personal, never published). Without it,
 game mode just speaks as before.
 """
 import logging
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -12,13 +16,14 @@ import state
 import voice
 
 MUSIC = Path(__file__).resolve().parent / "game_mode_music.mp3"
-PHRASE = "Modo jogo ativo. Boa jogatina."
+PHRASE = "Boa jogatina."
 RATE = 48000
-TOTAL = 15.0          # seconds of song
-LOW = 0.30            # volume until Nyx finishes speaking
-VOICE_AT = 2.0        # when Nyx starts speaking
-RAMP = 0.6            # low -> full
-FADE = 1.2            # fade out at the end
+TOTAL = 90.0          # seconds of song kept in memory (loops if setup takes longer)
+LOW = 0.30            # volume while Nyx speaks
+RAMP = 0.4            # full <-> low
+FADE = 2.0            # fade out at the end
+TAIL = 3.0            # song after Nyx finishes, including the fade
+STEP = RATE // 20
 
 
 def available():
@@ -41,47 +46,60 @@ def _song():
     return np.concatenate(parts)[:int(TOTAL * RATE)].copy()
 
 
-def mix(speech):
-    """speech: float32 mono at voice.TAXA. Returns (int16 stereo, voice start, voice end) in seconds."""
-    song = _song()
-    n = len(song)
-    seconds = len(speech) / voice.TAXA
-    speech = np.interp(np.arange(int(seconds * RATE)) / RATE,
-                       np.arange(len(speech)) / voice.TAXA, speech).astype(np.float32)
-    end = VOICE_AT + seconds
-    t = np.arange(n) / RATE
-    song *= np.interp(t, [end, end + RAMP], [LOW, 1.0]).astype(np.float32)[:, None]
-    song *= np.clip((n / RATE - t) / FADE, 0, 1).astype(np.float32)[:, None]
-    start = int(VOICE_AT * RATE)
-    speech = speech[:max(0, n - start)]
-    song[start:start + len(speech)] += speech[:, None]
-    return (np.clip(song, -1, 1) * 32767).astype(np.int16), VOICE_AT, end
-
-
 async def _speech():
+    """PHRASE as float32 mono at RATE."""
     pcm = b"".join([block async for block in voice.pcm(PHRASE, "pt-br")])
-    return np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
+    speech = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768
+    seconds = len(speech) / voice.TAXA
+    return np.interp(np.arange(int(seconds * RATE)) / RATE,
+                     np.arange(len(speech)) / voice.TAXA, speech).astype(np.float32)
 
 
-async def play(stop):
-    """Plays the intro until the end or until `stop()` returns True."""
+async def play(stop, work):
+    """Plays the song until `work` (an asyncio task) is done, then the phrase over it and the fade.
+
+    Stops early when `stop()` returns True.
+    """
     import asyncio
-    audio, start, end = await asyncio.to_thread(mix, await _speech())
+    speech_task = asyncio.create_task(_speech())
+    song = await asyncio.to_thread(_song)
+    speech = await speech_task
     logging.info("Claude: %s", PHRASE)
+    finished = threading.Event()
+    work.add_done_callback(lambda _: finished.set())
+    n = len(song)
+    ramp = int(RAMP * RATE)
 
     def output():
         import sounddevice as sd
-        step = RATE // 20
-        talking = False
+        pos, begin, talking = 0, None, False
         with sd.RawOutputStream(samplerate=RATE, channels=2, dtype="int16") as out:
-            for i in range(0, len(audio), step):
+            while True:
                 if stop():
                     out.abort()
                     break
-                now = start <= i / RATE < end
-                if now != talking:            # the face pulses while she talks
-                    talking = now
-                    state.definir("falando") if now else state.definir("trabalhando", "jogo")
-                out.write(audio[i:i + step].tobytes())
+                if begin is None and finished.is_set():
+                    begin = pos                          # setup is done: duck the song
+                    voice_start = begin + ramp
+                    voice_end = voice_start + len(speech)
+                    end = voice_end + int(TAIL * RATE)
+                if begin is not None and pos >= end:
+                    break
+                idx = np.arange(pos, pos + STEP)
+                block = song[idx % n].copy()
+                if begin is not None:
+                    gain = np.interp(idx, [begin, voice_start, voice_end, voice_end + ramp,
+                                           end - int(FADE * RATE), end],
+                                     [1, LOW, LOW, 1, 1, 0]).astype(np.float32)
+                    block *= gain[:, None]
+                    offset = idx - voice_start
+                    inside = (offset >= 0) & (offset < len(speech))
+                    block[inside] += speech[offset[inside]][:, None]
+                    now = voice_start <= pos < voice_end
+                    if now != talking:                   # the face pulses while she talks
+                        talking = now
+                        state.definir("falando") if now else state.definir("trabalhando", "jogo")
+                out.write((np.clip(block, -1, 1) * 32767).astype(np.int16).tobytes())
+                pos += STEP
 
     await asyncio.to_thread(output)

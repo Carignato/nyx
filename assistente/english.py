@@ -61,6 +61,7 @@ REASONS = {"excluir": "this will delete something",
            "mensagem": "this sends a message in your name",
            "email": "this sends an email in your name",
            "casa": "this changes something in your home that you marked as sensitive",
+           "tela": "this will type, click or open windows on your screen",
            "programa": "this changes my own program"}
 
 
