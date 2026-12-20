@@ -530,6 +530,39 @@ def resumir_fonte(stream, indice=0, addon=""):
     }
 
 
+# Paid services that WatchHub links to from a title page: they open another site, never play here.
+SERVICOS = (("primevideo", "Prime Video"), ("max.com", "HBO Max"), ("hbomax", "HBO Max"),
+            ("netflix", "Netflix"), ("disneyplus", "Disney+"), ("globoplay", "Globoplay"),
+            ("tv.apple.com", "Apple TV"), ("paramountplus", "Paramount+"),
+            ("youtube.com", "YouTube"), ("claro", "Claro tv+"), ("telecine", "Telecine"))
+
+
+def nome_do_servico(href):
+    """'https://app.primevideo.com/detail?...' -> 'Prime Video'; '' for a link that is not one."""
+    href = str(href or "").lower()
+    if not href.startswith("http"):
+        return ""
+    return next((nome for chave, nome in SERVICOS if chave in href), "")
+
+
+def frase_sem_fontes(nome, externas, sem_conta):
+    """What Nyx says when a title has nothing to play: the real cause and where to fix it."""
+    titulo = nome or "esse título"
+    if externas:
+        lista = " e ".join([", ".join(externas[:-1]), externas[-1]] if len(externas) > 1
+                           else externas)
+        partes = [f"Só achei {titulo} em {lista}, que são serviços pagos, e o Stremio não "
+                  "tem de onde tocar."]
+    else:
+        partes = [f"Não achei {titulo} em nenhuma fonte agora."]
+    if sem_conta:
+        partes.append("O Stremio da Nyx está sem conta. Entre pelo Painel do Nyx, em "
+                      "Conectores, Stremio, e instale um addon de fontes no próprio Stremio.")
+    elif externas:
+        partes.append("Falta um addon de fontes no Stremio.")
+    return " ".join(partes)
+
+
 LISTADAS = 10        # sources described at once
 
 
@@ -798,6 +831,7 @@ class Stremio:
         self.pedido_legenda = ""  # subtitle language asked for the open title
         self._addons = None       # installed addons, read from the Stremio profile
         self.por_addon, self.falhas_addons = {}, []
+        self.externas = []        # paid services the title page links to (not playable here)
         self.tarefa = None
 
     async def _conectar(self):
@@ -1016,17 +1050,36 @@ class Stremio:
             await asyncio.sleep(1)
         hrefs = await pagina.evaluate(
             "s => [...document.querySelectorAll(s)].map(a => a.getAttribute('href') || '')", FONTE)
-        achadas = []
+        achadas, externas = [], set()
         for href in hrefs:
             stream = decodificar_fonte(href)
             if stream:
                 achadas.append((href, stream, self._nome_do_addon(href)))
+            elif nome_do_servico(href):
+                externas.add(nome_do_servico(href))
+        self.externas = sorted(externas)      # paid services the page only links to
         return achadas
+
+    async def _sem_conta(self):
+        """True when this Stremio has no signed-in account (only the key's presence is read)."""
+        try:
+            pagina = await self._conectar()
+            return not await pagina.evaluate("""() => { try {
+                const p = JSON.parse(localStorage.getItem('profile'));
+                return !!(p && p.auth && p.auth.key); } catch (e) { return false; } }""")
+        except Exception:
+            return False
+
+    async def _frase_sem_fontes(self, nome):
+        return frase_sem_fontes(nome, self.externas, await self._sem_conta())
 
     async def listar_fontes(self, legenda=""):
         self.pedido_legenda = legenda
         self.fontes = await self._ler_fontes()
         if not self.fontes:
+            frase = await self._frase_sem_fontes(None)
+            if self.externas or "sem conta" in frase:
+                return para_falar(frase)
             return "Nenhuma fonte nesta página. Em série, abra o episódio antes."
         contagem = ", ".join(f"{n} {q}" for n, q in sorted(self.por_addon.items(),
                                                            key=lambda x: -x[1]))
@@ -1128,7 +1181,7 @@ class Stremio:
         self.pedido_legenda = legenda
         self.fontes = await self._ler_fontes()
         if not self.fontes:
-            return para_falar(f"Não achei {nome or 'esse título'} em nenhuma fonte agora.")
+            return para_falar(await self._frase_sem_fontes(nome))
         await self.mostrar()                 # the person picks the source on screen
         if tipo == "series" and nome:
             nome += f", temporada {temporada}, episódio {episodio}"

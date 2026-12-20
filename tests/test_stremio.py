@@ -237,6 +237,23 @@ def offline():
             "Falta a temporada e o episódio.")
     confere("sem legenda", (stremio._sem_legenda("nenhuma"), stremio._sem_legenda("pt")),
             (True, False))
+    # Regression (20/12): WatchHub links (Prime Video, HBO Max) are not sources; with no account
+    # the answer must say what is missing, not "clique no filme".
+    confere("serviço pago", (stremio.nome_do_servico("https://app.primevideo.com/detail?gti=x"),
+                             stremio.nome_do_servico("https://play.max.com/show/1?utm=y"),
+                             stremio.nome_do_servico("#/player/abc"), stremio.nome_do_servico("")),
+            ("Prime Video", "HBO Max", "", ""))
+    confere("sem fontes: serviços pagos e sem conta",
+            stremio.frase_sem_fontes("The Dark Knight", ["HBO Max", "Prime Video"], True),
+            "Só achei The Dark Knight em HBO Max e Prime Video, que são serviços pagos, e o "
+            "Stremio não tem de onde tocar. O Stremio da Nyx está sem conta. Entre pelo Painel "
+            "do Nyx, em Conectores, Stremio, e instale um addon de fontes no próprio Stremio.")
+    confere("sem fontes: com conta mas sem addon",
+            stremio.frase_sem_fontes("Dune", ["Netflix"], False),
+            "Só achei Dune em Netflix, que são serviços pagos, e o Stremio não tem de onde "
+            "tocar. Falta um addon de fontes no Stremio.")
+    confere("sem fontes: nada achado", stremio.frase_sem_fontes(None, [], False),
+            "Não achei esse título em nenhuma fonte agora.")
     # Regression (15/12): the hidden Board stays in the page and movie links now carry the
     # video id, so "It Ends with Us" came back as the Board's popular series.
     brutos = [
