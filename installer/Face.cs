@@ -83,6 +83,7 @@ static class Programa
 class Cena
 {
     public const int L = 160, A = 192;                        // logical size of the canvas
+    public const int Rodape = 46;                             // caption with voice commands, below it
     static readonly RectangleF Painel = new RectangleF(8, 8, 144, 176);
     const float RaioPainel = 30f;
     public static readonly string[] Estados =
@@ -314,6 +315,25 @@ class Cena
             using (var lapis = new Pen(Color.FromArgb(Alfa(235 - 110 * (peso[0] + peso[7]), 1f), Laranja), 2.2f))
                 g.DrawPath(lapis, caminho);
         }
+        Legenda(g);
+    }
+
+    // Phrases she really recognizes: wake word, stop, goodbye, pause mode and game mode.
+    static readonly string[] Comandos = Lang.En
+        ? new[] { "\"Hi Nyx\" · \"Goodbye Nyx\"", "Ctrl+Alt+X: stop", "\"Modo pausa\" · \"Modo jogo\"" }
+        : new[] { "\"Olá Nyx\" · \"Pare Nyx\"", "\"Tchau Nyx\": encerra", "\"Modo pausa\" · \"Modo jogo\"" };
+
+    void Legenda(Graphics g)
+    {
+        var area = new RectangleF(8, A - 1, 144, Rodape - 1);
+        using (var caminho = Retangulo(area, 11))
+        using (var fundo = new SolidBrush(Color.FromArgb(225, Marinho)))
+            g.FillPath(fundo, caminho);
+        using (var fonte = new Font("Segoe UI", 7f, FontStyle.Regular, GraphicsUnit.Point))
+        using (var pincel = new SolidBrush(Color.FromArgb(215, Creme)))
+        using (var formato = new StringFormat { Alignment = StringAlignment.Center })
+            for (int i = 0; i < Comandos.Length; i++)
+                g.DrawString(Comandos[i], fonte, pincel, new RectangleF(area.X, area.Y + 3 + i * 13.5f, area.Width, 14), formato);
     }
 
     // Walks `p` (0..1) along a polyline.
@@ -1007,7 +1027,7 @@ class Cena
     {
         Directory.CreateDirectory(pasta);
         float f = 2.5f;
-        int w = (int)(L * f), h = (int)(A * f), rodape = 44;
+        int w = (int)(L * f), h = (int)((A + Rodape) * f), rodape = 44;
         using (var folha = new Bitmap(w * 3, (h + rodape) * 2))
         using (var gf = Graphics.FromImage(folha))
         {
@@ -1045,7 +1065,7 @@ class Cena
         Directory.CreateDirectory(pasta);
         float f = 2f;
         int n = Estados.Length;
-        using (var folha = new Bitmap((int)(L * f) * 4, (int)(A * f) * 2))
+        using (var folha = new Bitmap((int)(L * f) * 4, (int)((A + Rodape) * f) * 2))
         using (var gf = Graphics.FromImage(folha))
         {
             gf.Clear(Color.FromArgb(52, 54, 64));
@@ -1054,21 +1074,21 @@ class Cena
                 var cena = new Cena();
                 cena.Definir(Estados[i]);
                 for (int q = 0; q < 70; q++) cena.Avancar(1 / 30.0);        // 2.3 s into the state
-                using (var quadro = new Bitmap((int)(L * f), (int)(A * f), PixelFormat.Format32bppPArgb))
+                using (var quadro = new Bitmap((int)(L * f), (int)((A + Rodape) * f), PixelFormat.Format32bppPArgb))
                 using (var g = Graphics.FromImage(quadro))
                 {
                     g.Clear(Color.Transparent);
                     g.ScaleTransform(f, f);
                     cena.Desenhar(g, f);
                     quadro.Save(Path.Combine(pasta, Estados[i] + ".png"), ImageFormat.Png);
-                    gf.DrawImage(quadro, (i % 4) * (int)(L * f), (i / 4) * (int)(A * f));
+                    gf.DrawImage(quadro, (i % 4) * (int)(L * f), (i / 4) * (int)((A + Rodape) * f));
                 }
             }
             folha.Save(Path.Combine(pasta, "sheet.png"), ImageFormat.Png);
         }
         // Activity icons while working.
         int na = Atividades.Length, cols = 5, linhas = (na + cols - 1) / cols;
-        using (var folha = new Bitmap((int)(L * f) * cols, (int)(A * f) * linhas))
+        using (var folha = new Bitmap((int)(L * f) * cols, (int)((A + Rodape) * f) * linhas))
         using (var gf = Graphics.FromImage(folha))
         {
             gf.Clear(Color.FromArgb(52, 54, 64));
@@ -1077,19 +1097,19 @@ class Cena
                 var cena = new Cena();
                 cena.Definir("trabalhando " + Atividades[i]);
                 for (int q = 0; q < 52; q++) cena.Avancar(1 / 30.0);
-                using (var quadro = new Bitmap((int)(L * f), (int)(A * f), PixelFormat.Format32bppPArgb))
+                using (var quadro = new Bitmap((int)(L * f), (int)((A + Rodape) * f), PixelFormat.Format32bppPArgb))
                 using (var g = Graphics.FromImage(quadro))
                 {
                     g.Clear(Color.Transparent);
                     g.ScaleTransform(f, f);
                     cena.Desenhar(g, f);
-                    gf.DrawImage(quadro, (i % cols) * (int)(L * f), (i / cols) * (int)(A * f));
+                    gf.DrawImage(quadro, (i % cols) * (int)(L * f), (i / cols) * (int)((A + Rodape) * f));
                 }
             }
             folha.Save(Path.Combine(pasta, "activities.png"), ImageFormat.Png);
         }
         // Mouse reactions: pat while listening, pat while asleep, being dragged, hover.
-        using (var folha = new Bitmap((int)(L * f) * 4, (int)(A * f)))
+        using (var folha = new Bitmap((int)(L * f) * 4, (int)((A + Rodape) * f)))
         using (var gf = Graphics.FromImage(folha))
         {
             gf.Clear(Color.FromArgb(52, 54, 64));
@@ -1101,7 +1121,7 @@ class Cena
                 if (i == 0 || i == 1) { cena.Carinho(); for (int q = 0; q < 14; q++) cena.Avancar(1 / 30.0); }
                 if (i == 2) { cena.Carregada = true; cena.Inclinar(8); for (int q = 0; q < 20; q++) cena.Avancar(1 / 30.0); }
                 if (i == 3) { cena.Passando = true; cena.Mirando = true; cena.MiraX = 1; cena.MiraY = -0.6f; for (int q = 0; q < 20; q++) cena.Avancar(1 / 30.0); }
-                using (var quadro = new Bitmap((int)(L * f), (int)(A * f), PixelFormat.Format32bppPArgb))
+                using (var quadro = new Bitmap((int)(L * f), (int)((A + Rodape) * f), PixelFormat.Format32bppPArgb))
                 using (var g = Graphics.FromImage(quadro))
                 {
                     g.Clear(Color.Transparent);
@@ -1119,7 +1139,7 @@ class Cena
     public static void CapturarSelva(string pasta)
     {
         float f = 2f;
-        int w = (int)(L * f), h = (int)(A * f), n = Selva.Cenas.Length, cols = 6;
+        int w = (int)(L * f), h = (int)((A + Rodape) * f), n = Selva.Cenas.Length, cols = 6;
         using (var folha = new Bitmap(w * cols, h * n))
         using (var gf = Graphics.FromImage(folha))
         {
@@ -1261,7 +1281,7 @@ class Janela : Form
     void AplicarTamanho()
     {
         float f = escala * dpi;
-        Size = new Size((int)(Cena.L * f), (int)(Cena.A * f));
+        Size = new Size((int)(Cena.L * f), (int)((Cena.A + Cena.Rodape) * f));
         if (quadro != null) quadro.Dispose();
         quadro = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
     }
@@ -1290,12 +1310,18 @@ class Janela : Form
         }
         var ponto = new Point(x, y);
         bool visivel = false;
-        foreach (var tela in Screen.AllScreens) if (tela.WorkingArea.Contains(ponto)) visivel = true;
+        foreach (var tela in Screen.AllScreens)
+            if (tela.WorkingArea.Contains(ponto))
+            {
+                visivel = true;
+                // A position saved before the caption existed could leave it below the screen.
+                y = Math.Min(y, tela.WorkingArea.Bottom - (int)((Cena.A + Cena.Rodape) * escala * dpi));
+            }
         if (!visivel)                                         // first run, or the monitor is gone
         {
             var area = Screen.PrimaryScreen.WorkingArea;
             x = area.Right - (int)(Cena.L * escala * dpi) - 24;
-            y = area.Bottom - (int)(Cena.A * escala * dpi) - 24;
+            y = area.Bottom - (int)((Cena.A + Cena.Rodape) * escala * dpi) - 24;
         }
         Location = new Point(x, y);
     }
@@ -1448,7 +1474,7 @@ class Janela : Form
         var c = Cursor.Position;
         if (c != cursorAntes) { cursorAntes = c; cursorMexeuEm = cronometro.Elapsed.TotalSeconds; }
         float f = escala * dpi;
-        float dx = c.X - (Left + Width / 2f), dy = c.Y - (Top + Height * 0.45f);
+        float dx = c.X - (Left + Width / 2f), dy = c.Y - (Top + Cena.A * escala * dpi * 0.45f);
         double longe = Math.Sqrt(dx * dx + dy * dy);
         cena.Mirando = longe < 1000 * f && cronometro.Elapsed.TotalSeconds - cursorMexeuEm < 4;
         cena.MiraX = Math.Max(-1f, Math.Min(1f, dx / (150 * f)));

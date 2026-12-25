@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Nyx Installer")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.14.0.0")]
+[assembly: AssemblyVersion("1.14.1.0")]
 
 static class Programa
 {
