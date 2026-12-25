@@ -40,8 +40,6 @@ valor `NyxCall` em `HKCU\...\Run` (`call_server.py autostart`, que espera a rede
 em `assistente\call_autostart.log`). Se o antivírus tiver um firewall próprio, libere nele a porta
 TCP 8766.
 
-Embaixo da carinha, uma legenda mostra os comandos de voz: "Olá Nyx" (chamar), "Pare Nyx" (parar), "Tchau Nyx" (encerrar a conversa), "Modo pausa" (parar de ouvir; volte pelo menu da carinha) e "Modo jogo".
-
 ## Modelo de IA: Claude ou NVIDIA
 
 O **Claude** é o padrão. Dá para escolher o **NVIDIA Nemotron 3.5 Super** no instalador (passo
