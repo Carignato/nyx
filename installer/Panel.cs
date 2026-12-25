@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Nyx Panel")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.13.1.0")]
+[assembly: AssemblyVersion("1.14.0.0")]
 
 static class PanelProgram
 {
@@ -107,7 +107,7 @@ class ControlPanel : Form
     readonly List<Button> navButtons = new List<Button>();
     readonly Dictionary<string, Tile> tiles = new Dictionary<string, Tile>();
     readonly ToolTip tips = new ToolTip { AutoPopDelay = 15000 };
-    Row assistant, account, password;
+    Row assistant, account, password, engine;
     Label wakeHint;
     CheckBox autostart;
     bool loadingAutostart;
@@ -277,9 +277,14 @@ class ControlPanel : Form
             Lang.T("Entrar", "Sign in"), delegate { Launch("cmd.exe", "/k claude", root); },
             Lang.T("Conecta o Claude Code à sua conta. Abre um terminal com o comando claude.",
                    "Connects Claude Code to your account. Opens a terminal running claude."));
+        engine = AddRow(page, 220, Icons.Glyph('\uE99A', 40, Icons.Tint, Theme.Accent),
+            Lang.T("Modelo de IA", "AI model"), Lang.T("conferindo...", "checking..."),
+            Lang.T("Alterar", "Change"), delegate { lastRefresh = DateTime.MinValue; Telas.Open(this, "engine", root); },
+            Lang.T("Claude (padrão) ou NVIDIA Nemotron 3.5 Super, com a sua chave.",
+                   "Claude (default) or NVIDIA Nemotron 3.5 Super, with your own key."));
         page.Controls.Add(Theme.Label(Lang.T("Primeira vez? Entre na conta, crie a senha em Segurança e "
             + "ligue o que quiser em Conectores.", "First time? Sign in, create the password under "
-            + "Security and turn on what you want under Connectors."), 0, 236, 575, 44, Theme.Muted));
+            + "Security and turn on what you want under Connectors."), 0, 300, 575, 44, Theme.Muted));
     }
 
     void BuildConnectors()
@@ -373,7 +378,7 @@ class ControlPanel : Form
 
     struct State
     {
-        public bool LoggedIn, HasPassword, Running, Autostart, Gmail;
+        public bool LoggedIn, HasPassword, Running, Autostart, Gmail, Nvidia;
         public List<string> Accounts;
     }
 
@@ -402,6 +407,7 @@ class ControlPanel : Form
             || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY",
                                          EnvironmentVariableTarget.User))
             || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY"));
+        state.Nvidia = Telas.UsesNvidia();
         state.HasPassword = File.Exists(Path.Combine(dataDir, "password.json"));
         var profiles = Path.Combine(dataDir, @"messengers\profiles");
         foreach (var service in MessagingNames)
@@ -416,6 +422,12 @@ class ControlPanel : Form
     void ShowState(State state)
     {
         Mark(account.State, state.LoggedIn, Lang.T("conectada", "connected"), Lang.T("ainda não entrou", "not signed in yet"));
+        if (state.Nvidia && !state.LoggedIn)
+            Say(account.State, Lang.T("•  não é necessária com a NVIDIA", "•  not needed with NVIDIA"), Theme.Muted);
+        Say(engine.State, state.Nvidia ? Lang.T("NVIDIA (uso gratuito: só protótipo, 40 pedidos/min)",
+                                                "NVIDIA (free use: prototyping only, 40 requests/min)")
+                                       : Lang.T("Claude (padrão)", "Claude (default)"),
+            state.Nvidia ? Theme.Accent : Theme.Success);
         Mark(password.State, state.HasPassword, Lang.T("criada", "created"), Lang.T("ainda sem senha", "no password yet"));
         password.Button.Text = state.HasPassword ? Lang.T("Trocar senha", "Change password") : Lang.T("Criar senha", "Create password");
         Mark(assistant.State, state.Running, Lang.T("rodando", "running"), Lang.T("parado", "stopped"));

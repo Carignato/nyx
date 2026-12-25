@@ -9,7 +9,7 @@ microfone → nyx.py (chamado, offline)
                     ├ stremio   Stremio por CDP (9336/9335)  stremio.py (se o Stremio estiver instalado)
                     │            transmitir                 devices.py (lista, nome) → cast.py (DLNA, Chromecast)
                     │                                       ou o hub (celular) → media_link.py (links assinados)
-                    ├ web       Obscura e Firecrawl         web.py
+                    ├ web       Obscura                     web.py
                     ├ celular   adb pela rede               phone.py
                     ├ mensagens WhatsApp/Teams/Facebook web  messages.py → messengers/
                     ├ email     Gmail por IMAP e SMTP        gmail.py, secret_store.py
@@ -20,6 +20,15 @@ As ferramentas que vêm no projeto são servidores MCP internos do SDK. Os conec
 usuário vêm de `%LOCALAPPDATA%\Nyx\connectors.json`. O assistente usa
 `strict_mcp_config=True`: MCPs configurados no Claude Code não chegam a ele. Sem
 conectores extras, o contexto ficou entre 8 e 10 mil tokens nos testes.
+
+## Motor de IA
+
+O agente é sempre o Claude Agent SDK: ferramentas MCP, hook de permissões e confirmação falada
+não mudam. Com a NVIDIA (`ai_engine.py`), `ClaudeAgentOptions.env` aponta o `claude.exe` para
+`nvidia_proxy.py`, uma thread da própria conversa que traduz a Messages API para
+`/v1/chat/completions` (texto e chamadas de ferramenta, em fluxo) e descarta o raciocínio do
+modelo. Um segundo motor de agente foi descartado porque exigiria refazer permissões e
+ferramentas.
 
 ## Fluxo de uma chamada
 
@@ -161,15 +170,6 @@ stremio.py transmitir "TV da sala"
   ligado = página aberta com o WebSocket. Formato que o navegador não toca vai por HLS (hls.js do
   próprio hub; iPhone nativo) ou pelo botão Abrir no VLC.
 - O endereço antigo 8787 (`stremio_phone/server.py`) só aponta para a página nova, por uma versão.
-
-## Firecrawl com Obscura
-
-```
-Claude → API do Firecrawl (127.0.0.1:3002) → playwright-service → Obscura (CDP) → site
-                                              └ filtro de rede interna (127.0.0.1:3128)
-```
-
-O Obscura divide a rede do `playwright-service`, então a porta CDP não é publicada.
 
 ## Arquivos gerados em uso (não versionados)
 

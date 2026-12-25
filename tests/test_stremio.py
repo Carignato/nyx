@@ -8,6 +8,7 @@ import base64
 import json
 import sys
 import subprocess
+import tempfile
 import zlib
 from pathlib import Path
 from urllib.parse import quote
@@ -163,7 +164,7 @@ def offline():
     confere("da página tem link para tocar no PC",
             [bool(f["href"]) for f in fontes][:2], [True, False])
     confere("ordem: página e depois addons, sem reordenar", [f["indice"] for f in fontes],
-            [0, 1, 2, 3, 4])
+            [1, 2, 3, 4, 5])
     confere("frase diz o addon", "addon Torrentio" in stremio.frase_fonte(fontes[0]), True)
     boas = [next(f for f in fontes if f["direto"])]
     torrent = next(f for f in fontes if f["infoHash"])
@@ -199,6 +200,10 @@ def offline():
         async def mostrar(self):
             self.mostradas += 1
 
+        async def trocar_audio(self, pedido, tentativas=5):
+            self.faixa_pedida = getattr(self, "faixa_pedida", []) + [pedido]
+            return "ok", "O áudio está em inglês."
+
         async def _ler_fontes(self):
             return [dict(f, href="#/player/x") for f in fontes]
 
@@ -225,11 +230,61 @@ def offline():
     confere("detalhes só se pedirem", "SÓ SE PEDIREM" in saida and "seeds" in saida, True)
     saida = asyncio.run(f.tocar("2"))
     confere("falhou: não tenta outra", (f.tentadas, "Quer tentar outra?" in saida), ([2], True))
-    saida = asyncio.run(f.tocar("0"))
+    saida = asyncio.run(f.tocar("1"))
     confere("toca a escolhida com a legenda", (f.tentadas, f.legendas,
             saida.startswith("PARA FALAR: Pronto, tocando, com legenda em inglês.")),
-            ([2, 0], ["en"], True))
-    confere("sincroniza o celular sem QR", [x[0] for x in f.sincronizado], [0])
+            ([2, 1], ["en"], True))
+    confere("sincroniza o celular sem QR", [x[0] for x in f.sincronizado], [1])
+    # Regression (24/12, Narnia): English audio with Portuguese subtitles.
+    dublada = {"infoHash": "aa", "name": "Torrentio\n1080p",
+               "description": "As Cronicas de Narnia 1080p DUBLADO\n👤 27 💾 2 GB ⚙️ Comando"}
+    confere("áudio de cada fonte", [stremio.resumir_fonte(x)["audio"]
+                                    for x in (dublada, DUAL, HEVC, X264)],
+            ["dublado", "dual", "original", "original"])
+    numeradas = stremio.juntar_fontes([(href(x), x, "") for x in (dublada, DUAL, X264)], {})
+    n = Falsa([])
+    n.fontes, n.pedido_audio, n.pedido_legenda = numeradas, "en", "pt"
+    n._resultados = []
+    saida = asyncio.run(n.tocar("1"))
+    confere("dublada: pergunta antes de tocar", (n.tentadas, "Essa é dublada" in saida,
+            "com o áudio pedido: 2, 3" in saida), ([], True, True))
+    asyncio.run(n.tocar("1", forcar=True))
+    confere("o número 1 é a primeira fonte, e com forcar toca", n.tentadas, [1])
+    saida = asyncio.run(n.tocar("2"))
+    confere("duplo áudio: escolhe a faixa e confirma", (n.faixa_pedida,
+            "O áudio está em inglês." in saida.split("SÓ SE PEDIREM")[0]), (["en"], True))
+    bludv = [{"id": "EMBEDDED_0", "lang": "Português", "label": "WWW.BLUDV.COM 5.1 [BR]",
+              "selected": True},
+             {"id": "EMBEDDED_1", "lang": "WWW.BLUDV.COM", "label": "WWW.BLUDV.COM",
+              "selected": False}]
+    faixa, certa = stremio.escolher_faixa(bludv, "en")
+    confere("faixa sem idioma ao lado da portuguesa", (faixa["id"], certa), ("EMBEDDED_1", False))
+    confere("faixa marcada", stremio.escolher_faixa(bludv, "pt")[0]["id"], "EMBEDDED_0")
+    confere("só português: não inventa", stremio.escolher_faixa(bludv[:1], "en")[0], None)
+    confere("pedido de áudio", [stremio.audio_pedido(x) for x in ("inglês", "dublado", "")],
+            ["en", "pt", ""])
+    confere("título pela rota", (
+        stremio.video_da_rota("https://web.stremio.com/#/detail/movie/tt0363771/tt0363771"),
+        stremio.video_da_rota("x#/player/abc/t1/t2/series/tt9/tt9%3A1%3A2"),
+        stremio.video_da_rota("x#/search?search=a")),
+        (("movie", "tt0363771", "tt0363771"), ("series", "tt9", "tt9:1:2"), None))
+    original = stremio.pasta
+    with tempfile.TemporaryDirectory() as temp:
+        stremio.pasta = lambda criar=False: Path(temp)
+        try:
+            n.video = ("movie", "tt1", "tt1")
+            n._salvar()
+            outra = stremio.Stremio()
+            outra._retomar()
+            confere("outro processo retoma título e idiomas",
+                    (outra.video, outra.pedido_legenda, outra.pedido_audio),
+                    (("movie", "tt1", "tt1"), "pt", "en"))
+            outra._mudar_video(("movie", "tt2", "tt2"))
+            confere("outro título esquece os pedidos",
+                    (outra.pedido_legenda, outra.pedido_audio), ("", ""))
+        finally:
+            stremio.pasta = original
+
     f = Falsa([("Dune Part Two", "movie", "tt1"), ("Dune", "movie", "tt2")])
     saida = asyncio.run(f.assistir("Dun", "movie"))
     confere("parecidos: pergunta", saida.startswith("Achei títulos parecidos"), True)

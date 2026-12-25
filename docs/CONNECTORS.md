@@ -6,7 +6,6 @@ conectores abaixo já vêm preparados. Todos são opcionais.
 | Conector | O que acrescenta | Onde roda | Precisa de |
 |---|---|---|---|
 | **Obscura** | Ler páginas da web e listar links | No seu PC | Nada além do próprio Obscura |
-| **Firecrawl** | Pesquisar na web e extrair texto limpo | No seu PC (Docker no WSL) | WSL, Docker e o Obscura |
 | **Celular (scrcpy)** | Abrir apps, ler a tela, tocar e digitar no Android | PC e celular, pela rede local | Depuração por Wi-Fi |
 | **Mensagens** | Ler e mandar mensagens no WhatsApp, Teams e Facebook Messenger | No seu PC (Chrome sem janela) | Google Chrome e sua conta em cada serviço |
 | **Gmail** | Buscar, ler, enviar e responder e-mails | No seu PC, direto com o Gmail | Verificação em duas etapas e uma senha de app |
@@ -20,19 +19,6 @@ abre a página, executa o JavaScript e devolve o texto. Não precisa do WSL.
 - Instalação: marque no instalador ou rode
   `powershell -ExecutionPolicy Bypass -File scripts\install-obscura.ps1`
 - Fale: "Lê a página [endereço] e resume".
-
-## Conector Firecrawl
-
-O [Firecrawl](https://github.com/firecrawl/firecrawl) é uma API que transforma sites em
-texto limpo, pesquisa na web e percorre várias páginas. Aqui ele roda no seu PC e usa o
-Obscura como navegador. Fica desligado até você pedir.
-
-- Instalação: com WSL (Ubuntu 22.04) e Docker prontos, marque no instalador ou rode
-  `bash setup.sh` no WSL, dentro da pasta `firecrawl`.
-- Fale: "Pesquisa [assunto] no Firecrawl" ou "Desliga o Firecrawl".
-- Se a distribuição não for `Ubuntu-22.04`, defina a variável de ambiente
-  `NYX_WSL_DISTRO` no Windows. Desligar encerra a distribuição inteira, inclusive outros
-  containers dela.
 
 ## Conector Celular (scrcpy)
 
@@ -213,6 +199,13 @@ conteúdo que tem direito de acessar.
   a janela. **A Nyx não escolhe nem ordena fontes:** você clica na que quiser ou diz o número
   (ação `tocar`, que põe a legenda pedida e deixa pronto para transmitir). Se faltar temporada ou
   episódio, ela pergunta. "Veja se tem X" só informa.
+- **Idioma do áudio e da legenda:** "em inglês com legenda em português" vira `audio` = en e
+  `legenda` = pt. Se a fonte que você escolher for só dublada (ou não tiver o áudio pedido), a
+  Nyx pergunta antes de tocar. Ao tocar, e quando você pede depois ("troca para inglês"), a
+  Nyx escolhe a faixa no menu de áudio do player e confirma qual ficou. Faixa sem idioma marcado
+  ao lado de uma portuguesa é tratada como o original, e ela avisa para você conferir. Na TV a
+  faixa é escolhida no próprio aparelho. As fontes são numeradas a partir de 1, na ordem da tela. O título aberto
+  e os idiomas pedidos ficam em `session.json` na pasta de trabalho (sem links), por 12 h.
 - **Sem detalhes técnicos na fala:** as respostas de `assistir` e `tocar` vêm em duas partes:
   `PARA FALAR:` (frase curta, como "Abri Jogos Vorazes. Escolha a fonte na tela ou diga o
   número.") e `SÓ SE PEDIREM:` (lista de fontes ou a fonte tocada), usada só quando você pede a
@@ -352,7 +345,7 @@ Cuidados:
   ele pode ter chaves.
 - Conectores configurados no Claude Code do terminal não chegam ao Nyx automaticamente.
 
-Para usar o Obscura e o Firecrawl também no Claude Code digitado:
+Para usar o Obscura também no Claude Code digitado:
 `powershell -ExecutionPolicy Bypass -File scripts\install-mcps.ps1`
 
 Voltar ao [README](../README.md).

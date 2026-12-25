@@ -21,19 +21,11 @@ async def medir(acao, alvo=""):
 
 
 async def sem_tokens():
-    await medir("desligar")
     await medir("ler", "quotes.toscrape.com/js/")
     await medir("links", "https://quotes.toscrape.com")
-    await medir("ler", "http://127.0.0.1:3002")
     await medir("ler", "file:///C:/Windows/win.ini")
-    await medir("pesquisar", "firecrawl")
-    print("ligado:", web.ligado())
-    await medir("ler", "quotes.toscrape.com/js/")
-    await medir("desligar")
-    print("ligado:", web.ligado(), "| distro:", await web.distro_rodando())
-    for acao in ("ler", "desligar"):
-        print(acao, "confirmação:", c.motivo_confirmacao("mcp__web__web", {"acao": acao}),
-              "| fala:", c.atividade_de("mcp__web__web", {"acao": acao}))
+    print("ler confirmação:", c.motivo_confirmacao("mcp__web__web", {"acao": "ler"}),
+          "| fala:", c.atividade_de("mcp__web__web", {"acao": "ler"}))
 
 
 async def real():

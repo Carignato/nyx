@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 
 from browser import Navegador
 import agent_session
+import ai_engine
 import face
 from phone import Celular
 from messages import Mensagens, descrever_envio, servico_da_ferramenta
@@ -248,6 +249,7 @@ CLIQUE_QUE_EXCLUI = re.compile(
 PROTEGIDOS = re.compile(
     r"(?i)nyx\.py|conversation\.py|voice_rules|persona[\\/]|password\.py|permissions\.py|legacy_names|set-password"
     r"|connectors\.(py|json|cmd)|permissions\.json|call_(server|conversation)\.py|cast_hub\.py|media_link\.py|panel_api"
+    r"|ai_engine|nvidia_proxy"
     r"|\\Nyx\\")
 # Commands that type, click or force a window to the front over what the owner is looking at.
 MEXE_NA_TELA = re.compile(
@@ -916,7 +918,7 @@ class Interruptor:
 
 
 # Files holding passwords or sessions: no tool may read, change or send them.
-PROTECTED_FILES = ("password.json", "gmail.json", "messengers/profiles", "call_token", "call_key",
+PROTECTED_FILES = ("password.json", "gmail.json", "ai_engine.json", "messengers/profiles", "call_token", "call_key",
                    "call-link", "chat_secret", "chat-window")
 
 
@@ -1062,6 +1064,26 @@ def com_data(texto, nota=""):
             f"Informação automática.]\n{texto}")
 
 
+# Added to the instructions when NVIDIA answers instead of Claude.
+REGRAS_NVIDIA = """
+
+Nesta configuração a ferramenta WebSearch não existe: para pesquisar, use a ferramenta navegador
+(abrir https://www.bing.com/search?q=termos e depois ver). Se a resposta não estiver no texto,
+leia um dos resultados com a ferramenta web (ler). Você só lê texto e não vê imagens: na ferramenta screen use
+find e point, nunca look."""
+
+
+def nome_nemotron():
+    """How the current NVIDIA model is said aloud."""
+    modelo = ai_engine.load()["model"]
+    return "Nemotron 3.5 Super" if modelo == ai_engine.DEFAULT_MODEL else modelo.split("/")[-1]
+
+
+def so_um_modelo():
+    return (f"Estou usando o {nome_nemotron()}, da NVIDIA. Para voltar ao Claude, "
+            "use o Painel do Nyx.")
+
+
 def regras_da_conversa():
     """System prompt of the normal conversation: persona/*.md, then voice_rules.md (execution)."""
     partes = [(PASTA / "persona" / f"{nome}.md").read_text(encoding="utf-8").strip()
@@ -1074,7 +1096,8 @@ def regras_da_conversa():
     return (texto
             ).replace("{PASTA}", str(PASTA)).replace("{PEDIDOS}", str(permissions.PEDIDOS)
             ).replace("{IDENTIDADE}", config.identidade()
-            ).replace("{SOBRE_MIM}", profile.para_a_conversa()) + permissions.para_a_conversa()
+            ).replace("{SOBRE_MIM}", profile.para_a_conversa()) + permissions.para_a_conversa() \
+        + (REGRAS_NVIDIA if ai_engine.is_nvidia() else "")
 
 
 def escolher_nivel(texto, anterior):
@@ -1305,7 +1328,9 @@ class Conversa:
         """Model and/or effort switch by voice. None if the utterance is not only that."""
         modelo, so_modelo = pedido_de_modelo(texto)
         partes = []
-        if so_modelo and modelo == "qual":
+        if so_modelo and modelo and ai_engine.is_nvidia():
+            partes.append(so_um_modelo())
+        elif so_modelo and modelo == "qual":
             partes.append(f"Modelo {MODELOS[self.modelo_fixo or self.aplicado[0]]}.")
         elif so_modelo:
             self.modelo_fixo = None if modelo == "auto" else modelo
@@ -1331,6 +1356,10 @@ class Conversa:
     async def definir_ajuste(self, modelo, esforco):
         """Called by the `ajuste` tool: sets model and/or effort now. Returns what changed."""
         partes = []
+        if modelo and ai_engine.is_nvidia():
+            if not esforco or esforco == "current":
+                return so_um_modelo()
+            modelo = None
         if modelo == "current" or esforco == "current":
             atual = self.aplicado
             return (f"Modelo {MODELOS[self.modelo_fixo or atual[0]]}, esforço "
@@ -1553,7 +1582,9 @@ class Conversa:
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
         self.navegador = Navegador()
         self.celular = Celular()
-        self.stremio = Stremio()
+        # One per conversation, not per session: a renewed session keeps the open title,
+        # the listed sources and the languages asked.
+        self.stremio = getattr(self, "stremio", None) or Stremio()
         if CONHECER:
             # Interview: no terminal, browser or files; only the note-taking tool.
             return ClaudeAgentOptions(
@@ -1567,7 +1598,8 @@ class Conversa:
                 mcp_servers={"perfil": profile.servidor()},
                 allowed_tools=["mcp__perfil__anotar"],
                 extra_args={"no-session-persistence": None},
-                env={"ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"},
+                env={"ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+                     **ai_engine.sdk_env()},
                 permission_mode="default",
                 include_partial_messages=True,
             )
@@ -1584,13 +1616,15 @@ class Conversa:
         email_server = self.email.server()
         if email_server:
             extras["email"] = email_server
+        nvidia = ai_engine.is_nvidia()      # WebSearch runs on Anthropic's servers only
         return ClaudeAgentOptions(
             model=NIVEIS["NORMAL"][0],
             effort=NIVEIS["NORMAL"][1],
             cwd=str(Path.home()),
             # Own instructions in place of Claude Code's, and only the tools in use.
             system_prompt=regras_da_conversa(),
-            tools=["Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch"]
+            tools=["Read", "Write", "Edit", "Glob", "Grep", "WebFetch"]
+                  + ([] if nvidia else ["WebSearch"])
                   + (["Agent"] if subagents.enabled() else []),
             agents=subagents.definitions() if subagents.enabled() else None,
             skills=[],
@@ -1608,7 +1642,8 @@ class Conversa:
                  "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
                  **({"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"} if subagents.enabled() else {}),
                  "BASH_MAX_OUTPUT_LENGTH": "6000",
-                 "MAX_MCP_OUTPUT_TOKENS": "3000"},
+                 "MAX_MCP_OUTPUT_TOKENS": "3000",
+                 **ai_engine.sdk_env()},
             permission_mode="default",
             max_buffer_size=8 * 1024 * 1024,    # screenshots from the screen tool pass 1 MB
             disallowed_tools=["AskUserQuestion"],
@@ -1728,7 +1763,7 @@ class Conversa:
                 self.uso_sessao = msg.model_usage
             if isinstance(msg, ResultMessage) and msg.is_error and not parou.is_set():
                 logging.error("Erro do Claude: %s %s", msg.subtype, msg.result)
-                self.voz.falar("O Claude retornou um erro. Veja o log.")
+                self.voz.falar(self.frase_de_erro())
         self.gerando = False
         feito = normalizar(dito)
         self.esperando_resposta = (not parou.is_set()
@@ -1745,6 +1780,12 @@ class Conversa:
             if not self.esperando_resposta:
                 # Still inside the task: the user can already talk while the summary is written.
                 await self.resumir_se_cheio(cliente)
+
+    def frase_de_erro(self):
+        if not ai_engine.is_nvidia():
+            return "O Claude retornou um erro. Veja o log."
+        import nvidia_proxy
+        return ai_engine.error_text(nvidia_proxy.last_status or 502, self.in_english())
 
     async def resumir_se_cheio(self, cliente):
         """Near the context limit: keeps a summary of the thread and asks for a fresh session."""
@@ -1769,7 +1810,7 @@ class Conversa:
             model="haiku", effort="low", system_prompt=REGRAS_RESUMO, tools=[], skills=[],
             setting_sources=[], strict_mcp_config=True,
             extra_args={"no-session-persistence": None},
-            env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}))
+            env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", **ai_engine.sdk_env()}))
         resumo = ""
         try:
             await resumidor.connect()
@@ -1875,7 +1916,7 @@ class Conversa:
                 model="haiku", effort="low", system_prompt=REGRAS_ATENDENTE, tools=[],
                 skills=[], setting_sources=[], strict_mcp_config=True,
                 extra_args={"no-session-persistence": None},
-                env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}))
+                env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", **ai_engine.sdk_env()}))
             await novo.connect()
             self.atendente = novo
         await self.atendente.query(f"[Pedido: {self.pedido[:300]}. {self.situacao()}]\n{texto}")
@@ -2192,7 +2233,9 @@ def precarregar():
 
 DADOS = Path(os.environ.get("LOCALAPPDATA", "")) / "Nyx"
 # Files in DADOS that change all the time and do not go into the session.
-FORA_DA_MARCA = {"state.txt", "command.txt", "face.ini"}
+# (devices.json changes on every cast and phone ping: it made the chat renew on each message.)
+FORA_DA_MARCA = {"state.txt", "command.txt", "face.ini", "devices.json", "tasks.json",
+                 "chat_secret.json", "call_cert.json", "call_cert.pem", "call_key.pem"}
 
 
 def marca_dos_dados():

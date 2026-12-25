@@ -19,6 +19,10 @@ Ela executa comandos na sua máquina: leia antes [docs/SECURITY.md](docs/SECURIT
 É preciso Windows 10 ou 11 (x64), microfone e o [Claude Code](https://claude.com/claude-code) com a
 sua conta conectada. Placa NVIDIA é recomendada.
 
+O Claude é o modelo padrão. Você pode escolher o **NVIDIA Nemotron 3.5 Super** com a sua própria
+[chave da NVIDIA](https://build.nvidia.com/settings/api-keys), no instalador ou depois no Painel
+(sem conta do Claude). O uso gratuito da NVIDIA é só para protótipo, até 40 pedidos por minuto.
+
 1. Baixe o `Nyx-Installer.exe` em [Releases](https://github.com/Carignato/nyx/releases/latest).
 2. Confira o SHA-256 mostrado lá e execute. O arquivo não é assinado: clique em
    **Mais informações > Executar assim mesmo**.
@@ -36,14 +40,13 @@ sua conta conectada. Placa NVIDIA é recomendada.
 - **Stremio:** achar filmes e séries por voz e transmitir.
 - **Steam:** abrir jogos e telas.
 - **Home Assistant:** luzes, tomadas, TV e portões.
-- **Obscura e Firecrawl:** ler e pesquisar na web.
+- **Obscura:** ler páginas da web.
 - **Qualquer servidor MCP:** ligue o seu.
 
 Detalhes: [conectores](docs/CONNECTORS.md), [configuração](docs/CONFIGURATION.md),
 [desenvolvimento](docs/DEVELOPMENT.md).
 
-Código de terceiros segue a licença própria: `firecrawl/obscura.patch` é AGPL-3.0 e o
-[hls.js](assistente/vendor/hls.js-LICENSE.txt) é Apache-2.0.
+Código de terceiros segue a licença própria: o [hls.js](assistente/vendor/hls.js-LICENSE.txt) é Apache-2.0.
 
 ## Licença
 

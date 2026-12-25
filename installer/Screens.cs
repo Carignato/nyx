@@ -192,6 +192,18 @@ static class Telas
                 try { File.Move(mark, Path.ChangeExtension(mark, ".connected")); } catch (Exception) { }
     }
 
+    // Only the choice is read here; the key in that file stays encrypted.
+    public static bool UsesNvidia()
+    {
+        try
+        {
+            var file = Path.Combine(DataDir, "ai_engine.json");
+            return File.Exists(file)
+                && Regex.IsMatch(File.ReadAllText(file), "\"engine\"\\s*:\\s*\"nvidia\"");
+        }
+        catch (Exception) { return false; }
+    }
+
     public static string AssistantName()
     {
         try
@@ -320,6 +332,7 @@ static class Telas
             case "senha": return new PasswordForm(root);
             case "conectores": return new ConnectorsForm(root);
             case "nome": return new NameForm(root);
+            case "engine": return new EngineForm(root);
             case "permissoes": return new PermissionsForm(root);
             case "regras": return new RulesForm(root);
             case "celular": return new PhoneForm(root);
@@ -949,6 +962,92 @@ class NameForm : NyxDialog
         var warning = Api.Text(answer, "aviso");
         Say(status, "✓ Salvo. Chame com \"Olá Nyx\". Reinicie o Nyx para valer."
                      + (warning.Length > 0 ? "\r\n" + warning : ""), Theme.Success);
+    }
+}
+
+// ---------- AI engine: Claude or NVIDIA ----------
+
+class EngineForm : NyxDialog
+{
+    public const string DefaultModel = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+
+    readonly ComboBox engine;
+    readonly TextBox model, key;
+    readonly Label status, stored;
+    readonly Button save, test, forget;
+
+    public EngineForm(string root)
+        : base(root, Lang.T("Modelo de IA", "AI model"), Lang.T("Modelo de IA", "AI model"),
+               Lang.T("Quem responde aos seus pedidos. Vale a partir da próxima conversa.",
+                      "Who answers your requests. It applies from the next conversation."))
+    {
+        engine = Theme.Combo(0, 100, 420, Lang.T("Claude (padrão)", "Claude (default)"),
+                             "NVIDIA Nemotron 3.5 Super");
+        Page.Controls.Add(Theme.Label(Lang.T("Sua chave da NVIDIA:", "Your NVIDIA key:"), 0, 146, 170, 24, Theme.Text));
+        key = Theme.Input(175, 143, 400, true);
+        stored = Theme.Label("", 175, 172, 400, 20, Theme.Muted);
+        Page.Controls.Add(Theme.Label(Lang.T("ID do modelo:", "Model ID:"), 0, 200, 170, 24, Theme.Text));
+        model = Theme.Input(175, 197, 400);
+        model.Text = DefaultModel;
+        var site = Theme.Button(Lang.T("Criar uma chave no site da NVIDIA", "Create a key on the NVIDIA site"), 0, 236, 300);
+        site.Click += delegate { Telas.OpenUrl("https://build.nvidia.com/settings/api-keys"); };
+        forget = Lockable(Theme.Button(Lang.T("Apagar a chave", "Delete the key"), 310, 236, 170));
+        forget.Click += delegate { Save("claude", true); };
+        save = Lockable(Theme.PrimaryButton(Lang.T("Salvar", "Save"), 0, 282, 140));
+        save.Click += delegate { Save(engine.SelectedIndex == 1 ? "nvidia" : "claude", false); };
+        test = Lockable(Theme.Button(Lang.T("Testar a NVIDIA", "Test NVIDIA"), 150, 282, 170));
+        test.Click += delegate { Test(); };
+        status = Theme.Label("", 0, 326, 575, 48, Theme.Muted);
+        Page.Controls.AddRange(new Control[] { engine, key, stored, model, site, forget, save, test, status });
+        Finish();
+        Shown += async delegate
+        {
+            SetBusy(true);
+            var answer = await Api.Call(Root, new[] { "engine-status" }, null);
+            if (IsDisposed) return;
+            SetBusy(false);
+            if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+            Fill(answer);
+        };
+    }
+
+    void Fill(Dictionary<string, object> answer)
+    {
+        engine.SelectedIndex = Api.Text(answer, "engine") == "nvidia" ? 1 : 0;
+        model.Text = Api.Text(answer, "model");
+        bool has = Api.Flag(answer, "has_key");
+        Say(stored, has ? Lang.T("✓ Chave guardada. Deixe vazio para manter.", "✓ Key stored. Leave empty to keep it.")
+                        : Lang.T("Ainda sem chave.", "No key yet."), has ? Theme.Success : Theme.Muted);
+    }
+
+    async void Save(string choice, bool forgetKey)
+    {
+        var input = new Dictionary<string, object> {
+            { "engine", choice }, { "model", model.Text.Trim() },
+            { "key", forgetKey ? "" : key.Text.Trim() }, { "forget_key", forgetKey } };
+        SetBusy(true);
+        var answer = await Api.Call(Root, new[] { "engine-save" }, input);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        key.Clear();
+        Fill(answer);
+        Say(status, Lang.T("✓ Salvo. Vale a partir da próxima conversa.", "✓ Saved. It applies from the next conversation."),
+            Theme.Success);
+    }
+
+    async void Test()
+    {
+        var input = new Dictionary<string, object> {
+            { "key", key.Text.Trim() }, { "model", model.Text.Trim() }, { "language", Lang.Current } };
+        SetBusy(true);
+        Say(status, Lang.T("Perguntando à NVIDIA...", "Asking NVIDIA..."), Theme.Accent);
+        var answer = await Api.Call(Root, new[] { "engine-test" }, input);
+        if (IsDisposed) return;
+        SetBusy(false);
+        if (Api.Failed(answer)) { Say(status, "✗ " + Api.Text(answer, "erro"), Theme.Error); return; }
+        bool worked = Api.Flag(answer, "worked");
+        Say(status, (worked ? "✓ " : "✗ ") + Api.Text(answer, "message"), worked ? Theme.Success : Theme.Error);
     }
 }
 

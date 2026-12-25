@@ -27,6 +27,16 @@ Os pedidos de "confirmo" acima são o padrão. Em **Painel > Permissões** você
 bloquear cada um: o que for liberado passa a ser feito **sem perguntar**. As linhas de "Minhas
 regras" são instruções ao modelo, não uma barreira garantida.
 
+## NVIDIA no lugar do Claude
+
+Opcional e desligado por padrão. Com ele, o texto dos pedidos, o resultado das ferramentas
+(mensagens, e-mails, telas do celular, arquivos lidos) e as instruções vão para a NVIDIA em vez
+da Anthropic, sob os termos de teste da NVIDIA. Cada usuário usa a própria chave, criptografada
+por DPAPI em `ai_engine.json`; as ferramentas da Nyx não podem ler nem alterar esse arquivo, e a
+chave nunca vai para o git, os logs ou a linha de comando. O `claude.exe` fala com um tradutor
+em `127.0.0.1` (`nvidia_proxy.py`), que exige um token novo a cada processo; a chave real não é
+entregue ao `claude.exe`.
+
 ## Desenhar na tela
 
 Quando você pede ajuda para achar algo ou pede um desenho, a ferramenta `screen` pode ler os
@@ -172,7 +182,6 @@ qualquer vídeo ou conversão a ele. Por isso a Nyx não entrega o endereço cru
 
 ## Rede
 
-- A API do Firecrawl não tem autenticação e deve escutar só em `127.0.0.1`.
 - Não publique as portas do `adb`, do Chrome (9333) ou do CDP no roteador.
 - Use a depuração por Wi-Fi apenas em rede confiável e desligue quando não precisar.
 - Se tiver servidor SSH na máquina: use chave em vez de senha, um usuário sem privilégio de

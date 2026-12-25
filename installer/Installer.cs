@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Nyx Installer")]
 [assembly: AssemblyProduct("Nyx")]
-[assembly: AssemblyVersion("1.13.1.0")]
+[assembly: AssemblyVersion("1.14.0.0")]
 
 static class Programa
 {
@@ -68,11 +68,11 @@ class Passo
     public string Programa;
     public string Argumentos;
     public Func<bool> JaFeito;
+    public string Entrada;                // sent through stdin: secrets never go in the command line
 }
 
 class Assistente : Form
 {
-    const string Distro = "Ubuntu-22.04";
     static readonly Color Fundo = Theme.Background;      // shared with the control panel
     static readonly Color Painel = Theme.Panel;
     static readonly Color Texto = Theme.Text;
@@ -95,9 +95,11 @@ class Assistente : Form
     bool instalando, instalado, cancelado;
     Process emExecucao;
 
-    TextBox pasta, nome, tratamento, comoSoa, registro;
-    CheckBox aceito, obscura, celular, mensagens, firecrawl, mcps, iniciar;
-    Label situacaoPython, situacaoClaude, situacaoChrome, situacaoWinget, situacaoFirecrawl,
+    TextBox pasta, nome, tratamento, comoSoa, registro, chaveNvidia;
+    ComboBox motor;
+    Label chaveRotulo;
+    CheckBox aceito, obscura, celular, mensagens, mcps, iniciar;
+    Label situacaoPython, situacaoClaude, situacaoChrome, situacaoWinget,
           situacaoInstalacao, explicaCelular, explicaMensagens, explicaInicio, explicaConhecer;
     Button botaoPython, botaoClaude, botaoChrome, botaoSenha, botaoCelular, botaoMensagens,
            botaoInicio;
@@ -199,9 +201,9 @@ class Assistente : Form
             + "   •  guide you through sign-in, the spoken password, the phone and messaging.\r\n\r\n"
             + "Before you continue:\r\n\r\n"
             + "   •  the assistant runs commands on your computer;\r\n"
-            + "   •  the text of your requests and the screens it reads go to Anthropic;\r\n"
+            + "   •  your requests and the screens it reads go to Anthropic (or to NVIDIA, if chosen);\r\n"
             + "   •  the voices (Kokoro, in English and Portuguese) run only on your PC;\r\n"
-            + "   •  you need an account with access to Claude Code."
+            + "   •  you need Claude Code, with a Claude account or your own NVIDIA key."
             :
             "Este instalador vai:\r\n\r\n"
             + "   •  conferir e instalar os programas necessários;\r\n"
@@ -210,9 +212,9 @@ class Assistente : Form
             + "   •  guiar o login, a senha falada, o celular e as mensagens.\r\n\r\n"
             + "Antes de continuar:\r\n\r\n"
             + "   •  o assistente executa comandos no seu computador;\r\n"
-            + "   •  o texto dos pedidos e as telas lidas vão para a Anthropic;\r\n"
+            + "   •  os pedidos e as telas lidas vão para a Anthropic (ou a NVIDIA, se escolher);\r\n"
             + "   •  as vozes (Kokoro, em português e em inglês) rodam só no seu PC;\r\n"
-            + "   •  é preciso uma conta com acesso ao Claude Code.", 0, 92, 580, 290));
+            + "   •  é preciso o Claude Code, com conta do Claude ou chave própria da NVIDIA.", 0, 92, 580, 290));
         aceito = Caixa(Lang.T("Li e quero continuar", "I have read this and want to continue"), 390, false);
         aceito.CheckedChanged += delegate { Atualizar(); };
         p.Controls.Add(aceito);
@@ -296,8 +298,29 @@ class Assistente : Form
                            "How you want to be addressed (leave empty for none)"), 235,
                            Lang.T("senhor", "sir"), 300);
         comoSoa = new TextBox();                    // no longer asked: not added to the page
+
+        p.Controls.Add(Rotulo(Lang.T("Modelo de IA (dá para trocar depois no Painel)",
+                       "AI model (you can change it later in the Panel)"), 0, 292, 580, 20));
+        motor = Theme.Combo(0, 314, 300, Lang.T("Claude (padrão)", "Claude (default)"), "NVIDIA Nemotron 3.5 Super");
+        chaveRotulo = Rotulo(Lang.T("Sua chave da NVIDIA", "Your NVIDIA key"), 310, 292, 260, 20);
+        chaveRotulo.Visible = false;
+        chaveNvidia = Theme.Input(310, 315, 260, true);
+        chaveNvidia.Visible = false;
+        if (Telas.UsesNvidia()) motor.SelectedIndex = 1;      // an update keeps the earlier choice
+        motor.SelectedIndexChanged += delegate { MostrarNvidia(); };
+        p.Controls.AddRange(new Control[] { motor, chaveRotulo, chaveNvidia });
+        MostrarNvidia();
         return p;
     }
+
+    bool UsaNvidia() { return motor.SelectedIndex == 1; }
+
+    void MostrarNvidia()
+    {
+        chaveRotulo.Visible = chaveNvidia.Visible = UsaNvidia();
+    }
+
+    static string ArquivoDoMotor() { return Path.Combine(Telas.DataDir, "ai_engine.json"); }
 
     Panel PaginaComponentes()
     {
@@ -310,14 +333,9 @@ class Assistente : Form
         // Downloads nothing: uses the Chrome and Playwright the assistant already has.
         mensagens = Caixa(Lang.T("Conector Mensagens: WhatsApp, Teams, Facebook e Gmail", "Messaging connector: WhatsApp, Teams, Facebook and Gmail"),
                           170, false);
-        firecrawl = Caixa(Lang.T("Conector Firecrawl: pesquisa na web (avançado)", "Firecrawl connector: web search (advanced)"), 205, false);
-        situacaoFirecrawl = Rotulo(Lang.T("Exige WSL com " + Distro + " e Docker já instalados.", "Requires WSL with " + Distro + " and Docker already installed."),
-                                   20, 231, 560, 40, Suave);
-        mcps = Caixa(Lang.T("Usar Obscura e Firecrawl também no Claude Code do terminal", "Also use Obscura and Firecrawl in Claude Code in the terminal"), 280, false);
-        iniciar = Caixa(Lang.T("Iniciar o assistente junto com o Windows", "Start the assistant with Windows"), 315, true);
-        firecrawl.CheckedChanged += async delegate { await ConferirFirecrawl(); };
-        p.Controls.AddRange(new Control[] { obscura, celular, mensagens, firecrawl,
-                                            situacaoFirecrawl, mcps, iniciar });
+        mcps = Caixa(Lang.T("Usar o Obscura também no Claude Code do terminal", "Also use Obscura in Claude Code in the terminal"), 205, false);
+        iniciar = Caixa(Lang.T("Iniciar o assistente junto com o Windows", "Start the assistant with Windows"), 240, true);
+        p.Controls.AddRange(new Control[] { obscura, celular, mensagens, mcps, iniciar });
         p.Controls.Add(Rotulo(Lang.T("Quer outros conectores? Depois da instalação você pode "
             + "adicionar qualquer conector MCP que quiser, no último passo ou "
             + "pelo Painel do Nyx.", "Want other connectors? After the installation you can add "
@@ -349,7 +367,8 @@ class Assistente : Form
                        "Do the steps below in order. Afterwards they live in the Nyx Panel. "
                        + "Tip: type \"nyx\" in the Windows Start menu to open the Panel "
                        + "(there is also a desktop shortcut)."));
-        Acao(p, 100, Lang.T("1. Entrar na conta", "1. Sign in"), Lang.T("Conecte o Claude Code à sua conta.", "Connect Claude Code to your account."),
+        Acao(p, 100, Lang.T("1. Entrar na conta", "1. Sign in"), Lang.T("Conecte o Claude Code à sua conta. Com a NVIDIA, pule.",
+             "Connect Claude Code to your account. With NVIDIA, skip it."),
              delegate { Abrir("cmd.exe", "/k claude", Destino()); });
         botaoSenha = Acao(p, 100 + PassoConcluir, Lang.T("2. Criar senha", "2. Create password"),
              Lang.T("Digite a senha só nessa janela. Nunca em um chat.", "Type the password only in that window. Never in a chat."),
@@ -507,6 +526,13 @@ class Assistente : Form
         string problema = null;
         if (!Regex.IsMatch(tratamento.Text.Trim(), @"^(\p{L}+( \p{L}+){0,3})?$"))
             problema = Lang.T("Tratamento: use só letras, em até quatro palavras.", "Form of address: letters only, up to four words.");
+        else if (UsaNvidia() && chaveNvidia.Text.Trim().Length == 0 && !Telas.UsesNvidia())
+            problema = Lang.T("Informe a sua chave da NVIDIA ou escolha o Claude.",
+                              "Enter your NVIDIA key or choose Claude.");
+        else if (UsaNvidia() && chaveNvidia.Text.Trim().Length > 0
+                 && !Regex.IsMatch(chaveNvidia.Text.Trim(), @"^[\x21-\x7e]{20,200}$"))
+            problema = Lang.T("A chave da NVIDIA parece incompleta: copie de novo, sem espaços.",
+                              "The NVIDIA key looks incomplete: copy it again, without spaces.");
         else problema = ProblemaDaPasta();
         if (problema == null) return true;
         MessageBox.Show(this, problema, Text, MessageBoxButtons.OK,
@@ -629,17 +655,6 @@ class Assistente : Form
         if (botao != null) botao.Visible = !ok && temWinget;
     }
 
-    async Task ConferirFirecrawl()
-    {
-        if (!firecrawl.Checked) return;
-        situacaoFirecrawl.Text = Lang.T("Conferindo o WSL e o Docker...", "Checking WSL and Docker...");
-        bool ok = await Responde("wsl.exe", "-d " + Distro + " --exec docker compose version");
-        situacaoFirecrawl.Text = ok ? Lang.T("✓ WSL e Docker encontrados.", "✓ WSL and Docker found.")
-            : Lang.T("✗ Não achei Docker no " + Distro + ". Instale-os e marque de novo.",
-                     "✗ Docker not found in " + Distro + ". Install them and tick again.");
-        if (!ok) firecrawl.Checked = false;
-    }
-
     // ---------- installation ----------
 
     List<Passo> Passos()
@@ -654,6 +669,15 @@ class Assistente : Form
                 " -Nome \"Nyx\" -Tratamento \""
                 + (tratamento.Text.Trim().Length == 0 ? "-" : tratamento.Text.Trim())
                 + "\" -Idioma " + Lang.Current) });
+        // With Claude there is only something to write when an earlier choice exists.
+        if (UsaNvidia() || File.Exists(ArquivoDoMotor()))
+            lista.Add(new Passo { Nome = Lang.T("Modelo de IA", "AI model"),
+                Programa = Path.Combine(destino, @"assistente\venv\Scripts\python.exe"),
+                Argumentos = "\"" + Path.Combine(destino, @"assistente\ai_engine.py") + "\" --install",
+                Entrada = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(
+                    new Dictionary<string, object> {
+                        { "engine", UsaNvidia() ? "nvidia" : "claude" },
+                        { "key", UsaNvidia() ? chaveNvidia.Text.Trim() : "" } }) });
         if (obscura.Checked)
             lista.Add(new Passo { Nome = "Obscura", Programa = "powershell.exe",
                 Argumentos = script(@"scripts\install-obscura.ps1", "") });
@@ -663,10 +687,6 @@ class Assistente : Form
                     + "--accept-source-agreements --accept-package-agreements",
                 JaFeito = () => Responde("winget.exe",
                     "list --id Genymobile.scrcpy --exact --accept-source-agreements").Result });
-        if (firecrawl.Checked)
-            lista.Add(new Passo { Nome = "Firecrawl", Programa = "wsl.exe",
-                Argumentos = "-d " + Distro + " --cd \"" + Path.Combine(destino, "firecrawl")
-                    + "\" --exec bash setup.sh" });
         if (mcps.Checked)
             lista.Add(new Passo { Nome = Lang.T("MCPs do Claude Code", "Claude Code MCPs"), Programa = "powershell.exe",
                 Argumentos = script(@"scripts\install-mcps.ps1", "") });
@@ -864,6 +884,7 @@ class Assistente : Form
                 processo.ErrorDataReceived += (s, e) => Anotar(e.Data);
                 processo.Start();
                 emExecucao = processo;
+                if (passo.Entrada != null) processo.StandardInput.Write(passo.Entrada);
                 processo.StandardInput.Close();    // no step may sit waiting for a key
                 processo.BeginOutputReadLine();
                 processo.BeginErrorReadLine();
@@ -921,7 +942,7 @@ class Assistente : Form
         pasta.Text = destino;
         nome.Text = nomeTeste;
         tratamento.Text = tratamentoTeste;
-        obscura.Checked = celular.Checked = mensagens.Checked = firecrawl.Checked = false;
+        obscura.Checked = celular.Checked = mensagens.Checked = false;
         mcps.Checked = iniciar.Checked = false;
         if (!ValidarCampos()) return false;
         Mostrar(4);

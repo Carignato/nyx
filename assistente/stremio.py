@@ -67,9 +67,10 @@ NOMES_LEGENDA = {"pob": "Português (Brasil)", "por": "Português", "eng": "Engl
 DESCRICAO = """Controla o Stremio (filmes e séries) no PC. Ações:
 assistir: o caminho normal para "quero assistir X". alvo = título em INGLÊS (ou o id de buscar);
 tipo = movie ou series; em série, temporada e episodio;
-legenda = idioma (pt, en...) ou "nenhuma". Busca, abre o título e mostra a janela para a pessoa
+legenda = idioma (pt, en...) ou "nenhuma"; audio = idioma falado que a pessoa pediu
+("em inglês" = en, "dublado" = pt), vazio quando não pediu. Busca, abre o título e mostra a janela para a pessoa
 escolher a fonte. NÃO toca nada: a fonte é escolhida pela pessoa, na tela ou pelo número (tocar).
-Nunca escolha uma fonte por ela.
+Só escolha por ela se ela pedir para você escolher.
 As respostas de assistir e tocar vêm em duas partes: "PARA FALAR:" é o que você diz (repita quase
 igual, curto); "SÓ SE PEDIREM:" traz qualidade, addon, seeds e falhas, que você NÃO fala, só usa
 se o usuário perguntar ("qual fonte?", "que qualidade?").
@@ -79,11 +80,15 @@ buscar: alvo = título em INGLÊS, sem temporada/episódio. Devolve títulos com
 Use só para "veja se tem X" (responda só "Tem sim, quer que eu coloque?", sem detalhes) ou
 quando assistir achar títulos parecidos.
 abrir_titulo: alvo = id de buscar; tipo = movie ou series; em série, temporada e episodio.
+As fontes são numeradas a partir de 1, na ordem da tela.
 fontes: lista as fontes de TODOS os addons instalados para o título/episódio aberto, na ordem
-do Stremio, sem filtrar nem ordenar. legenda = idioma (pt, en...) ou vazio. Devolve número,
+do Stremio, sem filtrar nem ordenar. legenda e audio como em assistir. Devolve número,
 qualidade, seeds e áudio de cada uma.
-tocar: alvo = número da fonte que o usuário escolheu; só com escolha dele.
+tocar: alvo = número da fonte que o usuário escolheu; só com escolha dele. Se a fonte não
+tiver o áudio pedido, a resposta pergunta antes: só com o "quero essa mesmo" use forcar = true.
 legenda: no player, alvo = idioma (pt, en...).
+audio: no player, alvo = idioma falado (en, pt). Troca a faixa de áudio e confirma qual ficou.
+Use quando disserem "está dublado", "troca para inglês": NUNCA mande a pessoa trocar na mão.
 tecla: no player, alvo = Space, f, ArrowRight, ArrowLeft, ArrowUp, ArrowDown, Escape.
 celular: alvo = número da fonte; titulo = nome a mostrar; legenda = idioma; aparelho = nome do
 celular ("celular do João"; vazio = o celular pareado). Manda a fonte para um celular pareado
@@ -102,7 +107,7 @@ ESQUEMA = {
     "type": "object",
     "properties": {
         "acao": {"type": "string", "enum": ["assistir", "status", "abrir", "buscar",
-                                            "abrir_titulo", "fontes", "tocar", "legenda",
+                                            "abrir_titulo", "fontes", "tocar", "legenda", "audio",
                                             "tecla", "celular", "voltar",
                                             "transmitir", "transmissao", "dispositivos"]},
         "alvo": {"type": "string"},
@@ -110,6 +115,7 @@ ESQUEMA = {
         "temporada": {"type": "integer"},
         "episodio": {"type": "integer"},
         "legenda": {"type": "string"},
+        "audio": {"type": "string"},
         "titulo": {"type": "string"},
         "aparelho": {"type": "string"},
         "forcar": {"type": "boolean"},
@@ -489,6 +495,49 @@ PT_TEXTO = re.compile(r"(?i)\b(dual|dublado|dub|nacional|pt-?br|portugu[eê]s|mu
 
 
 
+DUAS_TRILHAS = re.compile(r"(?i)\bdual\b|\bmulti[- .]?audio\b")
+INGLES_TEXTO = re.compile(r"(?i)\b(english|ingl[eê]s|eng)\b")
+
+# Short description of the spoken audio of a source, used in the listing.
+FRASE_AUDIO = {"dublado": "só dublado em PT", "dual": "áudio duplo PT e original",
+               "original": "áudio original, sem PT", "outro": "áudio em outro idioma"}
+
+
+def audio_da_fonte(texto, bandeiras, portugues):
+    """"dublado" (Portuguese only), "dual" (Portuguese and original/English), "original"
+    (nothing says otherwise) or "outro" (only flags of other languages)."""
+    ingles = bool(bandeiras & {"GB", "US"}) or bool(INGLES_TEXTO.search(texto))
+    duas = bool(DUAS_TRILHAS.search(texto))
+    if portugues:
+        return "dual" if ingles or duas else "dublado"
+    return "outro" if bandeiras and not ingles and not duas else "original"
+
+
+def audio_pedido(texto):
+    """Spoken language the person asked for: "en", "pt" or "" (did not ask)."""
+    texto = _simples(texto or "")
+    if texto in ("en", "eng", "ingles", "english", "original"):
+        return "en"
+    return "pt" if texto in ("pt", "pt-br", "portugues", "dublado") else ""
+
+
+def video_da_rota(url):
+    """(type, id, video id) of a title or player page, or None."""
+    url = str(url or "")
+    if "#/detail/" in url:
+        partes = url.split("#/detail/", 1)[1].split("?")[0].strip("/").split("/")
+        if len(partes) == 2 and partes[0] == "movie":
+            partes.append(partes[1])
+    elif "#/player/" in url:
+        partes = url.split("#/player/", 1)[1].split("?")[0].strip("/").split("/")
+        partes = partes[-3:] if len(partes) >= 6 else []
+    else:
+        return None
+    if len(partes) != 3 or partes[0] not in ("movie", "series"):
+        return None
+    return partes[0], unquote(partes[1]), unquote(partes[2])
+
+
 def resumir_fonte(stream, indice=0, addon=""):
     nome = str(stream.get("name", ""))
     desc = str(stream.get("description") or stream.get("title") or "")
@@ -518,6 +567,7 @@ def resumir_fonte(stream, indice=0, addon=""):
         "codec": codec,
         "portugues": portugues,
         "idiomas": sorted(bandeiras),
+        "audio": audio_da_fonte(texto, bandeiras, portugues),
         "nome": linhas[0][:90] if linhas else nome.replace("\n", " "),
         "infoHash": stream.get("infoHash", ""),
         "fileIdx": stream.get("fileIdx"),
@@ -580,7 +630,7 @@ def frase_fonte(f):
               else f"{f['seeds']} seeds", f["codec"]]
     if f["tamanho"]:
         partes.append(f["tamanho"])
-    partes.append("áudio PT" if f["portugues"] else "sem áudio PT")
+    partes.append(FRASE_AUDIO[f["audio"]])
     if f["site"]:
         partes.append(f["site"])
     if f.get("addon"):
@@ -674,7 +724,7 @@ def juntar_fontes(da_pagina, dos_addons):
         if chave in vistas:
             continue
         vistas.add(chave)
-        resumo = resumir_fonte(stream, len(fontes), addon)
+        resumo = resumir_fonte(stream, len(fontes) + 1, addon)    # 1 = first on screen
         resumo["href"] = href
         fontes.append(resumo)
     for addon, streams in dos_addons.items():
@@ -683,7 +733,7 @@ def juntar_fontes(da_pagina, dos_addons):
             if not chave or chave in vistas:
                 continue
             vistas.add(chave)
-            resumo = resumir_fonte(stream, len(fontes), addon)
+            resumo = resumir_fonte(stream, len(fontes) + 1, addon)
             resumo["href"] = ""                  # not on the page: phone only
             fontes.append(resumo)
     return fontes
@@ -789,6 +839,32 @@ async def _fechar_menu_legenda(pagina):
         pass
 
 
+MENU_AUDIO = '[class*="audio-menu"]'
+LER_FAIXAS = """() => [...document.querySelectorAll('[class*="audio-menu"] [data-id]')].map(e => ({
+    id: e.getAttribute('data-id'),
+    lang: (e.querySelector('[class*="lang"]') || {}).innerText || '',
+    label: (e.querySelector('[class*="label"]') || {}).innerText || e.title || '',
+    selected: /(^|\\s)selected(\\s|$)/.test(e.className) }))"""
+FAIXA_PT = re.compile(r"\b(portugu\w*|por|pt|pt-br|dublado|br|brazil\w*|brasil\w*)\b")
+FAIXA_EN = re.compile(r"\b(english|ingles|eng|en)\b")
+
+
+def escolher_faixa(faixas, pedido):
+    """(track, identified) for the asked language ("en" or "pt"), or (None, False). An English
+    request also takes the only track not marked as Portuguese (identified=False)."""
+    def texto(f):
+        return _simples(f"{f.get('lang', '')} {f.get('label', '')}")
+    marca = FAIXA_EN if pedido == "en" else FAIXA_PT
+    certas = [f for f in faixas if marca.search(texto(f))]
+    if certas:
+        return next((f for f in certas if f.get("selected")), certas[0]), True
+    if pedido == "en":
+        outras = [f for f in faixas if not FAIXA_PT.search(texto(f))]
+        if len(outras) == 1 and len(faixas) > 1:
+            return outras[0], False
+    return None, False
+
+
 def _sem_legenda(idioma):
     return _simples(idioma or "") in ("", "nenhuma", "sem", "sem legenda", "nao", "none", "off")
 
@@ -829,6 +905,7 @@ class Stremio:
         self.consulta = ""
         self.resultados = []      # last search: (name, tipo, id)
         self.pedido_legenda = ""  # subtitle language asked for the open title
+        self.pedido_audio = ""    # spoken language asked for it ("en", "pt" or "")
         self._addons = None       # installed addons, read from the Stremio profile
         self.por_addon, self.falhas_addons = {}, []
         self.externas = []        # paid services the title page links to (not playable here)
@@ -1024,8 +1101,42 @@ class Stremio:
                     return addon["nome"]
         return ""
 
+    def _mudar_video(self, video):
+        """The open title changed: what was asked for the other one no longer applies."""
+        if video:
+            if self.video and tuple(video) != tuple(self.video):
+                self.pedido_legenda = self.pedido_audio = ""
+            self.video = tuple(video)
+
+    def _retomar(self):
+        """Title and languages asked, kept on disk: another process of the Nyx (next wake
+        call, chat) goes on from them. No links or addon settings are saved."""
+        if self.video:
+            return
+        try:
+            arquivo = pasta() / "session.json"
+            if time.time() - arquivo.stat().st_mtime > 12 * 3600:
+                return
+            dados = json.loads(arquivo.read_text(encoding="utf-8"))
+            self.video = tuple(dados["video"]) if dados.get("video") else None
+            self.pedido_legenda = self.pedido_legenda or str(dados.get("subtitle", ""))
+            self.pedido_audio = self.pedido_audio or str(dados.get("audio", ""))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+
+    def _salvar(self):
+        if not self.video:
+            return
+        try:
+            (pasta(criar=True) / "session.json").write_text(json.dumps(
+                {"video": list(self.video), "subtitle": self.pedido_legenda,
+                 "audio": self.pedido_audio}), encoding="utf-8")
+        except OSError as erro:
+            logging.warning("Could not save the Stremio session: %r", erro)
+
     async def _ler_fontes(self):
         addons = await self.addons()
+        self._mudar_video(video_da_rota(self.pagina.url if self.pagina else ""))
         consulta = None
         if self.video:
             consulta = asyncio.ensure_future(asyncio.to_thread(
@@ -1073,9 +1184,11 @@ class Stremio:
     async def _frase_sem_fontes(self, nome):
         return frase_sem_fontes(nome, self.externas, await self._sem_conta())
 
-    async def listar_fontes(self, legenda=""):
-        self.pedido_legenda = legenda
+    async def listar_fontes(self, legenda="", audio=""):
         self.fontes = await self._ler_fontes()
+        # Empty = not said again: keeps what was asked for this title.
+        legenda = self.pedido_legenda = legenda or self.pedido_legenda
+        self.pedido_audio = audio_pedido(audio) or self.pedido_audio
         if not self.fontes:
             frase = await self._frase_sem_fontes(None)
             if self.externas or "sem conta" in frase:
@@ -1142,8 +1255,24 @@ class Stremio:
                     return False, "sem peers"
         return False, f"não começou em {segundos} s"
 
-    async def tocar(self, alvo):
+    def _sem_o_audio_pedido(self, fonte):
+        """Sentence to ask before playing a source without the language asked, or ""."""
+        audio = fonte.get("audio")
+        if self.pedido_audio == "en" and audio in ("dublado", "outro"):
+            motivo = "é dublada, sem inglês" if audio == "dublado" else "está em outro idioma"
+            return f"Essa {motivo}. Quer essa mesmo ou outra?"
+        if self.pedido_audio == "pt" and audio in ("original", "outro"):
+            return "Essa não tem áudio em português. Quer essa mesmo ou outra?"
+        return ""
+
+    async def tocar(self, alvo, forcar=False):
         fonte = self._fonte(alvo)
+        pergunta = self._sem_o_audio_pedido(fonte)
+        if pergunta and not forcar:
+            servem = [str(f["indice"]) for f in self.fontes
+                      if f.get("href") and not self._sem_o_audio_pedido(f)]
+            return para_falar(pergunta, ["fonte " + frase_fonte(fonte),
+                                         "com o áudio pedido: " + (", ".join(servem) or "nenhuma")])
         tocou, motivo = await self._tocar_e_conferir(fonte)
         if not tocou:
             return para_falar("Essa fonte não funcionou. Quer tentar outra?",
@@ -1155,10 +1284,20 @@ class Stremio:
             sobre_legenda = _frase_legenda(self.pedido_legenda, resultado)
             detalhes.append(resultado)
         detalhes.append(await self._sincronizar(fonte))
-        return para_falar(f"Pronto, tocando{sobre_legenda}.", detalhes)
+        aviso = ""
+        if self.pedido_audio:
+            dupla = fonte.get("audio") == "dual"
+            status, frase = await self.trocar_audio(self.pedido_audio, 5 if dupla else 2)
+            detalhes.append(frase)
+            if status == "guess" or dupla or status == "none":
+                aviso = " " + frase
+                outras = self._outras_fontes()
+                if status not in ("ok", "guess") and outras:
+                    aviso += f" Posso tocar a fonte {' ou '.join(outras)}, que só tem esse áudio."
+        return para_falar(f"Pronto, tocando{sobre_legenda}.{aviso}", detalhes)
 
     async def assistir(self, alvo, tipo="movie", temporada=None, episodio=None,
-                       legenda=""):
+                       legenda="", audio=""):
         """Search and open the title. The person picks the source (then tocar plays it)."""
         alvo = (alvo or "").strip()
         if tipo == "series" and not (temporada and episodio):
@@ -1178,8 +1317,8 @@ class Stremio:
         aberto = await self.abrir_titulo(imdb, tipo, temporada, episodio, forcar=True)
         if not aberto.startswith("Aberto"):
             return aberto
-        self.pedido_legenda = legenda
         self.fontes = await self._ler_fontes()
+        self.pedido_legenda, self.pedido_audio = legenda, audio_pedido(audio)
         if not self.fontes:
             return para_falar(await self._frase_sem_fontes(nome))
         await self.mostrar()                 # the person picks the source on screen
@@ -1214,6 +1353,71 @@ class Stremio:
             return f"Não achei legenda {nomes[0]} no menu do player."
         finally:
             await _fechar_menu_legenda(pagina)
+
+    async def trocar_audio(self, pedido, tentativas=5):
+        """Picks the audio track in the player's "Audio Tracks" menu and reads it back.
+        (status, sentence): status "ok", "guess" (unlabeled track), "none" (no track in that
+        language), "hidden" (the player listed no tracks) or "failed"."""
+        pagina = await self._conectar()
+        nome = "inglês" if pedido == "en" else "português"
+        faixas = []
+        try:
+            for _ in range(tentativas):          # tracks show up a little after the video
+                if not await pagina.locator(MENU_AUDIO).count():
+                    await pagina.keyboard.press("a")
+                await asyncio.sleep(1)
+                faixas = await pagina.evaluate(LER_FAIXAS)
+                if faixas:
+                    break
+            if not faixas:
+                return "hidden", "O player não mostrou as faixas de áudio."
+            faixa, certa = escolher_faixa(faixas, pedido)
+            lista = "; ".join(f"{f['lang']} / {f['label']}" for f in faixas)
+            registrar("audio", f"faixas: {lista}")
+            if not faixa:
+                return "none", f"Essa fonte não tem faixa em {nome} que eu reconheça."
+            if not faixa["selected"]:
+                await pagina.locator(f'{MENU_AUDIO} [data-id="{faixa["id"]}"]').click(timeout=4000)
+                await asyncio.sleep(1)
+                if not await pagina.locator(MENU_AUDIO).count():
+                    await pagina.keyboard.press("a")
+                    await asyncio.sleep(1)
+                depois = await pagina.evaluate(LER_FAIXAS)
+                if not any(f["id"] == faixa["id"] and f["selected"] for f in depois):
+                    return "failed", "Tentei trocar o áudio, mas o player não confirmou."
+            if certa:
+                return "ok", f"O áudio está em {nome}."
+            return "guess", ("Coloquei a faixa que não é a portuguesa. Ela vem sem idioma marcado: "
+                             "confira se é inglês.")
+        except Exception as erro:
+            registrar("audio", f"FALHOU {type(erro).__name__}: {erro}")
+            return "failed", "Não consegui trocar o áudio."
+        finally:
+            try:
+                if await pagina.locator(MENU_AUDIO).count():
+                    await pagina.keyboard.press("a")
+            except Exception:
+                pass
+
+    def _outras_fontes(self):
+        """Numbers of the playable sources whose only audio fits what was asked."""
+        serve = "original" if self.pedido_audio == "en" else "dublado"
+        return [str(f["indice"]) for f in self.fontes
+                if f.get("href") and f.get("audio") == serve][:3]
+
+    async def audio(self, idioma):
+        pedido = audio_pedido(idioma) or self.pedido_audio
+        if not pedido:
+            return "Diga o idioma do áudio."
+        self.pedido_audio = pedido
+        pagina = await self._conectar()
+        if "#/player" not in pagina.url:
+            return "Só funciona com o player aberto."
+        status, frase = await self.trocar_audio(pedido)
+        outras = self._outras_fontes()
+        if status not in ("ok", "guess") and outras:
+            frase += f" Posso tocar a fonte {' ou '.join(outras)}, que só tem esse áudio."
+        return para_falar(frase)
 
     async def tecla(self, tecla):
         pagina = await self._conectar()
@@ -1263,6 +1467,7 @@ class Stremio:
                 aviso = f" Não achei legenda {legenda}."
         if dados["legenda"]:
             dados["legenda_idioma"] = codigo
+        dados["audio"] = fonte.get("audio", "")
         if self.video:
             try:
                 extra = await asyncio.to_thread(metadados, self.video[0], self.video[1],
@@ -1285,10 +1490,19 @@ class Stremio:
         return dados
 
     async def executar(self, acao, alvo="", tipo="movie", temporada=None, episodio=None,
-                       audio="qualquer", legenda="", titulo="", forcar=False, aparelho=""):
+                       audio="", legenda="", titulo="", forcar=False, aparelho=""):
         raiz = pasta(criar=True)
+        self._retomar()
+        try:
+            return await self._executar(raiz, acao, alvo, tipo, temporada, episodio, audio,
+                                        legenda, titulo, forcar, aparelho)
+        finally:
+            self._salvar()
+
+    async def _executar(self, raiz, acao, alvo, tipo, temporada, episodio, audio, legenda,
+                        titulo, forcar, aparelho):
         if acao == "assistir":
-            return await self.assistir(alvo, tipo, temporada, episodio, legenda)
+            return await self.assistir(alvo, tipo, temporada, episodio, legenda, audio)
         if acao == "status":
             return await self.status()
         if acao == "abrir":
@@ -1298,11 +1512,18 @@ class Stremio:
         if acao == "abrir_titulo":
             return await self.abrir_titulo(alvo.strip(), tipo, temporada, episodio, forcar)
         if acao == "fontes":
-            return await self.listar_fontes(legenda)
+            return await self.listar_fontes(legenda, audio)
         if acao == "tocar":
-            return await self.tocar(alvo)
+            return await self.tocar(alvo, forcar)
         if acao == "legenda":
-            return await self.legenda(alvo or legenda)
+            idioma = alvo or legenda
+            resultado = await self.legenda(idioma)
+            if resultado.endswith("escolhida."):      # chosen by hand: the TV gets it too
+                self.pedido_legenda = idioma
+                await self._sincronizar_player()
+            return resultado
+        if acao == "audio":
+            return await self.audio(alvo or audio)
         if acao == "tecla":
             return await self.tecla(alvo)
         if acao == "celular":
@@ -1371,9 +1592,17 @@ class Stremio:
             stream = decodificar_fonte(pagina.url)
             if not stream:
                 return
+            self._mudar_video(video_da_rota(pagina.url))
             fonte = resumir_fonte(stream)
             ip = await asyncio.to_thread(ip_da_rede_local)
-            if video_do_celular(fonte, f"http://{ip}:{PORTA_STREAM}") != self._atual().get("video"):
+            atual = self._atual()
+            pedida = self.pedido_legenda
+            codigos = IDIOMAS.get(_simples(pedida), [])
+            sem_a_legenda = not _sem_legenda(pedida) and (
+                not atual.get("legenda")
+                or bool(codigos) and atual.get("legenda_idioma") not in codigos)
+            if sem_a_legenda or video_do_celular(
+                    fonte, f"http://{ip}:{PORTA_STREAM}") != atual.get("video"):
                 await self._preparar_celular(fonte, "", self.pedido_legenda)
         except Exception as erro:            # keeps what was prepared before
             registrar("transmitir", f"não li o player: {erro}")
@@ -1422,6 +1651,10 @@ class Stremio:
         fala = f"Pronto, mandei para {aparelho['name']}."
         if aparelho["kind"] == "browser":
             fala += " Se não começar sozinho, toque em Tocar no celular."
+        if not _sem_legenda(self.pedido_legenda) and not atual.get("legenda"):
+            fala += " Foi sem a legenda: não consegui incluir."
+        if self.pedido_audio == "en" and atual.get("audio") == "dual":
+            fala += " Se vier dublado, troque o áudio no aparelho."
         return para_falar(fala, detalhes)
 
     async def _enviar(self, aparelho, atual):

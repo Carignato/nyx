@@ -8,6 +8,7 @@ those stay with the orchestrator, where the user's permission table and rules ap
 import json
 import os
 
+import ai_engine
 import config
 
 # Every answer is spoken aloud: the orchestrator turns it into one or two short sentences.
@@ -56,6 +57,8 @@ _COM_REGRAS = ("integracoes",)
 
 def enabled():
     """Switch in config.json ("subagents": true) or NYX_SUBAGENTS=1. Off by default."""
+    if ai_engine.is_nvidia():           # one model, and the free limit is 40 requests a minute
+        return False
     switch = os.environ.get("NYX_SUBAGENTS")
     if switch in ("0", "1"):             # the environment wins over config.json
         return switch == "1"

@@ -236,6 +236,34 @@ def cmd_config_gravar(dados):
     return {"aviso": aviso}
 
 
+# --- AI engine: Claude (default) or NVIDIA ------------------------------------------------------
+def cmd_engine_status():
+    import ai_engine
+    atual = ai_engine.load()
+    return {"engine": atual["engine"], "model": atual["model"], "has_key": bool(ai_engine.api_key()),
+            "default_model": ai_engine.DEFAULT_MODEL}
+
+
+def cmd_engine_save(dados):                   # the key only arrives through stdin
+    import ai_engine
+    try:
+        ai_engine.save(dados.get("engine"), dados.get("model"), dados.get("key"),
+                       dados.get("forget_key") is True)
+    except ai_engine.EngineError as erro:
+        raise ErroConector(str(erro))
+    return cmd_engine_status()
+
+
+def cmd_engine_test(dados):
+    import ai_engine
+    try:
+        funcionou, frase = ai_engine.check(dados.get("key"), dados.get("model"),
+                                           dados.get("language") == "en")
+    except ai_engine.EngineError as erro:
+        raise ErroConector(str(erro))
+    return {"worked": funcionou, "message": frase}
+
+
 # --- Android phone --------------------------------------------------------------------------
 def cmd_phone_status():
     import phone
@@ -504,7 +532,7 @@ def cmd_stremio_addons():
 
 COM_ENTRADA = ("gmail-salvar", "senha-definir", "conectores-adicionar", "config-gravar",
                "permissoes-gravar", "permissoes-proprias", "phone-pair", "devices-rename",
-               "ha-salvar", "ha-gravar")
+               "ha-salvar", "ha-gravar", "engine-save", "engine-test")
 
 
 def main():
@@ -595,6 +623,12 @@ def main():
             r = cmd_ha_chamar(argumentos[1], argumentos[2])
         elif comando == "ha-desconectar":
             r = cmd_ha_desconectar()
+        elif comando == "engine-status":
+            r = cmd_engine_status()
+        elif comando == "engine-save":
+            r = cmd_engine_save(entrada)
+        elif comando == "engine-test":
+            r = cmd_engine_test(entrada)
         elif comando == "permissoes-ler":
             r = cmd_permissoes_ler()
         elif comando == "permissoes-proprias":

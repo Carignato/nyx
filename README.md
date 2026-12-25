@@ -19,6 +19,10 @@ It runs commands on your machine: read [docs/SECURITY.md](docs/SECURITY.md) (in 
 You need Windows 10 or 11 (x64), a microphone and [Claude Code](https://claude.com/claude-code)
 signed in to your account. An NVIDIA card is recommended.
 
+Claude is the default model. You can instead pick **NVIDIA Nemotron 3.5 Super** with your own
+[NVIDIA API key](https://build.nvidia.com/settings/api-keys), in the installer or later in the Panel
+(no Claude account needed). NVIDIA's free use is for prototyping only, up to 40 requests a minute.
+
 1. Download `Nyx-Installer.exe` from [Releases](https://github.com/Carignato/nyx/releases/latest).
 2. Check the SHA-256 shown there and run it. The file is not signed: click **More info > Run anyway**.
 3. Pick **English** or **Português** in the first window. The choice sets the installer language, the
@@ -38,14 +42,13 @@ windows and the docs are still Portuguese only.
 - **Stremio:** find films and series by voice and cast them.
 - **Steam:** open games and screens.
 - **Home Assistant:** lights, plugs, TV and gates.
-- **Obscura and Firecrawl:** read and search the web.
+- **Obscura:** reads web pages.
 - **Any MCP server:** add your own.
 
 Details (in Portuguese): [connectors](docs/CONNECTORS.md), [configuration](docs/CONFIGURATION.md),
 [development](docs/DEVELOPMENT.md).
 
-Third-party code keeps its own license: `firecrawl/obscura.patch` is AGPL-3.0, and
-[hls.js](assistente/vendor/hls.js-LICENSE.txt) is Apache-2.0.
+Third-party code keeps its own license: [hls.js](assistente/vendor/hls.js-LICENSE.txt) is Apache-2.0.
 
 ## License
 

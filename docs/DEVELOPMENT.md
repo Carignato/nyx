@@ -14,7 +14,6 @@ mostra.
 ```
 assistente/   voz, senha, conectores e ferramentas
 phone/        pareamento e espelhamento com scrcpy
-firecrawl/    conector Firecrawl com Obscura (patch, Compose, start e stop)
 scripts/      instalação
 installer/   código do instalador .exe
 assets/       logo
@@ -28,6 +27,7 @@ Rode com o ambiente do assistente, a partir da raiz do projeto:
 
 ```powershell
 assistente\venv\Scripts\python.exe tests\test_security.py    # sem rede
+assistente\venv\Scripts\python.exe tests\test_ai_engine.py   # sem rede nem chave: NVIDIA falsa, tradutor e um turno com o claude.exe do SDK
 assistente\venv\Scripts\python.exe tests\test_password.py        # sem rede
 assistente\venv\Scripts\python.exe tests\test_name.py         # sem rede
 assistente\venv\Scripts\python.exe tests\test_attention.py    # sem rede; --mic testa o corte no microfone real
@@ -45,7 +45,7 @@ assistente\venv\Scripts\python.exe tests\test_stremio.py      # sem rede (fontes
 assistente\venv\Scripts\python.exe tests\test_cast.py         # sem rede: transmitir para a TV (SSDP, SOAP e Chromecast falsos; NYX_CAST_OFF=1 bloqueia qualquer envio real)
 assistente\venv\Scripts\python.exe tests\test_devices.py      # sem rede: lista de aparelhos, escolha pelo nome, links assinados, proxy com Range (11470 falso), pareamento e WebSocket do celular
 assistente\venv\Scripts\python.exe tests\test_chat.py         # chat sem Claude: senha, bloqueio, confirmação, pare
-assistente\venv\Scripts\python.exe tests\test_web.py          # usa rede, Obscura e Firecrawl
+assistente\venv\Scripts\python.exe tests\test_web.py          # usa rede e Obscura
 assistente\venv\Scripts\python.exe tests\test_phone.py      # precisa do celular conectado
 assistente\venv\Scripts\python.exe tests\test_phone_link.py # estados da conexão, com adb falso
 ```
@@ -66,8 +66,5 @@ tokens.
 - Na conversa em inglês, os comandos locais (hora, tokens, modelo, pausa, modo jogo) e as
   respostas deles continuam em português.
 - O texto digitado no celular sai sem acentos, e telas com vídeo podem não ser lidas.
-- O patch do Firecrawl vale para o commit fixado em `firecrawl/setup.sh`.
-- O Obscura ignora o proxy por contexto do Playwright; por isso o Compose o inicia com
-  `--proxy` apontando para o filtro de rede interna do Firecrawl.
 
 Voltar ao [README](../README.md).

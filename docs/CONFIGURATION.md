@@ -21,7 +21,7 @@ O Painel do Nyx tem um menu à esquerda. Cada informação aparece em uma seçã
 
 | Seção | O que tem |
 |---|---|
-| Início | Assistente (rodando ou parado, Iniciar agora) e Conta do Claude (Entrar) |
+| Início | Assistente (rodando ou parado, Iniciar agora), Conta do Claude (Entrar) e Modelo de IA (Claude ou NVIDIA) |
 | Conectores | Cartões com o logo de cada serviço: WhatsApp, Teams, Messenger, Gmail, Celular Android, Stremio, Steam e Outros conectores. Clicar abre a janela do serviço |
 | Conversa | Tratamento, Faça a Nyx te conhecer e Outro ponto de entrada |
 | Segurança | Senha falada e Permissões e Minhas regras |
@@ -39,6 +39,33 @@ de outro aparelho, só na rede de casa. Os passos estão em
 valor `NyxCall` em `HKCU\...\Run` (`call_server.py autostart`, que espera a rede; o resultado fica
 em `assistente\call_autostart.log`). Se o antivírus tiver um firewall próprio, libere nele a porta
 TCP 8766.
+
+## Modelo de IA: Claude ou NVIDIA
+
+O **Claude** é o padrão. Dá para escolher o **NVIDIA Nemotron 3.5 Super** no instalador (passo
+Personalizar) ou, a qualquer momento, em **Painel > Início > Modelo de IA**. Vale a partir da
+próxima conversa.
+
+1. Crie a sua chave em [build.nvidia.com](https://build.nvidia.com/settings/api-keys).
+2. No Painel, cole a chave, clique em **Testar a NVIDIA** e depois em **Salvar**. A chave fica
+   criptografada pelo Windows (DPAPI) em `%LOCALAPPDATA%\Nyx\ai_engine.json`.
+3. O ID do modelo pode ser trocado no mesmo lugar (padrão `nvidia/nemotron-3.5-super-vl-120b-a12b`).
+   Se a conta não tiver acesso, o teste avisa; a Nyx não troca de modelo sozinha.
+
+O Claude Code continua sendo o agente, então ele precisa estar instalado, mas com a NVIDIA não é
+preciso entrar em conta do Claude. As ferramentas, as permissões e o "confirmo" são os mesmos.
+
+Limites com a NVIDIA:
+
+- Uso gratuito só para protótipo e desenvolvimento, não para produção, até 40 pedidos por minuto.
+  Um pedido falado pode gastar vários (um por passo com ferramenta). No erro 429, espere cerca
+  de um minuto.
+- Sem a ferramenta WebSearch (a pesquisa abre o Bing no navegador do assistente) e sem subagentes.
+- O modelo só lê texto: fotos de tela (`screen look`) e imagens são trocadas por um aviso.
+- Há um só modelo: "muda pro Opus" não se aplica. "Esforço alto" liga o raciocínio do Nemotron;
+  nos outros níveis ele fica desligado, para a voz começar logo.
+- Modelos que não são do Claude não têm suporte oficial no Claude Code: uma atualização dele
+  pode quebrar essa opção. A qualidade em tarefas longas pode ser menor.
 
 ## Chat por texto
 
